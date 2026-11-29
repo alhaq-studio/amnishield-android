@@ -64,49 +64,47 @@ object ZipUtils {
     }
 
     // Load zip from user selected location
-    fun unzipSharedPreferencesFromUri(context: Context, inputUri: Uri) {
-        try {
+    fun unzipSharedPreferencesFromUri(context: Context, inputUri: Uri): Boolean {
+        return try {
+            var restoredXmlCount = 0
             context.contentResolver.openInputStream(inputUri)?.use { inputStream ->
                 ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
                     val sharedPrefsDir = File(context.filesDir.parent, "shared_prefs")
-
-//                    sharedPrefsDir.deleteRecursively()
                     if (!sharedPrefsDir.exists()) {
-                        sharedPrefsDir.mkdir() // Ensure the directory exists
+                        sharedPrefsDir.mkdirs()
                     }
+                    val canonicalBase = sharedPrefsDir.canonicalPath + File.separator
 
                     var entry = zis.nextEntry
-
                     while (entry != null) {
-                        val outputFile = File(sharedPrefsDir, entry.name)
-
-                        // Ensure the file is deleted if it already exists
-                        if (outputFile.exists()) {
-                            outputFile.delete()
+                        if (!entry.isDirectory) {
+                            val entryName = File(entry.name).name
+                            if (entryName.endsWith(".xml")) {
+                                val outputFile = File(sharedPrefsDir, entryName)
+                                if (outputFile.canonicalPath.startsWith(canonicalBase)) {
+                                    if (outputFile.exists()) {
+                                        outputFile.delete()
+                                    }
+                                    FileOutputStream(outputFile).use { outputStream ->
+                                        zis.copyTo(outputStream)
+                                    }
+                                    val prefsName = entryName.removeSuffix(".xml")
+                                    val sharedPreferences =
+                                        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                                    sharedPreferences.all
+                                    restoredXmlCount++
+                                }
+                            }
                         }
-
-                        FileOutputStream(outputFile).use { outputStream ->
-                            zis.copyTo(outputStream) // Efficiently copy data
-                        }
-
                         zis.closeEntry()
-                        // Reload the SharedPreferences for this file
-                        if (entry.name.endsWith(".xml")) {
-                            val prefsName = entry.name.removeSuffix(".xml")
-                            val sharedPreferences =
-                                context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-
-                            // Force a reload by accessing the preferences
-                            sharedPreferences.all // This forces a read from disk
-
-                        }
                         entry = zis.nextEntry
                     }
                 }
             }
-
-
+            restoredXmlCount > 0
         } catch (e: Exception) {
+            e.printStackTrace()
+            false
         }
     }
 

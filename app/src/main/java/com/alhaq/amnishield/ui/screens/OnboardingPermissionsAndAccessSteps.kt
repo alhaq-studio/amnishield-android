@@ -1,6 +1,7 @@
 package com.alhaq.amnishield.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -16,14 +17,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +43,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import com.alhaq.amnishield.BuildConfig
 import com.alhaq.amnishield.data.sync.SupabaseRest
 import com.alhaq.amnishield.premium.PaymentManager
@@ -318,12 +324,31 @@ fun OnboardingPermissionsStep(
     onBackupRestored: () -> Unit = onRefreshPermissions
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showOemGuide by remember { mutableStateOf(false) }
 
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var showOverlayDisclosure by remember { mutableStateOf(false) }
     var showUsageDisclosure by remember { mutableStateOf(false) }
     var showBatteryDisclosure by remember { mutableStateOf(false) }
+
+    fun openAppNotificationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+    }
 
     val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         onRefreshPermissions()
@@ -334,8 +359,18 @@ fun OnboardingPermissionsStep(
     val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         onRefreshPermissions()
     }
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         onRefreshPermissions()
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context as? Activity
+            val canAskAgain = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+            if (!canAskAgain) {
+                openAppNotificationSettings()
+            }
+        }
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.data?.let { uri ->
@@ -345,11 +380,27 @@ fun OnboardingPermissionsStep(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: Exception) {}
-            ZipUtils.unzipSharedPreferencesFromUri(context, uri)
-            onBackupRestored()
-            Toast.makeText(context, "Backup restored successfully.", Toast.LENGTH_SHORT).show()
+            scope.launch(Dispatchers.IO) {
+                val restored = ZipUtils.unzipSharedPreferencesFromUri(context, uri)
+                withContext(Dispatchers.Main) {
+                    if (restored) {
+                        onBackupRestored()
+                        Toast.makeText(context, "Backup restored successfully.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Could not restore backup archive.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
     }
+
+    val grantedCount = listOf(
+        isAccessibilityGranted,
+        isOverlayGranted,
+        isUsageGranted,
+        isBatteryGranted,
+        isNotifGranted
+    ).count { it }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -398,6 +449,10 @@ fun OnboardingPermissionsStep(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
+            OnboardingStatusPill(
+                text = "$grantedCount of 5 permissions active",
+                icon = if (isAccessibilityGranted) Icons.Filled.CheckCircle else Icons.Outlined.Info
+            )
         }
 
         // 1. Accessibility Service Card + Collapsible Android 13+ Guide
@@ -420,45 +475,43 @@ fun OnboardingPermissionsStep(
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     PermissionIconBubble(
                         icon = Icons.Outlined.Shield,
                         isGranted = isAccessibilityGranted
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Accessibility Service",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            PermissionRequirementPill(label = "Required", isRequired = true)
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Detects active apps, website URLs, and short-video reels to enforce your blocks.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 16.sp
+                            text = "Accessibility Service",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+                        PermissionRequirementPill(label = "Required", isRequired = true)
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     PermissionActionPill(
                         isGranted = isAccessibilityGranted,
-                        isRequired = true,
-                        onClick = {
-                            if (!isAccessibilityGranted) {
-                                showAccessibilityDisclosure = true
-                            }
-                        }
+                        isRequired = true
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Detects active apps, website URLs, and short-video reels to enforce your blocks.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -475,7 +528,7 @@ fun OnboardingPermissionsStep(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.HelpOutline,
+                                imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -526,7 +579,7 @@ fun OnboardingPermissionsStep(
 
         // 2. Display Over Other Apps
         OnboardingPermissionItemCard(
-            title = "Display Over Apps",
+            title = "Display Over Other Apps",
             description = "Presents calm breathing screens and shields before distraction starts.",
             icon = Icons.Outlined.Layers,
             isGranted = isOverlayGranted,
@@ -542,7 +595,7 @@ fun OnboardingPermissionsStep(
 
         // 3. App Usage Access
         OnboardingPermissionItemCard(
-            title = "Usage Access",
+            title = "App Usage Access",
             description = "Measures intentional engagement trends and launch limits privately on device.",
             icon = Icons.Outlined.BarChart,
             isGranted = isUsageGranted,
@@ -586,12 +639,7 @@ fun OnboardingPermissionsStep(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
-                        try {
-                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            }
-                            context.startActivity(intent)
-                        } catch (_: Exception) {}
+                        openAppNotificationSettings()
                     }
                 }
             }
@@ -642,7 +690,9 @@ fun OnboardingPermissionsStep(
         // Subtle Restore Backup pill
         TextButton(
             onClick = { ZipUtils.showRestorePicker(restoreLauncher) },
-            modifier = Modifier.testTag("onboarding_restore_backup_button")
+            modifier = Modifier
+                .defaultMinSize(minHeight = 48.dp)
+                .testTag("onboarding_restore_backup_button")
         ) {
             Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
@@ -747,8 +797,12 @@ fun OnboardingPermissionsStep(
                     batteryLauncher.launch(intent)
                 } catch (_: Exception) {
                     try {
-                        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    } catch (_: Exception) {}
+                        batteryLauncher.launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Exception) {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                        } catch (_: Exception) {}
+                    }
                 }
             },
             onDecline = { showBatteryDisclosure = false }
@@ -779,18 +833,23 @@ private fun OnboardingPermissionItemCard(
             MaterialTheme.colorScheme.surfaceContainerLow
         }
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.Top
+                .padding(16.dp)
         ) {
-            PermissionIconBubble(icon = icon, isGranted = isGranted)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PermissionIconBubble(icon = icon, isGranted = isGranted)
+                Spacer(modifier = Modifier.width(12.dp))
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = title,
@@ -800,19 +859,18 @@ private fun OnboardingPermissionItemCard(
                     )
                     PermissionRequirementPill(label = requirementLabel, isRequired = isRequired)
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 16.sp
+                Spacer(modifier = Modifier.width(10.dp))
+                PermissionActionPill(
+                    isGranted = isGranted,
+                    isRequired = isRequired
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            PermissionActionPill(
-                isGranted = isGranted,
-                isRequired = isRequired,
-                onClick = onClick
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp
             )
         }
     }
@@ -853,6 +911,8 @@ private fun PermissionRequirementPill(label: String, isRequired: Boolean) {
             text = label,
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
             color = if (isRequired) {
                 MaterialTheme.colorScheme.onPrimaryContainer
             } else {
@@ -866,8 +926,7 @@ private fun PermissionRequirementPill(label: String, isRequired: Boolean) {
 @Composable
 private fun PermissionActionPill(
     isGranted: Boolean,
-    isRequired: Boolean,
-    onClick: () -> Unit
+    isRequired: Boolean
 ) {
     val bgColor = when {
         isGranted -> MaterialTheme.colorScheme.secondaryContainer
@@ -881,7 +940,6 @@ private fun PermissionActionPill(
     }
 
     Surface(
-        onClick = onClick,
         shape = CircleShape,
         color = bgColor
     ) {
@@ -894,6 +952,8 @@ private fun PermissionActionPill(
                 text = if (isGranted) "Allowed" else "Grant",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
                 color = contentColor
             )
             if (isGranted) {
@@ -919,7 +979,8 @@ fun OnboardingReadyAndSupportStep(
     cooldownMinutes: Int,
     appTrackerEnabled: Boolean = true,
     webTrackerEnabled: Boolean = true,
-    reelsTrackerEnabled: Boolean = true
+    reelsTrackerEnabled: Boolean = true,
+    isAccessibilityGranted: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -928,12 +989,20 @@ fun OnboardingReadyAndSupportStep(
 
     var userType by remember { mutableStateOf(premiumManager.getUserType()) }
     var showCommunityDialog by remember { mutableStateOf(false) }
-    var showProAndLicenseSection by remember { mutableStateOf(false) }
-    var licenseInput by remember { mutableStateOf("") }
+    var showProAndLicenseSection by rememberSaveable { mutableStateOf(false) }
+    var licenseInput by rememberSaveable { mutableStateOf("") }
     var copiedAppIdJustNow by remember { mutableStateOf(false) }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
 
-    var communityEmail by remember { mutableStateOf(loader.getCompassionateAccessEmail()) }
-    var communityReason by remember { mutableStateOf("") }
+    LaunchedEffect(copiedAppIdJustNow) {
+        if (copiedAppIdJustNow) {
+            kotlinx.coroutines.delay(2000L)
+            copiedAppIdJustNow = false
+        }
+    }
+
+    var communityEmail by rememberSaveable { mutableStateOf(loader.getCompassionateAccessEmail()) }
+    var communityReason by rememberSaveable { mutableStateOf("") }
     var isSubmittingCommunity by remember { mutableStateOf(false) }
 
     val goalFormatted = "${formatDailyGoalDuration(dailyGoalMinutes)}/day"
@@ -979,32 +1048,107 @@ fun OnboardingReadyAndSupportStep(
                     Icon(
                         imageVector = Icons.Outlined.Shield,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (isAccessibilityGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(28.dp)
                     )
                 }
             }
         }
 
-        OnboardingStatusPill(text = "Sanctuary Ready", showDot = true)
+        if (isAccessibilityGranted) {
+            OnboardingStatusPill(text = "Sanctuary Ready", showDot = true)
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Accessibility Service Off",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+        }
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "AmniShield is ready, ${userName.ifBlank { "Guardian" }}.",
+                text = if (isAccessibilityGranted) {
+                    "AmniShield is ready, ${userName.ifBlank { "Guardian" }}."
+                } else {
+                    "Almost ready, ${userName.ifBlank { "Guardian" }}."
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "Your digital sanctuary is configured and active locally on your device.",
+                text = if (isAccessibilityGranted) {
+                    "Your digital sanctuary is configured and active locally on your device."
+                } else {
+                    "Your preferences are saved. Enable Accessibility Service to activate on-device blocking."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+        }
+
+        if (!isAccessibilityGranted) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Shields are currently paused until Accessibility Service is enabled.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Button(
+                        onClick = { showAccessibilityDisclosure = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp),
+                        shape = CircleShape
+                    ) {
+                        Text("Enable Accessibility Service", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
 
         // Hairline-separated protection checklist inspired by setup_complete/screen.png
@@ -1019,7 +1163,12 @@ fun OnboardingReadyAndSupportStep(
                 SummaryCheckRow(
                     icon = Icons.Outlined.FilterAlt,
                     title = "Shields & Guards",
-                    subtitle = quickShieldSummary
+                    subtitle = if (isAccessibilityGranted) {
+                        quickShieldSummary
+                    } else {
+                        "Saved ($quickShieldSummary) - Accessibility Off"
+                    },
+                    isWarning = !isAccessibilityGranted
                 )
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -1189,11 +1338,13 @@ fun OnboardingReadyAndSupportStep(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .testTag("onboarding_community_access_button")
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1208,7 +1359,8 @@ fun OnboardingReadyAndSupportStep(
                             text = "Request Free 1-Year Community Access",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -1261,7 +1413,7 @@ fun OnboardingReadyAndSupportStep(
                             SupportTierChip(
                                 modifier = Modifier.weight(1f),
                                 title = "Monthly",
-                                price = "$2.99",
+                                price = "$4.99",
                                 highlighted = false,
                                 onClick = {
                                     if (!BuildConfig.IS_PLAYSTORE) {
@@ -1274,7 +1426,7 @@ fun OnboardingReadyAndSupportStep(
                             SupportTierChip(
                                 modifier = Modifier.weight(1f),
                                 title = "Annual",
-                                price = "$19.99",
+                                price = "$39.99",
                                 highlighted = true,
                                 onClick = {
                                     if (!BuildConfig.IS_PLAYSTORE) {
@@ -1333,13 +1485,28 @@ fun OnboardingReadyAndSupportStep(
         }
     }
 
+    if (showAccessibilityDisclosure) {
+        AccessibilityDisclosureComposableDialog(
+            onAgree = {
+                showAccessibilityDisclosure = false
+                AccessibilityDisclosureDialog.openAccessibilitySettings(context)
+            },
+            onDecline = {
+                showAccessibilityDisclosure = false
+            }
+        )
+    }
+
     if (showCommunityDialog) {
         AlertDialog(
             onDismissRequest = { if (!isSubmittingCommunity) showCommunityDialog = false },
             icon = { Icon(Icons.Outlined.VolunteerActivism, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             title = { Text("1-Year Community Access", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "Your Username (${userName.ifBlank { "Guardian" }}) and App ID ($shortAppId) will be linked to your Community Access pass.",
                         style = MaterialTheme.typography.bodySmall,
@@ -1427,7 +1594,8 @@ fun OnboardingReadyAndSupportStep(
 private fun SummaryCheckRow(
     icon: ImageVector,
     title: String,
-    subtitle: String
+    subtitle: String,
+    isWarning: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -1451,7 +1619,7 @@ private fun SummaryCheckRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1471,9 +1639,9 @@ private fun SummaryCheckRow(
         }
         Spacer(modifier = Modifier.width(8.dp))
         Icon(
-            imageVector = Icons.Filled.CheckCircle,
+            imageVector = if (isWarning) Icons.Outlined.WarningAmber else Icons.Filled.CheckCircle,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = if (isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(20.dp)
         )
     }

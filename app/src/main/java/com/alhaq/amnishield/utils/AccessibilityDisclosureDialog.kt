@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -198,16 +199,16 @@ fun AccessibilityDisclosureComposableDialog(
     ProminentPermissionDisclosureDialog(
         icon = Icons.Outlined.Shield,
         title = stringResource(id = R.string.accessibility_disclosure_title),
-        introText = "AmniShield uses the Android AccessibilityService API (\"Accessibility Service\") to provide core digital wellness and distraction-blocking features:",
+        introText = stringResource(id = R.string.accessibility_disclosure_intro),
         sectionTitle = stringResource(id = R.string.accessibility_disclosure_usage_title),
         bulletPoints = listOf(
-            "App & URL Blocker: Detects window state change events, active foreground app package names, and browser URLs to enforce your scheduled blocks, focus sessions, and launch limits.",
-            "Keyword & Search Inspection: Reads on-screen text and search inputs to detect and block explicit content, adult keywords, and harmful websites.",
-            "Navigation & Reel Redirection: Performs automated \"Back\" or \"Home\" gestures to safely redirect away from blocked apps and short-video feeds (Instagram Reels, YouTube Shorts, TikTok)."
+            stringResource(id = R.string.accessibility_disclosure_point_apps).removePrefix("• ").trim(),
+            stringResource(id = R.string.accessibility_disclosure_point_keywords).removePrefix("• ").trim(),
+            stringResource(id = R.string.accessibility_disclosure_point_gestures).removePrefix("• ").trim()
         ),
-        privacyGuaranteeText = "100% On-Device Data Privacy: All window events, package names, and on-screen text accessed via the AccessibilityService API are processed ephemerally in local device memory. Zero personal or sensitive user data is stored, logged, or transmitted over the network.",
+        privacyGuaranteeText = stringResource(id = R.string.accessibility_disclosure_privacy_desc),
         confirmButtonText = stringResource(id = R.string.accessibility_disclosure_agree),
-        declineButtonText = "Decline",
+        declineButtonText = stringResource(id = R.string.accessibility_disclosure_decline),
         isNonDismissible = true,
         onConfirm = {
             AccessibilityDisclosureDialog.persistConsentDecision(context, accepted = true)
@@ -253,6 +254,7 @@ fun ProminentPermissionDisclosureDialog(
     ) {
         Surface(
             modifier = Modifier
+                .safeDrawingPadding()
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 520.dp)
                 .heightIn(max = 680.dp)
@@ -411,7 +413,8 @@ fun ProminentPermissionDisclosureDialog(
                     ) {
                         Text(
                             text = declineButtonText,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -425,7 +428,8 @@ fun ProminentPermissionDisclosureDialog(
                     ) {
                         Text(
                             text = confirmButtonText,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }

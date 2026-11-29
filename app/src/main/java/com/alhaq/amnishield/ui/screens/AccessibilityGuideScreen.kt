@@ -1,8 +1,6 @@
 package com.alhaq.amnishield.ui.screens
 
-import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -11,19 +9,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alhaq.amnishield.permissions.PermissionsManager
+import com.alhaq.amnishield.utils.AccessibilityDisclosureComposableDialog
+import com.alhaq.amnishield.utils.AccessibilityDisclosureDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,10 +32,26 @@ fun AccessibilityGuideScreen(
     onFinish: () -> Unit
 ) {
     val context = LocalContext.current
+    val permManager = remember { PermissionsManager(context) }
+    var isAccessibilityGranted by remember { mutableStateOf(permManager.isAccessibilityServiceEnabled()) }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+
     val manufacturer = Build.MANUFACTURER.lowercase()
     val isSamsung = manufacturer.contains("samsung")
     val isXiaomi = manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco")
-    val isOppoVivo = manufacturer.contains("oppo") || manufacturer.contains("vivo") || manufacturer.contains("realme") || manufacturer.contains("oneplus")
+
+    DisposableEffect(Unit) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                isAccessibilityGranted = permManager.isAccessibilityServiceEnabled()
+            }
+        }
+        val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -54,53 +70,75 @@ fun AccessibilityGuideScreen(
                 tonalElevation = 8.dp,
                 shadowElevation = 8.dp
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(24.dp)
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Button(
-                        onClick = {
-                            try {
-                                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                // Fallback
-                            }
-                        },
+                    Column(
                         modifier = Modifier
+                            .widthIn(max = 560.dp)
                             .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp)
+                            .padding(horizontal = 24.dp, vertical = 16.dp)
                     ) {
-                        Icon(Icons.Outlined.Settings, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open Accessibility Settings", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    }
+                        Button(
+                            onClick = {
+                                if (isAccessibilityGranted) {
+                                    AccessibilityDisclosureDialog.openAccessibilitySettings(context)
+                                } else {
+                                    showAccessibilityDisclosure = true
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isAccessibilityGranted) Icons.Filled.CheckCircle else Icons.Outlined.Settings,
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isAccessibilityGranted) "Accessibility Enabled" else "Open Accessibility Settings",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                        }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                    OutlinedButton(
-                        onClick = onFinish,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("I've Enabled It — Continue")
+                        OutlinedButton(
+                            onClick = onFinish,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                if (isAccessibilityGranted) "Continue to AmniShield" else "I've Enabled It - Continue"
+                            )
+                        }
                     }
                 }
             }
         }
     ) { padding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
+                .padding(padding),
+            contentAlignment = Alignment.TopCenter
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
+            ) {
             item {
                 Text(
                     text = "Follow these simple steps for your device (${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }}):",
@@ -205,6 +243,19 @@ fun AccessibilityGuideScreen(
                 }
             }
         }
+        }
+    }
+
+    if (showAccessibilityDisclosure) {
+        AccessibilityDisclosureComposableDialog(
+            onAgree = {
+                showAccessibilityDisclosure = false
+                AccessibilityDisclosureDialog.openAccessibilitySettings(context)
+            },
+            onDecline = {
+                showAccessibilityDisclosure = false
+            }
+        )
     }
 }
 

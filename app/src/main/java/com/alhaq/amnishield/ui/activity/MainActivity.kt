@@ -226,11 +226,9 @@ class MainActivity : AppCompatActivity() {
                     state = state,
                     isGoogleSignedIn = false,
                     onOpenAccessibilitySettings = {
-                        try {
-                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        } catch (e: Exception) {
-                            Toast.makeText(this@MainActivity, "Unable to open Accessibility Settings", Toast.LENGTH_SHORT).show()
-                        }
+                        com.alhaq.amnishield.utils.AccessibilityDisclosureDialog.showAndRequestPermission(
+                            activity = this@MainActivity
+                        )
                     },
                     onStartFocusMode = { _, _, _ -> },
                     onStopFocusMode = {},

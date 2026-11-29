@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,11 +160,23 @@ fun OnboardingFlowHost(
     }
 
     // Step 3 State: Mindful Barriers & Master PIN
-    var pinDraft by remember {
+    var pinDraft by rememberSaveable(
+        stateSaver = listSaver(
+            save = { listOf(it.pin, it.confirmPin, it.cooldownMinutes, it.lockSettingsWithPin) },
+            restore = {
+                OnboardingPinDraft(
+                    pin = it[0] as String,
+                    confirmPin = it[1] as String,
+                    cooldownMinutes = it[2] as Int,
+                    lockSettingsWithPin = it[3] as Boolean
+                )
+            }
+        )
+    ) {
         mutableStateOf(
             OnboardingPinDraft(
                 cooldownMinutes = loader.getPinResetCooldownMinutes().coerceIn(2, 30),
-                lockSettingsWithPin = true
+                lockSettingsWithPin = if (loader.isPinSecurityEnabled()) loader.isBypassPinLockEnabled() else true
             )
         )
     }
@@ -196,6 +209,10 @@ fun OnboardingFlowHost(
         webTrackerEnabled = loader.isWebsiteUsageTrackingEnabled()
         reelsTrackerEnabled = loader.isReelsTrackingEnabled()
         isPinConfigured = loader.isPinSecurityEnabled()
+        pinDraft = OnboardingPinDraft(
+            cooldownMinutes = loader.getPinResetCooldownMinutes().coerceIn(2, 30),
+            lockSettingsWithPin = if (isPinConfigured) loader.isBypassPinLockEnabled() else true
+        )
         tosAccepted = true
         appPrefs.edit().putBoolean("onboarding_tos_accepted", true).apply()
         refreshPermissions()
@@ -246,6 +263,8 @@ fun OnboardingFlowHost(
                     currentStep = currentStep,
                     tosAccepted = tosAccepted,
                     pinMatches = pinDraft.isMatching(),
+                    alreadyHasPin = isPinConfigured,
+                    isAccessibilityGranted = isAccessibilityGranted,
                     onStep1Continue = {
                         appPrefs.edit().putBoolean("onboarding_tos_accepted", true).apply()
                         currentStep = 2
@@ -265,7 +284,18 @@ fun OnboardingFlowHost(
                             currentStep = 4
                         }
                     },
-                    onStep3Skip = { currentStep = 4 },
+                    onStep3Skip = {
+                        if (isPinConfigured) {
+                            loader.setBypassPinLockEnabled(pinDraft.lockSettingsWithPin)
+                            loader.setPinResetCooldownMinutes(pinDraft.cooldownMinutes)
+                            loader.setEmergencyAccessCooldownMinutes(pinDraft.cooldownMinutes)
+                        } else {
+                            pinDraft = pinDraft.copy(
+                                cooldownMinutes = loader.getPinResetCooldownMinutes().coerceIn(2, 30)
+                            )
+                        }
+                        currentStep = 4
+                    },
                     onStep4Continue = { currentStep = 5 },
                     onStep5Launch = ::completeOnboardingAndLaunch
                 )
@@ -286,90 +316,98 @@ fun OnboardingFlowHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) { step ->
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .imePadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                        .widthIn(max = 560.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .imePadding(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    when (step) {
-                        1 -> OnboardingWelcomeStep(
-                            themeMode = themeMode,
-                            onThemeModeChanged = { newMode ->
-                                themeMode = newMode
-                                ThemeUtils.setAppTheme(context, newMode)
-                            },
-                            tosAccepted = tosAccepted,
-                            onTosAcceptedChanged = { accepted ->
-                                tosAccepted = accepted
-                                appPrefs.edit().putBoolean("onboarding_tos_accepted", accepted).apply()
-                            },
-                            onBackupRestoredJumpToPermissions = ::reloadStateAfterBackupRestore
-                        )
-                        2 -> OnboardingFocusAndProfileStep(
-                            quickShieldState = quickShieldState,
-                            onUpdateQuickShieldState = ::updateQuickShieldState,
-                            userName = userName,
-                            onUserNameChanged = { newName ->
-                                userName = newName
-                                triggerImmediateIdentitySync(newName = newName)
-                            },
-                            dailyGoalMinutes = dailyGoalMinutes,
-                            onDailyGoalChanged = { newGoal ->
-                                dailyGoalMinutes = newGoal
-                                triggerImmediateIdentitySync(newGoal = newGoal)
-                            },
-                            shortAppId = shortAppId,
-                            fullAppId = fullAppId,
-                            syncStatusText = syncStatusText,
-                            appTrackerEnabled = appTrackerEnabled,
-                            onAppTrackerChanged = { enabled ->
-                                appTrackerEnabled = enabled
-                                loader.setAppUsageTrackingEnabled(enabled)
-                            },
-                            webTrackerEnabled = webTrackerEnabled,
-                            onWebTrackerChanged = { enabled ->
-                                webTrackerEnabled = enabled
-                                loader.setWebsiteUsageTrackingEnabled(enabled)
-                            },
-                            reelsTrackerEnabled = reelsTrackerEnabled,
-                            onReelsTrackerChanged = { enabled ->
-                                reelsTrackerEnabled = enabled
-                                loader.setReelsTrackingEnabled(enabled)
-                            }
-                        )
-                        3 -> OnboardingPinAndBarriersStep(
-                            pinDraft = pinDraft,
-                            alreadyHasPin = isPinConfigured,
-                            onUpdateDraft = { updater -> pinDraft = updater(pinDraft) }
-                        )
-                        4 -> OnboardingPermissionsStep(
-                            isAccessibilityGranted = isAccessibilityGranted,
-                            isOverlayGranted = isOverlayGranted,
-                            isUsageGranted = isUsageGranted,
-                            isBatteryGranted = isBatteryGranted,
-                            isNotifGranted = isNotifGranted,
-                            onRefreshPermissions = ::refreshPermissions,
-                            onBackupRestored = ::reloadStateAfterBackupRestore
-                        )
-                        5 -> OnboardingReadyAndSupportStep(
-                            userName = userName,
-                            dailyGoalMinutes = dailyGoalMinutes,
-                            shortAppId = shortAppId,
-                            fullAppId = fullAppId,
-                            quickShieldSummary = quickShieldState.summaryText(),
-                            isPinEnabled = isPinConfigured,
-                            cooldownMinutes = pinDraft.cooldownMinutes,
-                            appTrackerEnabled = appTrackerEnabled,
-                            webTrackerEnabled = webTrackerEnabled,
-                            reelsTrackerEnabled = reelsTrackerEnabled
-                        )
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        when (step) {
+                            1 -> OnboardingWelcomeStep(
+                                themeMode = themeMode,
+                                onThemeModeChanged = { newMode ->
+                                    themeMode = newMode
+                                    ThemeUtils.setAppTheme(context, newMode)
+                                },
+                                tosAccepted = tosAccepted,
+                                onTosAcceptedChanged = { accepted ->
+                                    tosAccepted = accepted
+                                    appPrefs.edit().putBoolean("onboarding_tos_accepted", accepted).apply()
+                                },
+                                onBackupRestoredJumpToPermissions = ::reloadStateAfterBackupRestore
+                            )
+                            2 -> OnboardingFocusAndProfileStep(
+                                quickShieldState = quickShieldState,
+                                onUpdateQuickShieldState = ::updateQuickShieldState,
+                                userName = userName,
+                                onUserNameChanged = { newName ->
+                                    userName = newName
+                                    triggerImmediateIdentitySync(newName = newName)
+                                },
+                                dailyGoalMinutes = dailyGoalMinutes,
+                                onDailyGoalChanged = { newGoal ->
+                                    dailyGoalMinutes = newGoal
+                                    triggerImmediateIdentitySync(newGoal = newGoal)
+                                },
+                                shortAppId = shortAppId,
+                                fullAppId = fullAppId,
+                                syncStatusText = syncStatusText,
+                                appTrackerEnabled = appTrackerEnabled,
+                                onAppTrackerChanged = { enabled ->
+                                    appTrackerEnabled = enabled
+                                    loader.setAppUsageTrackingEnabled(enabled)
+                                },
+                                webTrackerEnabled = webTrackerEnabled,
+                                onWebTrackerChanged = { enabled ->
+                                    webTrackerEnabled = enabled
+                                    loader.setWebsiteUsageTrackingEnabled(enabled)
+                                },
+                                reelsTrackerEnabled = reelsTrackerEnabled,
+                                onReelsTrackerChanged = { enabled ->
+                                    reelsTrackerEnabled = enabled
+                                    loader.setReelsTrackingEnabled(enabled)
+                                }
+                            )
+                            3 -> OnboardingPinAndBarriersStep(
+                                pinDraft = pinDraft,
+                                alreadyHasPin = isPinConfigured,
+                                onUpdateDraft = { updater -> pinDraft = updater(pinDraft) }
+                            )
+                            4 -> OnboardingPermissionsStep(
+                                isAccessibilityGranted = isAccessibilityGranted,
+                                isOverlayGranted = isOverlayGranted,
+                                isUsageGranted = isUsageGranted,
+                                isBatteryGranted = isBatteryGranted,
+                                isNotifGranted = isNotifGranted,
+                                onRefreshPermissions = ::refreshPermissions,
+                                onBackupRestored = ::reloadStateAfterBackupRestore
+                            )
+                            5 -> OnboardingReadyAndSupportStep(
+                                userName = userName,
+                                dailyGoalMinutes = dailyGoalMinutes,
+                                shortAppId = shortAppId,
+                                fullAppId = fullAppId,
+                                quickShieldSummary = quickShieldState.summaryText(),
+                                isPinEnabled = isPinConfigured,
+                                cooldownMinutes = pinDraft.cooldownMinutes,
+                                appTrackerEnabled = appTrackerEnabled,
+                                webTrackerEnabled = webTrackerEnabled,
+                                reelsTrackerEnabled = reelsTrackerEnabled,
+                                isAccessibilityGranted = isAccessibilityGranted
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
         }
@@ -385,125 +423,134 @@ private fun OnboardingTopHeader(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
     ) {
-        if (currentStep == 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (currentStep == 1) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.mipmap.ic_launcher_foreground),
-                            contentDescription = "AmniShield",
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    Text(
-                        text = "AmniShield",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                OnboardingStatusPill(
-                    text = "Step 1 of $totalSteps",
-                    showDot = true
-                )
-            }
-        } else {
-            val stepTitle = when (currentStep) {
-                2 -> "Focus & Trackers"
-                3 -> "Rules & PIN"
-                4 -> "Device Access"
-                else -> "Setup Complete"
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("onboarding_back_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    Text(
-                        text = stepTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Text(
-                            text = "$currentStep of $totalSteps",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // Segmented pill progress track; completed steps are clickable
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    for (stepIdx in 1..totalSteps) {
-                        val isCompleted = stepIdx < currentStep
-                        val isCurrent = stepIdx == currentStep
-                        val barColor = when {
-                            isCurrent -> MaterialTheme.colorScheme.primary
-                            isCompleted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                            else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                        }
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(barColor)
-                                .then(
-                                    if (isCompleted) Modifier.clickable { onSelectCompletedStep(stepIdx) }
-                                    else Modifier
-                                )
-                                .testTag("onboarding_progress_step_$stepIdx")
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.mipmap.ic_launcher_foreground),
+                                contentDescription = "AmniShield",
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Text(
+                            text = "AmniShield",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+
+                    OnboardingStatusPill(
+                        text = "Step 1 of $totalSteps",
+                        showDot = true
+                    )
+                }
+            } else {
+                val stepTitle = when (currentStep) {
+                    2 -> "Focus & Trackers"
+                    3 -> "Rules & PIN"
+                    4 -> "Device Access"
+                    else -> "Setup Complete"
+                }
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("onboarding_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Text(
+                            text = stepTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = "$currentStep of $totalSteps",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    // Segmented pill progress track; completed steps are clickable
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (stepIdx in 1..totalSteps) {
+                            val isCompleted = stepIdx < currentStep
+                            val isCurrent = stepIdx == currentStep
+                            val barColor = when {
+                                isCurrent -> MaterialTheme.colorScheme.primary
+                                isCompleted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(barColor)
+                                    .then(
+                                        if (isCompleted) Modifier.clickable { onSelectCompletedStep(stepIdx) }
+                                        else Modifier
+                                    )
+                                    .testTag("onboarding_progress_step_$stepIdx")
+                            )
+                        }
                     }
                 }
             }
@@ -516,6 +563,8 @@ private fun OnboardingBottomActionBar(
     currentStep: Int,
     tosAccepted: Boolean,
     pinMatches: Boolean,
+    alreadyHasPin: Boolean,
+    isAccessibilityGranted: Boolean,
     onStep1Continue: () -> Unit,
     onStep2Continue: () -> Unit,
     onStep3SavePinAndContinue: () -> Unit,
@@ -526,126 +575,146 @@ private fun OnboardingBottomActionBar(
     Surface(
         color = MaterialTheme.colorScheme.background,
         tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            when (currentStep) {
-                1 -> {
-                    AnimatedVisibility(visible = !tosAccepted) {
-                        Text(
-                            text = "Accept the Terms & Privacy Policy above to get started",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                when (currentStep) {
+                    1 -> {
+                        AnimatedVisibility(visible = !tosAccepted) {
+                            Text(
+                                text = "Accept the Terms & Privacy Policy above to get started",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Button(
+                            onClick = onStep1Continue,
+                            enabled = tosAccepted,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("onboarding_step1_continue"),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Get started",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                        }
                     }
-                    Button(
-                        onClick = onStep1Continue,
-                        enabled = tosAccepted,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("onboarding_step1_continue"),
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "Get started",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                    2 -> {
+                        Button(
+                            onClick = onStep2Continue,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("onboarding_step2_continue"),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Continue",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                        }
                     }
-                }
-                2 -> {
-                    Button(
-                        onClick = onStep2Continue,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("onboarding_step2_continue"),
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "Continue",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                    3 -> {
+                        Button(
+                            onClick = onStep3SavePinAndContinue,
+                            enabled = pinMatches,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("onboarding_step3_save_pin"),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = if (alreadyHasPin) "Update PIN & Continue" else "Set PIN & Continue",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                        }
+                        TextButton(
+                            onClick = onStep3Skip,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("onboarding_step3_skip"),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = if (alreadyHasPin) "Keep Existing PIN & Continue" else "Skip for now",
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-                3 -> {
-                    Button(
-                        onClick = onStep3SavePinAndContinue,
-                        enabled = pinMatches,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("onboarding_step3_save_pin"),
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "Set PIN & Continue",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp
-                        )
+                    4 -> {
+                        AnimatedVisibility(visible = !isAccessibilityGranted) {
+                            Text(
+                                text = "Accessibility Service is needed to activate blockers",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Button(
+                            onClick = onStep4Continue,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("onboarding_step4_continue"),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = if (isAccessibilityGranted) {
+                                    "Continue & Shield Focus"
+                                } else {
+                                    "Skip for now (Protection Off)"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                        }
                     }
-                    TextButton(
-                        onClick = onStep3Skip,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .testTag("onboarding_step3_skip"),
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "Skip for now",
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                4 -> {
-                    Button(
-                        onClick = onStep4Continue,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("onboarding_step4_continue"),
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "Continue & Shield Focus",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                    }
-                }
-                else -> {
-                    Button(
-                        onClick = onStep5Launch,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("onboarding_launch_button"),
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "Open AmniShield",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                    else -> {
+                        Button(
+                            onClick = onStep5Launch,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("onboarding_launch_button"),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Open AmniShield",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                        }
                     }
                 }
             }
@@ -656,7 +725,6 @@ private fun OnboardingBottomActionBar(
 private data class ThemeOptionItem(
     val mode: String,
     val label: String,
-    val icon: ImageVector,
     val primarySwatch: Color,
     val secondarySwatch: Color
 )
@@ -670,6 +738,7 @@ private fun OnboardingWelcomeStep(
     onBackupRestoredJumpToPermissions: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.data?.let { uri ->
             try {
@@ -678,13 +747,25 @@ private fun OnboardingWelcomeStep(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: Exception) {}
-            ZipUtils.unzipSharedPreferencesFromUri(context, uri)
-            Toast.makeText(
-                context,
-                "Backup restored. Review permissions to complete setup.",
-                Toast.LENGTH_SHORT
-            ).show()
-            onBackupRestoredJumpToPermissions()
+            scope.launch {
+                val restored = withContext(Dispatchers.IO) {
+                    ZipUtils.unzipSharedPreferencesFromUri(context, uri)
+                }
+                if (restored) {
+                    Toast.makeText(
+                        context,
+                        "Backup restored. Review permissions to complete setup.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onBackupRestoredJumpToPermissions()
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Selected file is not a valid AmniShield backup (.zip).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
     }
 
@@ -842,28 +923,24 @@ private fun OnboardingWelcomeStep(
                     ThemeOptionItem(
                         mode = ThemeUtils.THEME_SYSTEM,
                         label = "System",
-                        icon = Icons.Outlined.BrightnessAuto,
                         primarySwatch = EmeraldPrimary,
                         secondarySwatch = CosmicPrimaryContainer
                     ),
                     ThemeOptionItem(
                         mode = ThemeUtils.THEME_EMERALD,
                         label = "Emerald",
-                        icon = Icons.Outlined.LightMode,
                         primarySwatch = EmeraldPrimary,
                         secondarySwatch = EmeraldPrimaryContainer
                     ),
                     ThemeOptionItem(
                         mode = ThemeUtils.THEME_PURPLE,
                         label = "Cosmic",
-                        icon = Icons.Outlined.DarkMode,
                         primarySwatch = CosmicPrimary,
                         secondarySwatch = CosmicPrimaryContainer
                     ),
                     ThemeOptionItem(
                         mode = ThemeUtils.THEME_SUNSET,
                         label = "Sunset",
-                        icon = Icons.Outlined.WbTwilight,
                         primarySwatch = SunsetPrimary,
                         secondarySwatch = SunsetPrimaryContainer
                     )
@@ -1351,10 +1428,12 @@ private fun OnboardingProfileGoalAndTrackersPanel(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Your Display Name",
@@ -1381,6 +1460,8 @@ private fun OnboardingProfileGoalAndTrackersPanel(
                                 text = syncStatusText,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -1511,7 +1592,11 @@ private fun OnboardingProfileGoalAndTrackersPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
                         Text(
                             text = "Daily Screen Time Goal",
                             style = MaterialTheme.typography.titleSmall,
@@ -1543,6 +1628,8 @@ private fun OnboardingProfileGoalAndTrackersPanel(
                                 text = goalDisplay,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )
@@ -1569,24 +1656,57 @@ private fun OnboardingProfileGoalAndTrackersPanel(
                 )
 
                 val presets = listOf(60 to "1h", 120 to "2h", 180 to "3h", 240 to "4h", 360 to "6h")
-                Row(
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     presets.forEach { (minsPreset, label) ->
                         val isSelected = dailyGoalMinutes == minsPreset
-                        FilterChip(
-                            selected = isSelected,
+                        Surface(
                             onClick = { onDailyGoalChanged(minsPreset) },
                             shape = CircleShape,
-                            label = {
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            border = if (isSelected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            },
+                            modifier = Modifier.defaultMinSize(minWidth = 50.dp, minHeight = 40.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
                                 Text(
                                     text = label,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -1786,9 +1906,11 @@ internal fun OnboardingCleanToggleRow(
         Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = title,
@@ -1806,6 +1928,8 @@ internal fun OnboardingCleanToggleRow(
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )

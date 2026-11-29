@@ -1,6 +1,7 @@
 package com.alhaq.amnishield.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,14 +9,17 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -26,8 +30,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import com.alhaq.amnishield.permissions.PermissionsManager
 import com.alhaq.amnishield.utils.AccessibilityDisclosureComposableDialog
 import com.alhaq.amnishield.utils.AccessibilityDisclosureDialog
@@ -49,11 +55,31 @@ fun PermissionsScreen(
     var isBatteryGranted by remember { mutableStateOf(powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true) }
     var isNotifGranted by remember { mutableStateOf(permManager.areNotificationsEnabled()) }
 
+    var showOemGuide by remember { mutableStateOf(false) }
+
     // Dialog States
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var showOverlayDisclosure by remember { mutableStateOf(false) }
     var showUsageDisclosure by remember { mutableStateOf(false) }
     var showBatteryDisclosure by remember { mutableStateOf(false) }
+
+    fun openAppNotificationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+    }
 
     // Activity Launchers
     val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -66,7 +92,18 @@ fun PermissionsScreen(
         isBatteryGranted = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        isNotifGranted = granted || permManager.areNotificationsEnabled()
+        val enabled = granted || permManager.areNotificationsEnabled()
+        isNotifGranted = enabled
+        if (!enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context as? Activity
+            val canAskAgain = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+            if (!canAskAgain) {
+                openAppNotificationSettings()
+            }
+        }
     }
 
     // Refresh permissions on resume
@@ -118,125 +155,216 @@ fun PermissionsScreen(
                 if (isOverlayGranted) grantedCount++
                 if (isUsageGranted) grantedCount++
                 if (isBatteryGranted) grantedCount++
+                if (isNotifGranted) grantedCount++
 
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Button(
-                        onClick = onContinue,
-                        enabled = canProceed,
+                    Column(
                         modifier = Modifier
+                            .widthIn(max = 560.dp)
                             .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp)
+                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            text = if (grantedCount >= 3) "Continue" else "Continue ($grantedCount/4 Ready)",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                    }
+                        AnimatedVisibility(visible = !canProceed) {
+                            Text(
+                                text = "Enable Accessibility Service above to continue",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = onRestoreBackup) {
-                        Text("Restore from Backup Archive")
+                        Button(
+                            onClick = onContinue,
+                            enabled = canProceed,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                text = "Continue ($grantedCount/5 Ready)",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = onRestoreBackup) {
+                            Text("Restore from Backup Archive")
+                        }
                     }
                 }
             }
         }
     ) { padding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
+                .padding(padding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // 1. Accessibility Service (Primary)
-            item {
-                PermissionCard(
-                    title = "Accessibility Service",
-                    description = "Required to detect active apps, inspect search keywords, and redirect away from short video reels.",
-                    icon = Icons.Outlined.Shield,
-                    isGranted = isAccessibilityGranted,
-                    badgeLabel = "Required",
-                    onClick = {
-                        if (!isAccessibilityGranted) {
-                            showAccessibilityDisclosure = true
-                        }
-                    }
-                )
-            }
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
+            ) {
+                // 1. Accessibility Service (Primary)
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PermissionCard(
+                            title = "Accessibility Service",
+                            description = "Required to detect active apps, inspect search keywords, and redirect away from short video reels.",
+                            icon = Icons.Outlined.Shield,
+                            isGranted = isAccessibilityGranted,
+                            badgeLabel = "Required",
+                            onClick = {
+                                if (!isAccessibilityGranted) {
+                                    showAccessibilityDisclosure = true
+                                }
+                            }
+                        )
 
-            // 2. Display Over Other Apps (Overlay)
-            item {
-                PermissionCard(
-                    title = "Display Over Other Apps",
-                    description = "Enables floating focus timers, mindful break overlays, and instant blocking shields over restricted apps.",
-                    icon = Icons.Outlined.Layers,
-                    isGranted = isOverlayGranted,
-                    badgeLabel = "Required",
-                    onClick = {
-                        if (!isOverlayGranted) {
-                            showOverlayDisclosure = true
-                        }
-                    }
-                )
-            }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showOemGuide = !showOemGuide }
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "How to enable & fix 'Restricted Setting' (Android 13+)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = if (showOemGuide) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
 
-            // 3. App Usage Access (Stats)
-            item {
-                PermissionCard(
-                    title = "App Usage Access",
-                    description = "Provides precise screen-time tracking, daily launch counts, and habit analytics for detailed insights.",
-                    icon = Icons.Outlined.BarChart,
-                    isGranted = isUsageGranted,
-                    badgeLabel = "Recommended",
-                    onClick = {
-                        if (!isUsageGranted) {
-                            showUsageDisclosure = true
+                                AnimatedVisibility(visible = showOemGuide) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "1. Tap Accessibility Service above and select 'Agree & Enable' in the disclosure dialog.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "2. Open 'Installed Apps' or 'Downloaded Services' -> AmniShield -> turn ON.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "3. If Android shows 'Restricted Setting': Open Settings -> Apps -> AmniShield -> top-right menu -> 'Allow restricted settings'.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                )
-            }
+                }
 
-            // 4. Unrestricted Background / Battery Optimization
-            item {
-                PermissionCard(
-                    title = "Unrestricted Background",
-                    description = "Prevents system battery optimizations from killing scheduled focus sessions and timers.",
-                    icon = Icons.Outlined.BatteryChargingFull,
-                    isGranted = isBatteryGranted,
-                    badgeLabel = "Recommended",
-                    onClick = {
-                        if (!isBatteryGranted) {
-                            showBatteryDisclosure = true
+                // 2. Display Over Other Apps (Overlay)
+                item {
+                    PermissionCard(
+                        title = "Display Over Other Apps",
+                        description = "Enables floating focus timers, mindful break overlays, and instant blocking shields over restricted apps.",
+                        icon = Icons.Outlined.Layers,
+                        isGranted = isOverlayGranted,
+                        badgeLabel = "Required",
+                        onClick = {
+                            if (!isOverlayGranted) {
+                                showOverlayDisclosure = true
+                            }
                         }
-                    }
-                )
-            }
+                    )
+                }
 
-            // 5. Notifications
-            item {
-                PermissionCard(
-                    title = "Notification Alerts",
-                    description = "Delivers mindful reminders, daily usage recaps, and focus session completion alerts.",
-                    icon = Icons.Outlined.Notifications,
-                    isGranted = isNotifGranted,
-                    badgeLabel = "Optional",
-                    onClick = {
-                        if (!isNotifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                // 3. App Usage Access (Stats)
+                item {
+                    PermissionCard(
+                        title = "App Usage Access",
+                        description = "Provides precise screen-time tracking, daily launch counts, and habit analytics for detailed insights.",
+                        icon = Icons.Outlined.BarChart,
+                        isGranted = isUsageGranted,
+                        badgeLabel = "Recommended",
+                        onClick = {
+                            if (!isUsageGranted) {
+                                showUsageDisclosure = true
+                            }
                         }
-                    }
-                )
+                    )
+                }
+
+                // 4. Unrestricted Background / Battery Optimization
+                item {
+                    PermissionCard(
+                        title = "Unrestricted Background",
+                        description = "Prevents system battery optimizations from killing scheduled focus sessions and timers.",
+                        icon = Icons.Outlined.BatteryChargingFull,
+                        isGranted = isBatteryGranted,
+                        badgeLabel = "Recommended",
+                        onClick = {
+                            if (!isBatteryGranted) {
+                                showBatteryDisclosure = true
+                            }
+                        }
+                    )
+                }
+
+                // 5. Notifications
+                item {
+                    PermissionCard(
+                        title = "Notification Alerts",
+                        description = "Delivers mindful reminders, daily usage recaps, and focus session completion alerts.",
+                        icon = Icons.Outlined.Notifications,
+                        isGranted = isNotifGranted,
+                        badgeLabel = "Optional",
+                        onClick = {
+                            if (!isNotifGranted) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    openAppNotificationSettings()
+                                }
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -386,38 +514,45 @@ private fun PermissionCard(
             containerColor = if (isGranted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(16.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (isGranted) primaryColor.copy(alpha = 0.15f) else onSurfaceVariant.copy(alpha = 0.1f)),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isGranted) primaryColor else onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (isGranted) primaryColor.copy(alpha = 0.15f) else onSurfaceVariant.copy(alpha = 0.1f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isGranted) primaryColor else onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
 
-            Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = title,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = if (isGranted) primaryColor.copy(alpha = 0.15f) else if (badgeLabel == "Required") errorColor.copy(alpha = 0.15f) else onSurfaceVariant.copy(alpha = 0.1f)
@@ -426,29 +561,31 @@ private fun PermissionCard(
                             text = if (isGranted) "Active" else badgeLabel,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             color = if (isGranted) primaryColor else if (badgeLabel == "Required") errorColor else onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = onSurfaceVariant,
-                    lineHeight = 16.sp
+                Icon(
+                    imageVector = if (isGranted) Icons.Filled.CheckCircle else Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = if (isGranted) primaryColor else onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Icon(
-                imageVector = if (isGranted) Icons.Filled.CheckCircle else Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = null,
-                tint = if (isGranted) primaryColor else onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = onSurfaceVariant,
+                lineHeight = 18.sp
             )
         }
     }
