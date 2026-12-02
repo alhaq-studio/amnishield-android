@@ -113,6 +113,7 @@ abstract class BaseFeatureFragment : Fragment() {
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setView(dialogBinding.root)
+            .setCancelable(false)
             .create()
 
         dialogBinding.btnReject.setOnClickListener { dialog.dismiss() }
@@ -122,11 +123,24 @@ abstract class BaseFeatureFragment : Fragment() {
                 getString(R.string.find_amnishield_and_press_enable),
                 Toast.LENGTH_LONG
             ).show()
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${requireContext().packageName}")
-            )
-            startActivity(intent, activityOptions.toBundle())
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${requireContext().packageName}")
+                )
+                startActivity(intent, activityOptions.toBundle())
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                } catch (_: Exception) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${requireContext().packageName}")
+                        )
+                    )
+                }
+            }
             dialog.dismiss()
             onAccepted()
         }

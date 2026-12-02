@@ -114,6 +114,7 @@
             style="@style/Widget.Material3.Button.ElevatedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_margin="8dp"
             android:layout_marginBottom="8dp"
             android:text="@string/guide"
@@ -124,6 +125,7 @@
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_margin="8dp"
             android:text="@string/reject" />
 
@@ -131,6 +133,7 @@
             android:id="@+id/btn_accept"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_margin="8dp"
             android:layout_marginBottom="8dp"
             android:text="@string/accept" />
