@@ -232,7 +232,7 @@
                                 style="@style/TextAppearance.Material3.LabelMedium"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="ANNUAL PASS ⭐"
+                                android:text="ANNUAL PASS"
                                 android:textColor="?attr/colorPrimary"
                                 android:textStyle="bold" />
 
