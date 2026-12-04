@@ -415,6 +415,12 @@ verify_jwt = false
 
 [functions.stripe-checkout]
 verify_jwt = false
+
+[functions.generate-license]
+verify_jwt = true
+
+[functions.delete-account]
+verify_jwt = true
 # Directory under `supabase/` where declarative files are written.
 # declarative_schema_path = "./database"
 # JSON string passed through to pg-delta SQL formatting.

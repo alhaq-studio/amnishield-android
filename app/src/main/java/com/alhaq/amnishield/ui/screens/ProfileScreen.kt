@@ -193,10 +193,21 @@ fun ProfileScreen(
                 coroutineScope.launch(Dispatchers.IO) {
                     val rest = com.alhaq.amnishield.data.sync.SupabaseRest()
                     val savedPrefs = com.alhaq.amnishield.utils.SavedPreferencesLoader(context)
-                    val currentUserId = savedPrefs.getUserId()
-                    val currentDeviceId = com.alhaq.amnishield.data.sync.SecureKeyStore(context).deviceId
+                    val activeSession = com.alhaq.amnishield.data.sync.PolicySyncManager.resolveActiveSession(context, rest)
+                    val currentUserId = activeSession?.userId ?: savedPrefs.getUserId()
+                    val currentDeviceId = runCatching {
+                        com.alhaq.amnishield.data.sync.SecureKeyStore(context).deviceId
+                    }.getOrDefault(savedPrefs.getDeviceId())
                     val localPayload = com.alhaq.amnishield.data.sync.PolicySyncManager.exportLocalPolicyPayload(context)
-                    val result = rest.claimPairingToken(extractedPin, deviceName, "android", currentUserId, currentDeviceId, localPayload)
+                    val result = rest.claimPairingToken(
+                        token = extractedPin,
+                        deviceName = deviceName,
+                        platform = "android",
+                        claimingUserId = currentUserId,
+                        currentDeviceId = currentDeviceId,
+                        claimerPolicyPayload = localPayload,
+                        accessToken = activeSession?.accessToken
+                    )
                     withContext(Dispatchers.Main) {
                         isPairingInProgress = false
                         if (result.success) {
@@ -2168,10 +2179,21 @@ fun ProfileScreen(
                             coroutineScope.launch(Dispatchers.IO) {
                                 val rest = com.alhaq.amnishield.data.sync.SupabaseRest()
                                 val savedPrefs = com.alhaq.amnishield.utils.SavedPreferencesLoader(context)
-                                val currentUserId = savedPrefs.getUserId()
-                                val currentDeviceId = com.alhaq.amnishield.data.sync.SecureKeyStore(context).deviceId
+                                val activeSession = com.alhaq.amnishield.data.sync.PolicySyncManager.resolveActiveSession(context, rest)
+                                val currentUserId = activeSession?.userId ?: savedPrefs.getUserId()
+                                val currentDeviceId = runCatching {
+                                    com.alhaq.amnishield.data.sync.SecureKeyStore(context).deviceId
+                                }.getOrDefault(savedPrefs.getDeviceId())
                                 val localPayload = com.alhaq.amnishield.data.sync.PolicySyncManager.exportLocalPolicyPayload(context)
-                                val result = rest.claimPairingToken(pairingPinInput, deviceName, "android", currentUserId, currentDeviceId, localPayload)
+                                val result = rest.claimPairingToken(
+                                    token = pairingPinInput,
+                                    deviceName = deviceName,
+                                    platform = "android",
+                                    claimingUserId = currentUserId,
+                                    currentDeviceId = currentDeviceId,
+                                    claimerPolicyPayload = localPayload,
+                                    accessToken = activeSession?.accessToken
+                                )
                                 withContext(Dispatchers.Main) {
                                     isPairingInProgress = false
                                     if (result.success) {
@@ -2254,12 +2276,12 @@ fun ProfileScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "This will immediately unlink this device from the AmniShield Sync Hub, purge your cloud-paired tokens, clear local focus profile settings, and sign you out.",
+                        text = "This will permanently delete your AmniShield cloud account, encrypted sync vault, paired devices, and cloud rules, then sign you out of this device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "For full account deletion from our active cloud databases, visit the Deletion Portal or contact support@alhaq.uk.",
+                        text = "This action cannot be undone. Contact support@alhaq.uk if you need billing assistance.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.SemiBold
@@ -2270,31 +2292,41 @@ fun ProfileScreen(
                 Button(
                     onClick = {
                         showDeleteAccountDialog = false
-                        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-                        prefs.edit()
-                            .putString("profile_name", "AmniShield User")
-                            .putString("profile_email", "")
-                            .putString("profile_bio", "")
-                            .putBoolean("is_paired_with_console", false)
-                            .remove("paired_device_id")
-                            .apply()
-
-                        name = "AmniShield User"
-                        email = ""
-                        bio = ""
-                        isPairedWithConsole = false
-                        pairedDeviceId = null
-
-                        val savedPrefs = com.alhaq.amnishield.utils.SavedPreferencesLoader(context)
-                        savedPrefs.setConsoleManaged(false)
-
-                        onGoogleSignOut()
-                        Toast.makeText(context, "Account unlinked and local profile data purged.", Toast.LENGTH_LONG).show()
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val rest = com.alhaq.amnishield.data.sync.SupabaseRest()
+                            val activeSession = com.alhaq.amnishield.data.sync.PolicySyncManager.resolveActiveSession(context, rest)
+                            val cloudDeleted = if (activeSession != null) {
+                                runCatching { rest.deleteAccount(activeSession) }.getOrDefault(false)
+                            } else {
+                                false
+                            }
+                            com.alhaq.amnishield.data.sync.PolicySyncManager.clearSessionOnSignOut(context)
+                            val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+                            prefs.edit()
+                                .putString("profile_name", "AmniShield User")
+                                .putString("profile_email", "")
+                                .putString("profile_bio", "")
+                                .apply()
+                            withContext(Dispatchers.Main) {
+                                name = "AmniShield User"
+                                email = ""
+                                bio = ""
+                                isPairedWithConsole = false
+                                pairedDeviceId = null
+                                onGoogleSignOut()
+                                val msg = if (cloudDeleted) {
+                                    "Cloud account and local data permanently deleted."
+                                } else {
+                                    "Device unlinked and local account data purged."
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Purge & Unlink", fontWeight = FontWeight.Bold)
+                    Text("Delete Account", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

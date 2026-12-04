@@ -64,22 +64,21 @@ AmniShield is an open-source, privacy-first digital wellness and content-blockin
 
 ---
 
-## Cloud Policy Synchronization & PolicyPayload v2 Architecture
+## Cloud Policy Synchronization & PolicyPayload v2.1 Architecture
 
 AmniShield provides optional multi-platform policy synchronization across Android, Web Admin Console, and Browser Extensions via Supabase REST and Realtime channels.
 
-1. **PolicyPayload v2 Specification:**
-   - Unified data model containing structured `websites`, `keywords`, `apps`, `schedules` (multi-blocker weekly/daily rules), and `settings` (`strict_mode`, `allow_unblur`, `reel_blocker`).
-   - Backwards-compatible parser and bidirectional conversion between legacy v1 flat schedules and v2 multi-target schedule rules.
-2. **Synchronization Strategies:**
-   - **`MERGE`:** Unions local and remote domains, keywords, and schedules without destructive overwrites.
-   - **`FORCE_REPLACE`:** Authoritative remote replacement with pre-sync local snapshot backup enabling instant rollback upon failure.
-3. **Transport Layer (`SupabaseRest.kt`):**
-   - Lightweight, zero-proprietary-SDK HTTP REST implementation avoiding heavyweight third-party bloat.
-   - Endpoints for JWT token exchange, device registration, pairing verification, policy GET/POST, and encrypted storage.
+1. **PolicyPayload v2.1 Specification (`schema_version = 2`, `schema_minor = 1`, `payload_version = "2.1"`):**
+   - Unified data model isolating `blocked_domains` from `blocked_keywords`, alongside `blocked_apps`, `named_block_lists`, `blocked_categories`, `schedules` (multi-blocker weekly/daily rules), `launch_limits`, `reel_blocker`, `focus_mode`, and v0.4.0 models (`unified_rules`, `always_on_shields`, `screen_time_limits`) with custom per-rule PIN hashes stripped on export.
+   - Backwards-compatible parser and bidirectional conversion between legacy v1 flat schedules, v2.0 payloads, and v2.1 unified rules.
+2. **Synchronization Strategies & Offline Fail-Closed Guarantees:**
+   - **`MERGE`:** Unions local and remote domains, keywords, schedules, and unified rules without destructive overwrites; permits cached payload fallback offline.
+   - **`FORCE_REPLACE`:** Authoritative remote replacement with mandatory user warning modal and automatic pre-sync recovery snapshot (`PreSyncRuleSnapshot` covering Master PIN, `UnifiedBlockRule`, `AlwaysOnShieldsConfig`, schedules, and limits). Fails closed offline without overwriting local rules from stale cache.
+3. **Zero-Knowledge E2EE (`SyncCryptoEngine.kt`) & Transport Layer (`SupabaseRest.kt`):**
+   - Client-side PBKDF2-HMAC-SHA256 (600,000 iterations) KEK derivation and AES-256-GCM DEK wrapping (`public.vault`) + record encryption (`public.sync_records`, wire format `v1:<iv_b64>:<ct_b64>` with AAD `<userId>:<recordKey>`). Cleartext uploads to `sync_records` are strictly forbidden.
+   - Lightweight, zero-proprietary-SDK HTTP REST implementation with BuildConfig-driven Supabase/FCM endpoints, mutex-serialized JWT token refresh (`PolicySyncManager.resolveActiveSession`), atomic authenticated pairing RPCs (`create_pairing_session`, `claim_pairing_token`), and full server-side account erasure (`POST /functions/v1/delete-account`).
 4. **Adaptive UI Integration:**
-   - Live pairing flows via 6-digit PIN and QR codes in `ProfileScreen.kt` and `SettingsScreen.kt`.
-   - Real-time cloud sync status badges and manual sync triggers embedded in the adaptive Compose shell (`AmniShieldAdaptiveApp.kt`).
+   - Live pairing flows via 6-digit PIN and local SVG QR codes in `ProfileScreen.kt` and `SettingsScreen.kt`, unified sign-out teardown (`PolicySyncManager.clearSessionOnSignOut`), and real-time cloud sync status badges in `AmniShieldAdaptiveApp.kt`.
 
 ---
 

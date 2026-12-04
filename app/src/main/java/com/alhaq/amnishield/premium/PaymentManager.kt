@@ -17,7 +17,8 @@ import java.util.concurrent.Executors
 
 object PaymentManager {
 
-    private const val SUPABASE_CHECKOUT_URL = "https://jrgpmcomvibgklmvnxud.supabase.co/functions/v1/stripe-checkout"
+    private val supabaseCheckoutUrl: String
+        get() = "${com.alhaq.amnishield.data.sync.SupabaseRest.BASE_URL}/functions/v1/stripe-checkout"
     private const val FALLBACK_PRICING_URL = "https://amnishield.com/#pricing"
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -57,10 +58,14 @@ object PaymentManager {
             var finalUrl: String? = null
 
             try {
-                val url = URL(SUPABASE_CHECKOUT_URL)
+                val url = URL(supabaseCheckoutUrl)
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
+                val anonKey = com.alhaq.amnishield.data.sync.SupabaseRest.ANON_KEY
+                if (anonKey.isNotBlank()) {
+                    conn.setRequestProperty("apikey", anonKey)
+                }
                 conn.connectTimeout = 8000
                 conn.readTimeout = 8000
                 conn.doOutput = true

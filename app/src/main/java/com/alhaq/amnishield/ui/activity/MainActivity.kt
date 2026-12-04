@@ -161,13 +161,16 @@ class MainActivity : AppCompatActivity() {
                 val rest = com.alhaq.amnishield.data.sync.SupabaseRest()
                 var profile: com.alhaq.amnishield.data.sync.SupabaseRest.UserProfile? = null
 
+                var activeAccessToken: String? = null
                 if (!account.idToken.isNullOrBlank()) {
                     try {
                         val session = rest.signInWithGoogleIdToken(account.idToken)
                         if (session != null) {
-                            com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity).apply {
-                                accessToken = session.accessToken
-                                refreshToken = session.refreshToken
+                            activeAccessToken = session.accessToken
+                            runCatching {
+                                com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity).saveSession(session)
+                            }.onFailure { err ->
+                                android.util.Log.e("MainActivity", "Failed to store session in SecureKeyStore", err)
                             }
                             savedPreferencesLoader.saveUserProfile(
                                 session.userId,
@@ -183,7 +186,9 @@ class MainActivity : AppCompatActivity() {
 
                 if (profile == null && !account.email.isNullOrBlank()) {
                     try {
-                        profile = rest.fetchProfileByEmail(account.email)
+                        val fallbackToken = activeAccessToken ?: com.alhaq.amnishield.data.sync.PolicySyncManager
+                            .resolveActiveSession(this@MainActivity, rest)?.accessToken
+                        profile = rest.fetchProfileByEmail(account.email, fallbackToken)
                     } catch (e: Exception) {
                         android.util.Log.w("MainActivity", "Fetch profile by email failed", e)
                     }
@@ -581,10 +586,21 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch(Dispatchers.IO) {
                     try {
                         val rest = com.alhaq.amnishield.data.sync.SupabaseRest()
-                        val currentUserId = savedPreferencesLoader.getUserId()
-                        val currentDeviceId = com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity).deviceId
+                        val activeSession = com.alhaq.amnishield.data.sync.PolicySyncManager.resolveActiveSession(this@MainActivity, rest)
+                        val currentUserId = activeSession?.userId ?: savedPreferencesLoader.getUserId()
+                        val currentDeviceId = runCatching {
+                            com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity).deviceId
+                        }.getOrDefault(savedPreferencesLoader.getDeviceId())
                         val localPayload = com.alhaq.amnishield.data.sync.PolicySyncManager.exportLocalPolicyPayload(this@MainActivity)
-                        val result = rest.claimPairingToken(pairPin, deviceName, "android", currentUserId, currentDeviceId, localPayload)
+                        val result = rest.claimPairingToken(
+                            token = pairPin,
+                            deviceName = deviceName,
+                            platform = "android",
+                            claimingUserId = currentUserId,
+                            currentDeviceId = currentDeviceId,
+                            claimerPolicyPayload = localPayload,
+                            accessToken = activeSession?.accessToken
+                        )
                         if (result.success) {
                             if (result.isManaged) {
                                 savedPreferencesLoader.setConsoleManaged(true, result.deviceId, result.ownerId)
@@ -652,9 +668,11 @@ class MainActivity : AppCompatActivity() {
                     try {
                         val rest = com.alhaq.amnishield.data.sync.SupabaseRest()
                         val session = rest.verifyOtp(email, token, "email")
-                        val keyStore = com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity)
-                        keyStore.accessToken = session.accessToken
-                        keyStore.refreshToken = session.refreshToken
+                        runCatching {
+                            com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity).saveSession(session)
+                        }.onFailure { err ->
+                            android.util.Log.e("MainActivity", "Failed to save OTP session to SecureKeyStore", err)
+                        }
                         savedPreferencesLoader.saveUserProfile(
                             session.userId,
                             session.email ?: email
@@ -698,9 +716,11 @@ class MainActivity : AppCompatActivity() {
                     email = userEmail,
                     expiresAt = System.currentTimeMillis() + 3600_000L
                 )
-                val keyStore = com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity)
-                keyStore.accessToken = session.accessToken
-                if (session.refreshToken.isNotBlank()) keyStore.refreshToken = session.refreshToken
+                runCatching {
+                    com.alhaq.amnishield.data.sync.SecureKeyStore(this@MainActivity).saveSession(session)
+                }.onFailure { err ->
+                    android.util.Log.e("MainActivity", "Failed to save deep-link session to SecureKeyStore", err)
+                }
                 if (userId.isNotBlank() || !userEmail.isNullOrBlank()) {
                     savedPreferencesLoader.saveUserProfile(
                         userId,
@@ -730,7 +750,7 @@ class MainActivity : AppCompatActivity() {
         val expiryDate = java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(java.util.Date(payload.expires))
         com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle("Pro License Activated!")
-            .setMessage("Welcome to AmniShield Pro!\n\n- Account: ${payload.email}\n- Plan: ${payload.type.replaceFirstChar { it.uppercase() }}\n- Valid Until: $expiryDate\n\nAll premium security features, advanced rules, and tamper protections are now fully unlocked on this device. Cross-device cloud sync is coming soon in Pro (Milestone V1.1).")
+            .setMessage("Welcome to AmniShield Pro!\n\n- Account: ${payload.email}\n- Plan: ${payload.type.replaceFirstChar { it.uppercase() }}\n- Valid Until: $expiryDate\n\nAll premium security features, advanced rules, cross-device cloud sync, and tamper protections are now fully unlocked on this device.")
             .setPositiveButton("Continue", null)
             .show()
     }
@@ -2101,13 +2121,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(getString(R.string.sign_out_confirmation))
             .setPositiveButton(getString(R.string.sign_out)) { _, _ ->
                 googleSignInHelper.signOut {
-                    val prefs = getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-                    prefs.edit().apply {
-                        remove("profile_name")
-                        remove("profile_email")
-                        putBoolean("is_google_signed_in", false)
-                        apply()
-                    }
+                    com.alhaq.amnishield.data.sync.PolicySyncManager.clearSessionOnSignOut(this@MainActivity)
                     isGoogleSignedInState.value = false
                     syncAdaptiveProfileState()
                     if (::binding.isInitialized) {

@@ -1,15 +1,21 @@
 package com.alhaq.amnishield.data.sync
 
+import android.util.Log
+import com.alhaq.amnishield.BuildConfig
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import java.io.IOException
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class SupabaseRest(
-    private val baseUrl: String = "https://jrgpmcomvibgklmvnxud.supabase.co",
+    private val baseUrl: String = BASE_URL,
     private val anonKey: String = ANON_KEY,
 ) {
     private val client = OkHttpClient()
@@ -27,7 +33,12 @@ class SupabaseRest(
         val expiresAt: Long = System.currentTimeMillis() + 3600_000L,
     )
 
-    data class VaultRow(val saltB64: String, val paramsJson: String, val wrappedB64: String)
+    data class VaultRow(
+        val saltB64: String,
+        val kdfIterations: Int = SyncCryptoEngine.DEFAULT_KDF_ITERATIONS,
+        val paramsJson: String = """{"alg":"PBKDF2-SHA256","iterations":${SyncCryptoEngine.DEFAULT_KDF_ITERATIONS}}""",
+        val wrappedB64: String
+    )
 
     data class SyncRow(
         val namespace: String,
@@ -54,16 +65,66 @@ class SupabaseRest(
         val policyPayload: JsonObject? = null
     )
 
+    data class UserProfile(
+        val id: String,
+        val email: String?,
+        val isPremium: Boolean,
+        val role: String,
+        val licenseKey: String?,
+    )
+
+    data class PairingSessionResult(
+        val success: Boolean,
+        val deviceId: String? = null,
+        val ownerId: String? = null,
+        val pairingToken: String? = null,
+        val expiresAt: String? = null,
+        val activeCount: Int = 0,
+        val errorCode: String? = null,
+        val message: String = ""
+    )
+
+    data class PairingResult(
+        val success: Boolean,
+        val deviceId: String?,
+        val ownerId: String?,
+        val isManaged: Boolean,
+        val policyPayload: JsonObject?,
+        val message: String,
+        val errorCode: String? = null,
+        val activeCount: Int = 0
+    )
+
+    data class DeviceQuotaResult(
+        val allowed: Boolean,
+        val activeCount: Int = 0,
+        val message: String = ""
+    )
+
+    data class CommunityAccessResult(
+        val success: Boolean,
+        val status: String? = null,
+        val appId: String? = null,
+        val licenseKey: String? = null,
+        val tempExpiresAt: Long? = null,
+        val verifiedExpiresAt: Long? = null,
+        val message: String? = null,
+    )
+
+    private fun urlEncode(value: String): String =
+        URLEncoder.encode(value.trim(), StandardCharsets.UTF_8.name())
+
     private fun parseSession(body: JsonObject): Session? {
         val token = body.get("access_token")?.takeIf { !it.isJsonNull }?.asString ?: return null
-        val user = body.getAsJsonObject("user")
-        val expiresIn = body.get("expires_in")?.asLong ?: 3600
+        val user = body.getAsJsonObject("user") ?: return null
+        val userId = user.get("id")?.takeIf { !it.isJsonNull }?.asString ?: return null
+        val expiresIn = body.get("expires_in")?.takeIf { !it.isJsonNull }?.asLong ?: 3600L
         return Session(
             accessToken = token,
-            refreshToken = body.get("refresh_token").asString,
-            userId = user.get("id").asString,
+            refreshToken = body.get("refresh_token")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+            userId = userId,
             email = user.get("email")?.takeIf { !it.isJsonNull }?.asString,
-            expiresAt = System.currentTimeMillis() + expiresIn * 1000,
+            expiresAt = System.currentTimeMillis() + expiresIn * 1000L,
         )
     }
 
@@ -78,7 +139,7 @@ class SupabaseRest(
             val text = resp.body?.string().orEmpty()
             val obj = if (text.isBlank()) JsonObject() else {
                 try {
-                    gson.fromJson(text, JsonObject::class.java)
+                    gson.fromJson(text, JsonObject::class.java) ?: JsonObject()
                 } catch (_: Exception) {
                     JsonObject()
                 }
@@ -94,14 +155,6 @@ class SupabaseRest(
             return obj
         }
     }
-
-    data class UserProfile(
-        val id: String,
-        val email: String?,
-        val isPremium: Boolean,
-        val role: String,
-        val licenseKey: String?,
-    )
 
     fun signUp(email: String, password: String): Session? {
         val body = JsonObject().apply { addProperty("email", email); addProperty("password", password) }
@@ -146,7 +199,6 @@ class SupabaseRest(
         val cleanToken = token.replace("\\s+".toRegex(), "").trim()
         val cleanEmail = email.trim().lowercase()
 
-        // 1. Primary verification attempt with requested type (standard Supabase GoTrue OTP)
         try {
             val body = JsonObject().apply {
                 addProperty("email", cleanEmail)
@@ -156,7 +208,6 @@ class SupabaseRest(
             val session = parseSession(postAuth("verify", body))
             if (session != null) return session
         } catch (e: Exception) {
-            // If primary type failed and was "email", try fallback to "signup" or "magiclink"
             if (type == "email") {
                 val fallbacks = listOf("signup", "magiclink", "recovery")
                 for (fb in fallbacks) {
@@ -169,7 +220,7 @@ class SupabaseRest(
                         val session = parseSession(postAuth("verify", body))
                         if (session != null) return session
                     } catch (_: Exception) {
-                        // ignore and try next fallback
+                        // Try next fallback OTP type
                     }
                 }
             }
@@ -179,8 +230,9 @@ class SupabaseRest(
     }
 
     fun fetchProfile(session: Session): UserProfile? {
-        val text = authedGet(session, "profiles?id=eq.${session.userId}&select=id,email,is_premium,role,license_key")
-        val arr = gson.fromJson(text, com.google.gson.JsonArray::class.java)
+        val encodedUserId = urlEncode(session.userId)
+        val text = authedGet(session, "profiles?id=eq.$encodedUserId&select=id,email,is_premium,role,license_key")
+        val arr = gson.fromJson(text, JsonArray::class.java) ?: return null
         if (arr.size() == 0) return null
         val o = arr[0].asJsonObject
         return UserProfile(
@@ -193,19 +245,20 @@ class SupabaseRest(
     }
 
     fun fetchProfileByEmail(email: String, accessToken: String? = null): UserProfile? {
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: return null
         val cleanEmail = email.trim().lowercase()
-        val reqBuilder = Request.Builder()
-            .url("$baseUrl/rest/v1/profiles?email=eq.$cleanEmail&select=id,email,is_premium,role,license_key")
+        val encodedEmail = urlEncode(cleanEmail)
+        val req = Request.Builder()
+            .url("$baseUrl/rest/v1/profiles?email=eq.$encodedEmail&select=id,email,is_premium,role,license_key")
             .header("apikey", anonKey)
+            .header("Authorization", "Bearer $token")
             .header("Accept", "application/json")
-        if (accessToken != null) {
-            reqBuilder.header("Authorization", "Bearer $accessToken")
-        }
-        val req = reqBuilder.build()
+            .get()
+            .build()
         client.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful || text.isBlank()) return null
-            val arr = gson.fromJson(text, com.google.gson.JsonArray::class.java)
+            val arr = gson.fromJson(text, JsonArray::class.java)
             if (arr == null || arr.size() == 0) return null
             val o = arr[0].asJsonObject
             return UserProfile(
@@ -240,6 +293,27 @@ class SupabaseRest(
         }
     }
 
+    fun deleteAccount(session: Session): Boolean {
+        val req = Request.Builder()
+            .url("$baseUrl/functions/v1/delete-account")
+            .header("apikey", anonKey)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Content-Type", "application/json")
+            .post("{}".toRequestBody(jsonType))
+            .build()
+        return try {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.e(TAG, "delete-account Edge Function failed (${resp.code}): ${resp.body?.string()}")
+                }
+                resp.isSuccessful
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "delete-account Edge Function exception", e)
+            false
+        }
+    }
+
     private fun authedGet(session: Session, path: String): String {
         val req = Request.Builder()
             .url("$baseUrl/rest/v1/$path")
@@ -254,7 +328,7 @@ class SupabaseRest(
         }
     }
 
-    private fun authedPost(session: Session, path: String, jsonBody: String, prefer: String) {
+    private fun authedPost(session: Session, path: String, jsonBody: String, prefer: String): String {
         val req = Request.Builder()
             .url("$baseUrl/rest/v1/$path")
             .header("apikey", anonKey)
@@ -264,30 +338,55 @@ class SupabaseRest(
             .post(jsonBody.toRequestBody(jsonType))
             .build()
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("write failed (${resp.code}): ${resp.body?.string()}")
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("write failed (${resp.code}): $text")
+            return text
         }
     }
 
     fun getVault(session: Session): VaultRow? {
-        val text = authedGet(session, "vault?user_id=eq.${session.userId}&select=kdf_salt,kdf_params,wrapped_dek")
-        val arr = gson.fromJson(text, com.google.gson.JsonArray::class.java)
+        val encodedUserId = urlEncode(session.userId)
+        val text = authedGet(session, "vault?user_id=eq.$encodedUserId&select=kdf_salt,kdf_iterations,kdf_params,wrapped_dek")
+        val arr = gson.fromJson(text, JsonArray::class.java) ?: return null
         if (arr.size() == 0) return null
         val row = arr[0].asJsonObject
+        val iterations = row.get("kdf_iterations")?.takeIf { !it.isJsonNull }?.asInt
+            ?: runCatching {
+                row.getAsJsonObject("kdf_params")?.get("iterations")?.asInt
+            }.getOrNull()
+            ?: SyncCryptoEngine.DEFAULT_KDF_ITERATIONS
+        val paramsJson = row.get("kdf_params")?.takeIf { !it.isJsonNull }?.toString()
+            ?: """{"alg":"PBKDF2-SHA256","iterations":$iterations}"""
         return VaultRow(
             saltB64 = row.get("kdf_salt").asString,
-            paramsJson = row.get("kdf_params").toString(),
+            kdfIterations = iterations.coerceIn(
+                SyncCryptoEngine.MIN_KDF_ITERATIONS,
+                SyncCryptoEngine.MAX_KDF_ITERATIONS
+            ),
+            paramsJson = paramsJson,
             wrappedB64 = row.get("wrapped_dek").asString,
         )
     }
 
-    fun insertVault(session: Session, saltB64: String, paramsJson: String, wrappedB64: String) {
+    fun insertVault(
+        session: Session,
+        saltB64: String,
+        wrappedB64: String,
+        kdfIterations: Int = SyncCryptoEngine.DEFAULT_KDF_ITERATIONS,
+        paramsJson: String = """{"alg":"PBKDF2-SHA256","iterations":$kdfIterations}"""
+    ) {
         val obj = JsonObject().apply {
             addProperty("user_id", session.userId)
             addProperty("kdf_salt", saltB64)
+            addProperty(
+                "kdf_iterations",
+                kdfIterations.coerceIn(SyncCryptoEngine.MIN_KDF_ITERATIONS, SyncCryptoEngine.MAX_KDF_ITERATIONS)
+            )
             add("kdf_params", gson.fromJson(paramsJson, JsonObject::class.java))
             addProperty("wrapped_dek", wrappedB64)
+            addProperty("updated_at", java.time.Instant.now().toString())
         }
-        authedPost(session, "vault", obj.toString(), "return=minimal")
+        authedPost(session, "vault?on_conflict=user_id", "[$obj]", "resolution=merge-duplicates,return=minimal")
     }
 
     fun upsertDevice(
@@ -317,13 +416,13 @@ class SupabaseRest(
     }
 
     fun devices(session: Session): List<DeviceRow> {
+        val encodedUserId = urlEncode(session.userId)
         val selectCols = "id,owner_id,user_id,device_name,label,platform,is_managed,policy_payload,last_heartbeat,last_seen,is_online,sync_enabled"
-        val text = try {
-            authedGet(session, "devices?or=(user_id.eq.${session.userId},owner_id.eq.${session.userId})&select=$selectCols&order=last_heartbeat.desc.nullslast")
-        } catch (_: Exception) {
-            authedGet(session, "devices?user_id=eq.${session.userId}&select=id,platform,label,last_seen&order=last_seen.desc")
-        }
-        return gson.fromJson(text, com.google.gson.JsonArray::class.java).map { el ->
+        val text = authedGet(
+            session,
+            "devices?or=(user_id.eq.$encodedUserId,owner_id.eq.$encodedUserId)&select=$selectCols&order=last_heartbeat.desc.nullslast"
+        )
+        return gson.fromJson(text, JsonArray::class.java).map { el ->
             val o = el.asJsonObject
             val labelVal = o.get("label")?.takeIf { !it.isJsonNull }?.asString
                 ?: o.get("device_name")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
@@ -352,32 +451,33 @@ class SupabaseRest(
     }
 
     fun clearDeviceToken(session: Session, id: String) {
+        val encodedId = urlEncode(id)
         val req = Request.Builder()
-            .url("$baseUrl/rest/v1/devices?id=eq.$id")
+            .url("$baseUrl/rest/v1/devices?id=eq.$encodedId")
             .header("apikey", anonKey)
             .header("Authorization", "Bearer ${session.accessToken}")
             .header("Content-Type", "application/json")
             .header("Prefer", "return=minimal")
-            .patch(JsonObject().apply { add("fcm_token", com.google.gson.JsonNull.INSTANCE) }.toString().toRequestBody(jsonType))
+            .patch(JsonObject().apply { add("fcm_token", JsonNull.INSTANCE) }.toString().toRequestBody(jsonType))
             .build()
         client.newCall(req).execute().use { }
     }
 
-    fun fetchDevicePolicy(deviceId: String, accessToken: String? = null): JsonObject? {
+    fun fetchDevicePolicy(deviceId: String, accessToken: String?): JsonObject? {
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: return null
         if (deviceId.isBlank()) return null
-        val encodedId = java.net.URLEncoder.encode(deviceId.trim(), "UTF-8")
-        val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        val encodedId = urlEncode(deviceId)
         val req = Request.Builder()
             .url("$baseUrl/rest/v1/devices?id=eq.$encodedId&select=id,owner_id,user_id,device_name,label,is_managed,policy_payload,sync_enabled")
             .header("apikey", anonKey)
-            .header("Authorization", "Bearer $bearer")
+            .header("Authorization", "Bearer $token")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val body = resp.body?.string().orEmpty()
             if (body.isBlank()) return null
-            val array = gson.fromJson(body, com.google.gson.JsonArray::class.java)
+            val array = gson.fromJson(body, JsonArray::class.java)
             if (array == null || array.size() == 0) return null
             val devObj = array[0].asJsonObject
             return if (devObj.has("policy_payload") && !devObj.get("policy_payload").isJsonNull && devObj.get("policy_payload").isJsonObject) {
@@ -392,11 +492,11 @@ class SupabaseRest(
         deviceId: String,
         policyPayload: JsonObject,
         deviceName: String? = null,
-        accessToken: String? = null
+        accessToken: String?
     ): Boolean {
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: return false
         if (deviceId.isBlank()) return false
-        val encodedId = java.net.URLEncoder.encode(deviceId.trim(), "UTF-8")
-        val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        val encodedId = urlEncode(deviceId)
         val nowIso = java.time.Instant.now().toString()
         val updateObj = JsonObject().apply {
             add("policy_payload", policyPayload)
@@ -413,31 +513,34 @@ class SupabaseRest(
         val req = Request.Builder()
             .url("$baseUrl/rest/v1/devices?id=eq.$encodedId")
             .header("apikey", anonKey)
-            .header("Authorization", "Bearer $bearer")
+            .header("Authorization", "Bearer $token")
             .header("Content-Type", "application/json")
             .header("Prefer", "return=minimal")
             .patch(updateObj.toString().toRequestBody(jsonType))
             .build()
         client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                Log.w(TAG, "updateDevicePolicy failed (${resp.code})")
+            }
             return resp.isSuccessful
         }
     }
 
-    fun fetchPolicyByOwner(ownerId: String, accessToken: String? = null): JsonObject? {
+    fun fetchPolicyByOwner(ownerId: String, accessToken: String?): JsonObject? {
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: return null
         if (ownerId.isBlank()) return null
-        val encodedOwner = java.net.URLEncoder.encode(ownerId.trim(), "UTF-8")
-        val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        val encodedOwner = urlEncode(ownerId)
         val req = Request.Builder()
             .url("$baseUrl/rest/v1/devices?or=(owner_id.eq.$encodedOwner,user_id.eq.$encodedOwner)&select=id,policy_payload,last_heartbeat&order=last_heartbeat.desc.nullslast")
             .header("apikey", anonKey)
-            .header("Authorization", "Bearer $bearer")
+            .header("Authorization", "Bearer $token")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val body = resp.body?.string().orEmpty()
             if (body.isBlank()) return null
-            val array = gson.fromJson(body, com.google.gson.JsonArray::class.java) ?: return null
+            val array = gson.fromJson(body, JsonArray::class.java) ?: return null
             for (elem in array) {
                 val obj = elem.asJsonObject
                 if (obj.has("policy_payload") && !obj.get("policy_payload").isJsonNull && obj.get("policy_payload").isJsonObject) {
@@ -456,17 +559,17 @@ class SupabaseRest(
         deviceId: String?,
         deviceName: String,
         policyPayload: JsonObject,
-        accessToken: String? = null
+        accessToken: String?
     ): Boolean {
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: return false
         if (ownerId.isBlank()) return false
-        val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
         val nowIso = java.time.Instant.now().toString()
         if (!deviceId.isNullOrBlank()) {
-            if (updateDevicePolicy(deviceId, policyPayload, deviceName, bearer)) {
+            if (updateDevicePolicy(deviceId, policyPayload, deviceName, token)) {
                 return true
             }
         }
-        val encodedOwner = java.net.URLEncoder.encode(ownerId.trim(), "UTF-8")
+        val encodedOwner = urlEncode(ownerId)
         val updateObj = JsonObject().apply {
             add("policy_payload", policyPayload)
             addProperty("last_heartbeat", nowIso)
@@ -477,102 +580,134 @@ class SupabaseRest(
         val patchReq = Request.Builder()
             .url("$baseUrl/rest/v1/devices?or=(owner_id.eq.$encodedOwner,user_id.eq.$encodedOwner)&platform=eq.android")
             .header("apikey", anonKey)
-            .header("Authorization", "Bearer $bearer")
+            .header("Authorization", "Bearer $token")
             .header("Content-Type", "application/json")
             .header("Prefer", "return=minimal")
             .patch(updateObj.toString().toRequestBody(jsonType))
             .build()
         client.newCall(patchReq).execute().use { resp ->
-            if (resp.isSuccessful) return true
+            if (!resp.isSuccessful) {
+                Log.w(TAG, "upsertDevicePolicyForOwner failed (${resp.code})")
+            }
+            return resp.isSuccessful
         }
-        return false
     }
 
-    fun fetchUserCloudPolicy(session: Session, preferredDeviceId: String? = null): JsonObject? {
-        // 1. Check preferred device ID if provided
-        if (!preferredDeviceId.isNullOrBlank()) {
-            runCatching { fetchDevicePolicy(preferredDeviceId, session.accessToken) }.getOrNull()?.let {
-                if (it.entrySet().isNotEmpty()) return it
-            }
-        }
-
-        // 2. Check user's devices in `devices` table
-        runCatching { fetchPolicyByOwner(session.userId, session.accessToken) }.getOrNull()?.let {
-            if (it.entrySet().isNotEmpty()) return it
-        }
-
-        // 3. Check `sync_records` table (`policy_v2` or `amnishield_config`)
-        runCatching {
-            val path = "sync_records?user_id=eq.${session.userId}&namespace=in.(policy_v2,amnishield_config)" +
-                "&deleted=eq.false&order=updated_at.desc&limit=5&select=namespace,record_key,ciphertext,updated_at"
-            val text = authedGet(session, path)
-            val arr = gson.fromJson(text, com.google.gson.JsonArray::class.java)
-            if (arr != null) {
-                for (el in arr) {
-                    val row = el.asJsonObject
-                    val rawCipher = row.get("ciphertext")?.takeIf { !it.isJsonNull }?.asString ?: continue
-                    val rawJson = if (rawCipher.startsWith("plain:")) rawCipher.removePrefix("plain:") else rawCipher
-                    val parsed = runCatching { gson.fromJson(rawJson, JsonObject::class.java) }.getOrNull()
-                    if (parsed != null && parsed.entrySet().isNotEmpty()) {
-                        return parsed
+    fun fetchUserCloudPolicy(
+        session: Session,
+        preferredDeviceId: String? = null,
+        dekBytes: ByteArray? = null
+    ): JsonObject? {
+        // 1. Prefer E2EE `sync_records` (`policy_v2` / `amnishield_config`) when DEK is available
+        if (dekBytes != null && dekBytes.size == 32) {
+            try {
+                val encodedUid = urlEncode(session.userId)
+                val path = "sync_records?user_id=eq.$encodedUid&namespace=in.(policy_v2,amnishield_config)" +
+                    "&deleted=eq.false&order=updated_at.desc&limit=5&select=namespace,record_key,ciphertext,updated_at"
+                val text = authedGet(session, path)
+                val arr = gson.fromJson(text, JsonArray::class.java)
+                if (arr != null) {
+                    for (el in arr) {
+                        val row = el.asJsonObject
+                        val recordKey = row.get("record_key")?.takeIf { !it.isJsonNull }?.asString ?: continue
+                        val rawCipher = row.get("ciphertext")?.takeIf { !it.isJsonNull }?.asString ?: continue
+                        if (!SyncCryptoEngine.isEncryptedEnvelope(rawCipher)) continue
+                        try {
+                            val decryptedJson = SyncCryptoEngine.decryptRecord(
+                                envelope = rawCipher,
+                                dek = dekBytes,
+                                userId = session.userId,
+                                recordKey = recordKey
+                            )
+                            val parsed = gson.fromJson(decryptedJson, JsonObject::class.java)
+                            if (parsed != null && parsed.entrySet().isNotEmpty()) {
+                                return parsed
+                            }
+                        } catch (decErr: Exception) {
+                            Log.e(TAG, "Failed to decrypt sync_records entry ($recordKey)", decErr)
+                        }
                     }
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query encrypted sync_records", e)
             }
         }
-        return null
+
+        // 2. Check preferred device ID if provided
+        if (!preferredDeviceId.isNullOrBlank()) {
+            try {
+                fetchDevicePolicy(preferredDeviceId, session.accessToken)?.let {
+                    if (it.entrySet().isNotEmpty()) return it
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to fetch device policy for $preferredDeviceId", e)
+            }
+        }
+
+        // 3. Check user's devices in `devices` table
+        return try {
+            fetchPolicyByOwner(session.userId, session.accessToken)?.takeIf { it.entrySet().isNotEmpty() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to fetch owner policy", e)
+            null
+        }
     }
 
     fun pushUserCloudPolicy(
         session: Session,
         deviceId: String,
         deviceName: String,
-        policyPayload: JsonObject
+        policyPayload: JsonObject,
+        dekBytes: ByteArray? = null
     ): Boolean {
         var anySuccess = false
-        val plainCipher = "plain:${policyPayload}"
         val nowVersion = System.currentTimeMillis()
+        val plaintextJson = policyPayload.toString()
 
-        runCatching {
-            upsertRecord(
-                session = session,
-                namespace = "policy_v2",
-                recordKey = "default",
-                deviceId = deviceId,
-                ciphertextB64 = plainCipher,
-                version = nowVersion,
-                deleted = false
-            )
-            anySuccess = true
+        // Strictly require client-side AES-256-GCM encryption for sync_records (never upload "plain:...")
+        if (dekBytes != null && dekBytes.size == 32) {
+            try {
+                val encryptedDefault = SyncCryptoEngine.encryptRecord(
+                    plaintextJson = plaintextJson,
+                    dek = dekBytes,
+                    userId = session.userId,
+                    recordKey = "default"
+                )
+                upsertRecord(
+                    session = session,
+                    namespace = "policy_v2",
+                    recordKey = "default",
+                    deviceId = deviceId,
+                    ciphertextB64 = encryptedDefault,
+                    version = nowVersion,
+                    deleted = false
+                )
+                anySuccess = true
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to push encrypted policy_v2 sync record", e)
+            }
+        } else {
+            Log.w(TAG, "Skipping sync_records upload: E2EE vault DEK not unlocked; cleartext upload refused.")
         }
 
-        runCatching {
-            upsertRecord(
-                session = session,
-                namespace = "amnishield_config",
-                recordKey = "rules",
-                deviceId = deviceId,
-                ciphertextB64 = plainCipher,
-                version = nowVersion,
-                deleted = false
-            )
-            anySuccess = true
-        }
-
-        runCatching {
+        try {
             if (upsertDevicePolicyForOwner(session.userId, deviceId, deviceName, policyPayload, session.accessToken)) {
                 anySuccess = true
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to push device policy_payload", e)
         }
 
         return anySuccess
     }
 
     fun pull(session: Session, cursor: String): List<SyncRow> {
-        val encodedCursor = java.net.URLEncoder.encode(cursor, "UTF-8")
-        val path = "sync_records?user_id=eq.${session.userId}&updated_at=gt.$encodedCursor" +
+        val encodedUserId = urlEncode(session.userId)
+        val encodedCursor = urlEncode(cursor)
+        val path = "sync_records?user_id=eq.$encodedUserId&updated_at=gt.$encodedCursor" +
             "&order=updated_at.asc&select=namespace,record_key,device_id,ciphertext,version,deleted,updated_at"
         val text = authedGet(session, path)
-        val arr = gson.fromJson(text, com.google.gson.JsonArray::class.java)
+        val arr = gson.fromJson(text, JsonArray::class.java) ?: return emptyList()
         return arr.map { el ->
             val o = el.asJsonObject
             SyncRow(
@@ -587,7 +722,18 @@ class SupabaseRest(
         }
     }
 
-    fun upsertRecord(session: Session, namespace: String, recordKey: String, deviceId: String, ciphertextB64: String, version: Long, deleted: Boolean = false) {
+    fun upsertRecord(
+        session: Session,
+        namespace: String,
+        recordKey: String,
+        deviceId: String,
+        ciphertextB64: String,
+        version: Long,
+        deleted: Boolean = false
+    ) {
+        if (!deleted && !SyncCryptoEngine.isEncryptedEnvelope(ciphertextB64)) {
+            throw SecurityException("Refusing unencrypted sync_records write; expected v1 AES-GCM envelope.")
+        }
         val obj = JsonObject().apply {
             addProperty("user_id", session.userId)
             addProperty("namespace", namespace)
@@ -596,6 +742,7 @@ class SupabaseRest(
             addProperty("ciphertext", ciphertextB64)
             addProperty("version", version)
             addProperty("deleted", deleted)
+            addProperty("updated_at", java.time.Instant.now().toString())
         }
         authedPost(
             session,
@@ -605,34 +752,28 @@ class SupabaseRest(
         )
     }
 
-    data class PairingResult(
-        val success: Boolean,
-        val deviceId: String?,
-        val ownerId: String?,
-        val isManaged: Boolean,
-        val policyPayload: JsonObject?,
-        val message: String
-    )
-
-    data class DeviceQuotaResult(
-        val allowed: Boolean,
-        val activeCount: Int = 0,
-        val message: String = ""
-    )
-
-    fun checkDeviceQuota(userId: String, currentDeviceId: String? = null): DeviceQuotaResult {
+    fun checkDeviceQuota(
+        userId: String,
+        currentDeviceId: String? = null,
+        accessToken: String? = null
+    ): DeviceQuotaResult {
+        val token = accessToken?.takeIf { it.isNotBlank() }
+            ?: return DeviceQuotaResult(allowed = false, activeCount = 0, message = "Authentication required to verify device quota.")
         return try {
+            val encodedUid = urlEncode(userId)
             val req = Request.Builder()
-                .url("$baseUrl/rest/v1/devices?or=(user_id.eq.$userId,owner_id.eq.$userId)&select=id,platform,pairing_token")
+                .url("$baseUrl/rest/v1/devices?or=(user_id.eq.$encodedUid,owner_id.eq.$encodedUid)&select=id,platform,pairing_token")
                 .header("apikey", anonKey)
-                .header("Authorization", "Bearer $anonKey")
+                .header("Authorization", "Bearer $token")
                 .get()
                 .build()
 
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return DeviceQuotaResult(allowed = true, activeCount = 0)
+                if (!resp.isSuccessful) {
+                    return DeviceQuotaResult(allowed = false, activeCount = 0, message = "Quota check failed (${resp.code})")
+                }
                 val text = resp.body?.string().orEmpty()
-                val arr = gson.fromJson(text, com.google.gson.JsonArray::class.java)
+                val arr = gson.fromJson(text, JsonArray::class.java)
                     ?: return DeviceQuotaResult(allowed = true, activeCount = 0)
                 val activeDevices = mutableListOf<JsonObject>()
                 for (elem in arr) {
@@ -651,23 +792,57 @@ class SupabaseRest(
                 if (isExisting) {
                     return DeviceQuotaResult(allowed = true, activeCount = activeDevices.size)
                 }
-                if (activeDevices.size >= 5) {
+                if (activeDevices.size >= PolicySyncManager.MAX_PAIRED_DEVICES) {
                     return DeviceQuotaResult(
                         allowed = false,
                         activeCount = activeDevices.size,
-                        message = "Device limit reached (${activeDevices.size}/5 active devices). Please remove an existing device from the AmniShield Console or App before pairing."
+                        message = "Device limit reached (${activeDevices.size}/${PolicySyncManager.MAX_PAIRED_DEVICES} active devices). Please remove an existing device before pairing."
                     )
                 }
                 DeviceQuotaResult(allowed = true, activeCount = activeDevices.size)
             }
-        } catch (_: Exception) {
-            DeviceQuotaResult(allowed = true, activeCount = 0)
+        } catch (e: Exception) {
+            Log.e(TAG, "checkDeviceQuota exception", e)
+            DeviceQuotaResult(allowed = false, activeCount = 0, message = e.message ?: "Quota check error")
         }
     }
 
     /**
-     * Claims an ephemeral 6-digit pairing token generated by the Web Admin Console.
-     * Updates the pending device record with real hardware model, clears token, and retrieves the initial policy payload.
+     * Calls the atomic SECURITY DEFINER RPC `create_pairing_session` as an authenticated user.
+     */
+    fun createPairingSession(
+        session: Session,
+        deviceName: String,
+        platform: String = "android",
+        policyPayload: JsonObject = JsonObject()
+    ): PairingSessionResult {
+        return try {
+            val rpcBody = JsonObject().apply {
+                addProperty("p_device_name", deviceName)
+                addProperty("p_platform", platform)
+                add("p_policy_payload", policyPayload)
+            }
+            val text = authedPost(session, "rpc/create_pairing_session", rpcBody.toString(), "return=representation")
+            val obj = gson.fromJson(text, JsonObject::class.java) ?: JsonObject()
+            PairingSessionResult(
+                success = obj.get("success")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+                deviceId = obj.get("device_id")?.takeIf { !it.isJsonNull }?.asString,
+                ownerId = obj.get("owner_id")?.takeIf { !it.isJsonNull }?.asString,
+                pairingToken = obj.get("pairing_token")?.takeIf { !it.isJsonNull }?.asString,
+                expiresAt = obj.get("expires_at")?.takeIf { !it.isJsonNull }?.asString,
+                activeCount = obj.get("active_count")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
+                errorCode = obj.get("error_code")?.takeIf { !it.isJsonNull }?.asString,
+                message = obj.get("message")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "createPairingSession RPC failed", e)
+            PairingSessionResult(success = false, message = e.message ?: "Failed to create pairing session")
+        }
+    }
+
+    /**
+     * Claims an ephemeral 6-digit pairing PIN atomically via SECURITY DEFINER RPC `claim_pairing_token`.
+     * Requires a valid authenticated Supabase user JWT.
      */
     fun claimPairingToken(
         token: String,
@@ -675,143 +850,86 @@ class SupabaseRest(
         platform: String = "android",
         claimingUserId: String? = null,
         currentDeviceId: String? = null,
-        claimerPolicyPayload: JsonObject? = null
+        claimerPolicyPayload: JsonObject? = null,
+        accessToken: String? = null
     ): PairingResult {
         val cleanToken = token.trim()
-        if (cleanToken.length < 4) {
-            return PairingResult(false, null, null, false, null, "Invalid PIN format")
+        if (!cleanToken.matches(Regex("^\\d{6}$"))) {
+            return PairingResult(false, null, null, false, null, "Invalid 6-digit pairing PIN format")
         }
 
-        try {
-            val encodedToken = java.net.URLEncoder.encode(cleanToken, "UTF-8")
+        val bearer = accessToken?.takeIf { it.isNotBlank() }
+            ?: return PairingResult(
+                success = false,
+                deviceId = null,
+                ownerId = null,
+                isManaged = false,
+                policyPayload = null,
+                message = "Please sign in to your AmniShield account before pairing a device.",
+                errorCode = "ERR_AUTH_REQUIRED"
+            )
+
+        return try {
+            val rpcBody = JsonObject().apply {
+                addProperty("p_pin", cleanToken)
+                if (!currentDeviceId.isNullOrBlank()) {
+                    addProperty("p_device_identifier", currentDeviceId)
+                } else {
+                    add("p_device_identifier", JsonNull.INSTANCE)
+                }
+                addProperty("p_device_name", deviceName)
+                addProperty("p_platform", platform)
+            }
+
             val req = Request.Builder()
-                .url("$baseUrl/rest/v1/devices?pairing_token=eq.$encodedToken&select=id,owner_id,user_id,device_name,label,is_managed,policy_payload,pairing_token_expires_at,platform")
+                .url("$baseUrl/rest/v1/rpc/claim_pairing_token")
                 .header("apikey", anonKey)
-                .header("Authorization", "Bearer $anonKey")
-                .get()
+                .header("Authorization", "Bearer $bearer")
+                .header("Content-Type", "application/json")
+                .post(rpcBody.toString().toRequestBody(jsonType))
                 .build()
 
             client.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
+                    Log.e(TAG, "claim_pairing_token RPC HTTP ${resp.code}: $text")
                     return PairingResult(false, null, null, false, null, "Server error (${resp.code})")
                 }
-                val arr = gson.fromJson(text, com.google.gson.JsonArray::class.java)
-                if (arr == null || arr.size() == 0) {
-                    return PairingResult(false, null, null, false, null, "Invalid or expired pairing PIN ($cleanToken)")
-                }
-                val dev = arr[0].asJsonObject
-                val deviceId = dev.get("id").asString
-                var ownerId = dev.get("owner_id")?.takeIf { !it.isJsonNull }?.asString
-                    ?: dev.get("user_id")?.takeIf { !it.isJsonNull }?.asString
-                val isManaged = dev.get("is_managed")?.takeIf { !it.isJsonNull }?.asBoolean ?: true
-                val policyPayload = if (dev.has("policy_payload") && !dev.get("policy_payload").isJsonNull && dev.get("policy_payload").isJsonObject) {
-                    dev.getAsJsonObject("policy_payload")
-                } else null
-                val devPlatform = dev.get("platform")?.takeIf { !it.isJsonNull }?.asString
+                val obj = gson.fromJson(text, JsonObject::class.java)
+                    ?: return PairingResult(false, null, null, false, null, "Invalid server response")
+                val success = obj.get("success")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+                val devId = obj.get("device_id")?.takeIf { !it.isJsonNull }?.asString
+                val ownerId = obj.get("owner_id")?.takeIf { !it.isJsonNull }?.asString ?: claimingUserId
+                val isManaged = obj.get("is_managed")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+                val policyPayload = obj.get("policy_payload")?.takeIf { !it.isJsonNull && it.isJsonObject }?.asJsonObject
+                val errorCode = obj.get("error_code")?.takeIf { !it.isJsonNull }?.asString
+                val activeCount = obj.get("active_count")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                val msg = obj.get("message")?.takeIf { !it.isJsonNull }?.asString
+                    ?: if (success) "Device paired successfully." else "Pairing failed."
 
-                // Check expiry
-                val expiresAtStr = dev.get("pairing_token_expires_at")?.takeIf { !it.isJsonNull }?.asString
-                if (expiresAtStr != null) {
-                    try {
-                        val expiresInstant = if (expiresAtStr.endsWith("Z", ignoreCase = true)) {
-                            java.time.Instant.parse(expiresAtStr)
-                        } else {
-                            java.time.OffsetDateTime.parse(expiresAtStr).toInstant()
-                        }
-                        if (java.time.Instant.now().isAfter(expiresInstant)) {
-                            return PairingResult(false, null, null, false, null, "Pairing PIN has expired. Please generate a new code.")
-                        }
-                    } catch (_: Exception) {}
+                // If caller supplied a local policy payload on personal non-managed pairing and remote was empty, push it
+                if (success && !isManaged && !devId.isNullOrBlank() && claimerPolicyPayload != null &&
+                    (policyPayload == null || policyPayload.entrySet().isEmpty())
+                ) {
+                    updateDevicePolicy(devId, claimerPolicyPayload, deviceName, bearer)
                 }
 
-                // If token originated from an unauthenticated extension (source=extension or ownerId is null)
-                val isFromExtension = devPlatform == "extension" || ownerId.isNullOrBlank()
-                val targetUserId = if (isFromExtension && !claimingUserId.isNullOrBlank()) {
-                    claimingUserId
-                } else {
-                    ownerId
-                }
-                val resolvedIsManaged = if (isFromExtension) {
-                    dev.get("is_managed")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
-                } else {
-                    isManaged
-                }
-
-                // Quota check: target profile must not exceed MAX_PAIRED_DEVICES (5)
-                if (!targetUserId.isNullOrBlank()) {
-                    val quota = checkDeviceQuota(targetUserId, currentDeviceId ?: deviceId)
-                    if (!quota.allowed) {
-                        return PairingResult(
-                            false,
-                            deviceId,
-                            targetUserId,
-                            resolvedIsManaged,
-                            policyPayload,
-                            quota.message.ifBlank {
-                                "Device limit reached (5/5 active devices). Please remove an existing device from the AmniShield Console or App before pairing."
-                            }
-                        )
-                    }
-                }
-
-                // Claim / bind the device
-                val nowIso = java.time.Instant.now().toString()
-                val updateObj = JsonObject().apply {
-                    if (isFromExtension) {
-                        // Phone claims extension: keep platform=extension and attach claiming user
-                        if (!claimingUserId.isNullOrBlank()) {
-                            addProperty("owner_id", claimingUserId)
-                            addProperty("user_id", claimingUserId)
-                            ownerId = claimingUserId
-                        }
-                        if (claimerPolicyPayload != null) {
-                            add("policy_payload", claimerPolicyPayload)
-                        }
-                    } else {
-                        addProperty("device_name", deviceName)
-                        addProperty("label", deviceName)
-                        addProperty("platform", platform)
-                    }
-                    add("pairing_token", com.google.gson.JsonNull.INSTANCE)
-                    addProperty("last_heartbeat", nowIso)
-                    addProperty("last_seen", nowIso)
-                    addProperty("is_online", true)
-                    addProperty("is_managed", resolvedIsManaged)
-                    addProperty("sync_enabled", true)
-                }
-
-                val patchReq = Request.Builder()
-                    .url("$baseUrl/rest/v1/devices?id=eq.$deviceId")
-                    .header("apikey", anonKey)
-                    .header("Authorization", "Bearer $anonKey")
-                    .header("Content-Type", "application/json")
-                    .header("Prefer", "return=minimal")
-                    .patch(updateObj.toString().toRequestBody(jsonType))
-                    .build()
-
-                client.newCall(patchReq).execute().use { patchResp ->
-                    if (patchResp.isSuccessful) {
-                        return PairingResult(true, deviceId, targetUserId ?: ownerId, resolvedIsManaged, policyPayload, "Device paired successfully!")
-                    } else {
-                        return PairingResult(false, deviceId, targetUserId ?: ownerId, resolvedIsManaged, policyPayload, "Failed to update device (${patchResp.code})")
-                    }
-                }
+                PairingResult(
+                    success = success,
+                    deviceId = devId,
+                    ownerId = ownerId,
+                    isManaged = isManaged,
+                    policyPayload = policyPayload,
+                    message = msg,
+                    errorCode = errorCode,
+                    activeCount = activeCount
+                )
             }
         } catch (e: Exception) {
-            return PairingResult(false, null, null, false, null, e.message ?: "Connection error")
+            Log.e(TAG, "claimPairingToken exception", e)
+            PairingResult(false, null, null, false, null, e.message ?: "Connection error")
         }
     }
-
-    data class CommunityAccessResult(
-        val success: Boolean,
-        val status: String? = null,
-        val appId: String? = null,
-        val licenseKey: String? = null,
-        val tempExpiresAt: Long? = null,
-        val verifiedExpiresAt: Long? = null,
-        val message: String? = null,
-    )
 
     fun registerCommunityAccess(
         userName: String,
@@ -841,7 +959,7 @@ class SupabaseRest(
                 val text = resp.body?.string().orEmpty()
                 val obj = if (text.isNotBlank()) {
                     try {
-                        gson.fromJson(text, JsonObject::class.java)
+                        gson.fromJson(text, JsonObject::class.java) ?: JsonObject()
                     } catch (_: Exception) {
                         JsonObject()
                     }
@@ -861,18 +979,11 @@ class SupabaseRest(
                     val errMsg = obj.get("error")?.takeIf { !it.isJsonNull }?.asString
                         ?: "Request failed (${resp.code})"
                     val status = obj.get("status")?.takeIf { !it.isJsonNull }?.asString
-                    CommunityAccessResult(
-                        success = false,
-                        status = status,
-                        message = errMsg
-                    )
+                    CommunityAccessResult(success = false, status = status, message = errMsg)
                 }
             }
         } catch (e: Exception) {
-            CommunityAccessResult(
-                success = false,
-                message = e.message ?: "Network error"
-            )
+            CommunityAccessResult(success = false, message = e.message ?: "Network error")
         }
     }
 
@@ -894,7 +1005,7 @@ class SupabaseRest(
                 val text = resp.body?.string().orEmpty()
                 val obj = if (text.isNotBlank()) {
                     try {
-                        gson.fromJson(text, JsonObject::class.java)
+                        gson.fromJson(text, JsonObject::class.java) ?: JsonObject()
                     } catch (_: Exception) {
                         JsonObject()
                     }
@@ -909,23 +1020,17 @@ class SupabaseRest(
                 } else {
                     val errMsg = obj.get("error")?.takeIf { !it.isJsonNull }?.asString
                         ?: "Cancellation failed (${resp.code})"
-                    CommunityAccessResult(
-                        success = false,
-                        message = errMsg
-                    )
+                    CommunityAccessResult(success = false, message = errMsg)
                 }
             }
         } catch (e: Exception) {
-            CommunityAccessResult(
-                success = false,
-                message = e.message ?: "Network error"
-            )
+            CommunityAccessResult(success = false, message = e.message ?: "Network error")
         }
     }
 
     /**
-     * Immediately ties and syncs the user's Username, Daily Screen Time Goal, Avatar, and App ID (deviceId)
-     * with the backend (Supabase device registry, sync_records, and community access identity) as well as local preferences.
+     * Ties and syncs the user's Username, Daily Screen Time Goal, Avatar, and App ID (deviceId)
+     * locally and (when authenticated with an unlocked E2EE DEK) remotely.
      */
     fun syncUserIdentityWithAppId(
         context: android.content.Context,
@@ -939,15 +1044,9 @@ class SupabaseRest(
         val appId = loader.getDeviceId()
 
         loader.setProfileName(cleanName)
-        if (goalMinutes != null) {
-            loader.setProfileGoalMinutes(goalMinutes)
-        }
-        if (avatarId != null) {
-            loader.setProfileAvatarId(avatarId)
-        }
-        if (imageUri != null) {
-            loader.setProfileImageUri(imageUri.ifBlank { null })
-        }
+        if (goalMinutes != null) loader.setProfileGoalMinutes(goalMinutes)
+        if (avatarId != null) loader.setProfileAvatarId(avatarId)
+        if (imageUri != null) loader.setProfileImageUri(imageUri.ifBlank { null })
 
         val resolvedGoal = goalMinutes ?: loader.getProfileGoalMinutes()
         val resolvedAvatar = avatarId ?: loader.getProfileAvatarId()
@@ -956,11 +1055,10 @@ class SupabaseRest(
         try {
             val keys = SecureKeyStore(context.applicationContext)
             keys.deviceName = "$cleanName (${android.os.Build.MODEL})"
-            val refresh = keys.refreshToken
-            if (!refresh.isNullOrBlank()) {
-                val session = refresh(refresh)
-                keys.accessToken = session.accessToken
-                keys.refreshToken = session.refreshToken
+            val session = kotlinx.coroutines.runBlocking {
+                PolicySyncManager.resolveActiveSession(context.applicationContext, this@SupabaseRest)
+            }
+            if (session != null) {
                 upsertDevice(
                     session = session,
                     id = appId,
@@ -968,32 +1066,38 @@ class SupabaseRest(
                     label = keys.deviceName,
                     fcmToken = keys.fcmToken
                 )
-                val payloadObj = JsonObject().apply {
-                    addProperty("username", cleanName)
-                    addProperty("app_id", appId)
-                    addProperty("goal_minutes", resolvedGoal)
-                    addProperty("avatar_id", resolvedAvatar)
-                    addProperty("updated_at_ms", System.currentTimeMillis())
+                val dekB64 = keys.dekB64
+                if (!dekB64.isNullOrBlank()) {
+                    val dekBytes = SyncCryptoEngine.decodeBase64(dekB64)
+                    val recordKey = "profile_$appId"
+                    val payloadObj = JsonObject().apply {
+                        addProperty("username", cleanName)
+                        addProperty("app_id", appId)
+                        addProperty("goal_minutes", resolvedGoal)
+                        addProperty("avatar_id", resolvedAvatar)
+                        addProperty("updated_at_ms", System.currentTimeMillis())
+                    }
+                    val encrypted = SyncCryptoEngine.encryptRecord(
+                        plaintextJson = payloadObj.toString(),
+                        dek = dekBytes,
+                        userId = session.userId,
+                        recordKey = recordKey
+                    )
+                    upsertRecord(
+                        session = session,
+                        namespace = "amnishield_identity",
+                        recordKey = recordKey,
+                        deviceId = appId,
+                        ciphertextB64 = encrypted,
+                        version = System.currentTimeMillis(),
+                        deleted = false
+                    )
                 }
-                val encoded = android.util.Base64.encodeToString(
-                    payloadObj.toString().toByteArray(Charsets.UTF_8),
-                    android.util.Base64.NO_WRAP
-                )
-                upsertRecord(
-                    session = session,
-                    namespace = "amnishield_identity",
-                    recordKey = "profile_$appId",
-                    deviceId = appId,
-                    ciphertextB64 = keys.dekB64 ?: "plain:$encoded",
-                    version = System.currentTimeMillis(),
-                    deleted = false
-                )
                 remoteSynced = true
             }
 
-            // Also sync with community-access endpoint if user has a registered email or active community access
             val caEmail = loader.getCompassionateAccessEmail()
-            if (caEmail.isNotBlank()) {
+            if (caEmail.isNotBlank() && anonKey.isNotBlank()) {
                 val payload = JsonObject().apply {
                     addProperty("action", "sync_identity")
                     addProperty("email", caEmail)
@@ -1012,8 +1116,8 @@ class SupabaseRest(
                 client.newCall(req).execute().close()
                 remoteSynced = true
             }
-        } catch (_: Exception) {
-            // Safe fallback: local binding with App ID is always persisted immediately
+        } catch (e: Exception) {
+            Log.w(TAG, "syncUserIdentityWithAppId remote sync skipped", e)
         }
 
         loader.markIdentitySynced(cleanName, appId)
@@ -1021,7 +1125,17 @@ class SupabaseRest(
     }
 
     companion object {
-        const val ANON_KEY =
-            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpyZ3BtY29tdmliZ2tsbXZueHVkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4NzE0MjQsImV4cCI6MjA5OTQ0NzQyNH0.JvPyt8ye2OCBsLXMBUoIOXUz1E5UHDHOY55oDH6Ce10"
+        private const val TAG = "SupabaseRest"
+
+        val BASE_URL: String
+            get() = BuildConfig.SUPABASE_URL.trim().trimEnd('/').ifEmpty {
+                "https://jrgpmcomvibgklmvnxud.supabase.co"
+            }
+
+        val ANON_KEY: String
+            get() {
+                val raw = BuildConfig.SUPABASE_ANON_KEY.trim()
+                return if (raw.startsWith("YOUR_")) "" else raw
+            }
     }
 }

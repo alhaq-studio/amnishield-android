@@ -97,7 +97,9 @@ class ProtectionMechanismsVerificationTest {
 
         assertTrue(loader.isPinSecurityEnabled())
         assertTrue(loader.isBypassPinLockEnabled())
-        assertEquals("4829", loader.getPinCode())
+        assertTrue("Global PIN must be stored as a PBKDF2 v3 hash (never plaintext)", loader.getPinCode().startsWith("v3\$"))
+        assertTrue(loader.verifyMasterPin("4829"))
+        assertFalse(loader.verifyMasterPin("0000"))
         assertTrue(auth.hasGlobalPin())
 
         val antiPrefs = ctx.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)

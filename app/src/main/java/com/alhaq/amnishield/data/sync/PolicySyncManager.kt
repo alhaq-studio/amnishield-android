@@ -3,18 +3,26 @@ package com.alhaq.amnishield.data.sync
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.alhaq.amnishield.data.blockers.AlwaysOnShieldsConfig
 import com.alhaq.amnishield.data.blockers.AppBlockScheduleRule
 import com.alhaq.amnishield.data.blockers.AppLaunchLimitRule
 import com.alhaq.amnishield.data.blockers.BlockerType
+import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
+import com.alhaq.amnishield.data.db.AmniShieldRuleDatabase
+import com.alhaq.amnishield.data.db.ScreenTimeLimitRule
+import com.alhaq.amnishield.security.AuthType
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import java.net.URLEncoder
 import java.util.Calendar
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,15 +31,28 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 object PolicySyncManager {
     private const val TAG = "PolicySyncManager"
-    private const val BASE_URL = "https://jrgpmcomvibgklmvnxud.supabase.co"
-    private const val ANON_KEY = SupabaseRest.ANON_KEY
+    private const val TOKEN_REFRESH_LEAD_TIME_MS = 60_000L
     const val MAX_PAIRED_DEVICES = 5
     const val ERR_DEVICE_LIMIT_REACHED = "ERR_DEVICE_LIMIT_REACHED"
     const val INTENT_ACTION_REFRESH_KEYWORD_BLOCKER =
         AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_BLOCKED_KEYWORD_LIST
 
+    private val sessionRefreshMutex = Mutex()
+
     @Volatile
     internal var broadcastListenerForTesting: ((String) -> Unit)? = null
+
+    @Volatile
+    internal var keyStoreProviderForTesting: ((Context) -> SecureKeyStore)? = null
+
+    @Volatile
+    internal var sessionRefresherForTesting: ((String) -> SupabaseRest.Session)? = null
+
+    @Volatile
+    internal var remotePolicyFetcherForTesting: (suspend (Context, ApplyMode) -> JsonObject?)? = null
+
+    @Volatile
+    internal var clockProviderForTesting: (() -> Long)? = null
 
     private val gson = Gson()
     private val client = OkHttpClient()
@@ -49,6 +70,8 @@ object PolicySyncManager {
         val keywordsCount: Int = 0,
         val schedulesCount: Int = 0,
         val launchLimitsCount: Int = 0,
+        val unifiedRulesCount: Int = 0,
+        val screenTimeLimitsCount: Int = 0,
         val message: String = "",
         val mode: ApplyMode = ApplyMode.MERGE,
         val timestamp: Long = System.currentTimeMillis()
@@ -84,6 +107,42 @@ object PolicySyncManager {
         val isPaired = appPrefs.getBoolean("is_paired_with_console", false) ||
             appPrefs.getBoolean("is_console_managed", false)
 
+        val testFetcher = remotePolicyFetcherForTesting
+        if (testFetcher != null) {
+            return@withContext try {
+                var payload = testFetcher.invoke(context, mode)
+                if (payload == null) {
+                    if (mode == ApplyMode.FORCE_REPLACE) {
+                        return@withContext SyncSummary(
+                            success = false,
+                            mode = mode,
+                            message = "Cannot force-apply remote rules while offline or when remote policy is unavailable."
+                        )
+                    }
+                    val cachedJson = savedPrefs.getCachedPolicyPayload()
+                    if (!cachedJson.isNullOrBlank()) {
+                        payload = runCatching { gson.fromJson(cachedJson, JsonObject::class.java) }.getOrNull()
+                    }
+                }
+                if (payload != null) {
+                    applyPolicyPayload(context, payload, mode)
+                } else {
+                    SyncSummary(
+                        success = false,
+                        mode = mode,
+                        message = "No remote policy payload found for this account or device."
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Policy sync exception", e)
+                SyncSummary(
+                    success = false,
+                    mode = mode,
+                    message = e.message ?: "Policy synchronization failed."
+                )
+            }
+        }
+
         val rest = SupabaseRest()
         val session = resolveActiveSession(context, rest)
         val fallbackOwnerId = pairedOwnerId
@@ -103,37 +162,46 @@ object PolicySyncManager {
 
         try {
             var payload: JsonObject? = null
+            val dekBytes = getCachedDekBytes(context)
 
-            // 1. Primary path: Paired Console Device ID
-            if (!pairedDeviceId.isNullOrBlank()) {
+            // 1. Primary path: Paired Console Device ID (requires authenticated session JWT)
+            if (!pairedDeviceId.isNullOrBlank() && session != null) {
                 payload = runCatching {
-                    rest.fetchDevicePolicy(pairedDeviceId, session?.accessToken)
-                }.getOrNull()
-                sendHeartbeat(context, pairedDeviceId, session?.accessToken)
+                    rest.fetchDevicePolicy(pairedDeviceId, session.accessToken)
+                }.onFailure { Log.w(TAG, "fetchDevicePolicy failed", it) }.getOrNull()
+                sendHeartbeat(context, pairedDeviceId, session.accessToken)
             }
 
-            // 2. Secondary path: Authenticated Supabase user session (`devices` + `sync_records`)
+            // 2. Secondary path: Authenticated Supabase user session (`sync_records` E2EE + `devices`)
             if (payload == null && session != null) {
-                val keysDeviceId = runCatching { SecureKeyStore(context).deviceId }.getOrNull()
+                val keysDeviceId = runCatching { resolveKeyStore(context).deviceId }.getOrNull()
                 payload = runCatching {
-                    rest.fetchUserCloudPolicy(session, pairedDeviceId ?: keysDeviceId)
-                }.getOrNull()
+                    rest.fetchUserCloudPolicy(session, pairedDeviceId ?: keysDeviceId, dekBytes)
+                }.onFailure { Log.w(TAG, "fetchUserCloudPolicy failed", it) }.getOrNull()
             }
 
-            // 3. Tertiary path: Owner ID or profile email lookup
-            if (payload == null) {
+            // 3. Tertiary path: Owner ID or profile email lookup (authenticated session JWT only)
+            if (payload == null && session != null) {
                 val resolvedOwnerId = fallbackOwnerId ?: if (!userEmail.isNullOrBlank()) {
-                    runCatching { rest.fetchProfileByEmail(userEmail, session?.accessToken)?.id }.getOrNull()
+                    runCatching { rest.fetchProfileByEmail(userEmail, session.accessToken)?.id }.getOrNull()
                 } else null
                 if (!resolvedOwnerId.isNullOrBlank()) {
                     payload = runCatching {
-                        rest.fetchPolicyByOwner(resolvedOwnerId, session?.accessToken)
-                    }.getOrNull()
+                        rest.fetchPolicyByOwner(resolvedOwnerId, session.accessToken)
+                    }.onFailure { Log.w(TAG, "fetchPolicyByOwner failed", it) }.getOrNull()
                 }
             }
 
-            // 4. Offline resilience fallback: use cached policy payload if network returned nothing
+            // 4. Offline resilience fallback: ONLY allowed in MERGE mode.
+            // FORCE_REPLACE MUST fail closed when offline / remote unavailable so stale cache never wipes local rules.
             if (payload == null) {
+                if (mode == ApplyMode.FORCE_REPLACE) {
+                    return@withContext SyncSummary(
+                        success = false,
+                        mode = mode,
+                        message = "Cannot force-apply remote rules while offline or when remote policy is unavailable."
+                    )
+                }
                 val cachedJson = savedPrefs.getCachedPolicyPayload()
                 if (!cachedJson.isNullOrBlank()) {
                     payload = runCatching { gson.fromJson(cachedJson, JsonObject::class.java) }.getOrNull()
@@ -141,8 +209,7 @@ object PolicySyncManager {
             }
 
             if (payload != null) {
-                val summary = applyPolicyPayload(context, payload, mode)
-                return@withContext summary
+                return@withContext applyPolicyPayload(context, payload, mode)
             }
 
             return@withContext SyncSummary(
@@ -183,6 +250,15 @@ object PolicySyncManager {
         val hasReelBlockerField = payload.has("reel_blocker") && payload.get("reel_blocker").isJsonObject
         val hasSchedulesField = payload.has("schedules") && !payload.get("schedules").isJsonNull
         val hasLaunchLimitsField = payload.has("launch_limits") && payload.get("launch_limits").isJsonArray
+        val hasUnifiedRulesField = payload.has("unified_rules") && payload.get("unified_rules").isJsonArray
+        val hasAlwaysOnShieldsField = payload.has("always_on_shields") && payload.get("always_on_shields").isJsonObject
+        val hasScreenTimeLimitsField = payload.has("screen_time_limits") && payload.get("screen_time_limits").isJsonArray
+
+        // If force-replacing from a v2.0 payload that omits `unified_rules`, clear local unified rules first
+        // so schedules and launch_limits below remain projected in AmniShieldRuleDatabase.
+        if (mode == ApplyMode.FORCE_REPLACE && !hasUnifiedRulesField) {
+            savedPrefs.saveUnifiedBlockRules(emptyList(), syncToEngines = false)
+        }
 
         // A. Parse Blocked Apps & Named Block Lists
         val remoteNamedLists = mutableMapOf<String, MutableSet<String>>()
@@ -520,16 +596,78 @@ object PolicySyncManager {
             ?: payload.get("master_pin_hash")?.takeIf { !it.isJsonNull }?.asString
 
         if (remotePinEnabled != null) {
-            savedPrefs.setPinSecurityEnabled(remotePinEnabled)
-            savedPrefs.setAppLockEnabled(remotePinEnabled)
-            savedPrefs.setBypassPinLockEnabled(remotePinEnabled)
-            if (remotePinEnabled && !remotePinHash.isNullOrBlank()) {
+            if (remotePinEnabled && !remotePinHash.isNullOrBlank() && !com.alhaq.amnishield.utils.PasswordHasher.isPlainText(remotePinHash)) {
+                savedPrefs.setPinSecurityEnabled(true)
+                savedPrefs.setAppLockEnabled(true)
+                savedPrefs.setBypassPinLockEnabled(true)
                 savedPrefs.setPinCode(remotePinHash)
             } else if (!remotePinEnabled && mode == ApplyMode.FORCE_REPLACE) {
+                savedPrefs.setPinSecurityEnabled(false)
                 savedPrefs.setPinCode("")
                 savedPrefs.setAppLockEnabled(false)
                 savedPrefs.setBypassPinLockEnabled(false)
             }
+        }
+
+        // J. PolicyPayload v2.1: UnifiedBlockRules (v0.4.0 Blocks Manager)
+        var syncedUnifiedRulesCount = 0
+        if (hasUnifiedRulesField) {
+            val existingUnified = savedPrefs.loadUnifiedBlockRules().associateBy { it.id }
+            val parsedUnified = mutableListOf<UnifiedBlockRule>()
+            payload.getAsJsonArray("unified_rules").forEachIndexed { idx, elem ->
+                if (elem != null && elem.isJsonObject) {
+                    parseUnifiedBlockRuleFromJson(elem.asJsonObject, existingUnified)?.let { parsedUnified.add(it) }
+                } else {
+                    Log.w(TAG, "Skipping non-object unified_rules entry at index $idx")
+                }
+            }
+            syncedUnifiedRulesCount = parsedUnified.size
+            val finalUnified = if (mode == ApplyMode.FORCE_REPLACE) {
+                parsedUnified
+            } else {
+                val merged = LinkedHashMap<String, UnifiedBlockRule>()
+                savedPrefs.loadUnifiedBlockRules().forEach { merged[it.id] = it }
+                parsedUnified.forEach { merged[it.id] = it }
+                merged.values.toList()
+            }
+            savedPrefs.saveUnifiedBlockRules(finalUnified, syncToEngines = false)
+            sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER)
+        }
+
+        // K. PolicyPayload v2.1: AlwaysOnShieldsConfig (Reels / Website / Keyword Guards)
+        if (hasAlwaysOnShieldsField) {
+            val existingShields = savedPrefs.loadAlwaysOnShieldsConfig()
+            val parsedShields = parseAlwaysOnShieldsFromJson(
+                payload.getAsJsonObject("always_on_shields"),
+                existingShields
+            )
+            if (parsedShields != null) {
+                savedPrefs.saveAlwaysOnShieldsConfig(parsedShields, syncToEngines = false)
+                sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS)
+            }
+        } else if (mode == ApplyMode.FORCE_REPLACE) {
+            sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS)
+        }
+
+        // L. PolicyPayload v2.1: ScreenTimeLimitRule (Relational SQLite + StateFlow)
+        var syncedScreenTimeLimitsCount = 0
+        if (hasScreenTimeLimitsField) {
+            val parsedLimits = mutableListOf<ScreenTimeLimitRule>()
+            payload.getAsJsonArray("screen_time_limits").forEachIndexed { idx, elem ->
+                if (elem != null && elem.isJsonObject) {
+                    parseScreenTimeLimitRuleFromJson(elem.asJsonObject, idx)?.let { parsedLimits.add(it) }
+                }
+            }
+            syncedScreenTimeLimitsCount = parsedLimits.size
+            runCatching {
+                val db = AmniShieldRuleDatabase.getInstance(context)
+                if (mode == ApplyMode.FORCE_REPLACE && !hasUnifiedRulesField && remoteLaunchLimits.isEmpty()) {
+                    db.syncScreenTimeLimitRules(parsedLimits)
+                } else {
+                    db.upsertScreenTimeLimitRules(parsedLimits)
+                }
+            }.onFailure { Log.e(TAG, "Failed to persist screen_time_limits to SQLite", it) }
+            sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER)
         }
 
         SavedPreferencesLoader.invalidateScheduleRulesCache()
@@ -543,6 +681,8 @@ object PolicySyncManager {
             keywordsCount = remoteKeywords.size,
             schedulesCount = syncedSchedulesCount,
             launchLimitsCount = remoteLaunchLimits.size,
+            unifiedRulesCount = syncedUnifiedRulesCount,
+            screenTimeLimitsCount = syncedScreenTimeLimitsCount,
             mode = mode,
             timestamp = savedPrefs.getLastPolicySyncTimestamp().takeIf { it > 0L } ?: System.currentTimeMillis(),
             message = "Applied $syncedSchedulesCount schedules, ${remoteApps.size} apps, ${remoteDomains.size} websites, ${remoteKeywords.size} keywords."
@@ -553,6 +693,8 @@ object PolicySyncManager {
         val savedPrefs = SavedPreferencesLoader(context)
         return JsonObject().apply {
             addProperty("schema_version", 2)
+            addProperty("schema_minor", 1)
+            addProperty("payload_version", "2.1")
             addProperty("updated_at", java.time.Instant.now().toString())
 
             val isStrict = savedPrefs.getFocusModeStrictness() >= 1 || !savedPrefs.isFocusModeEarlyStopAllowed()
@@ -620,6 +762,22 @@ object PolicySyncManager {
             }
             add("launch_limits", launchLimitsArr)
 
+            val unifiedRulesArr = JsonArray()
+            savedPrefs.loadUnifiedBlockRules().forEach { unifiedRule ->
+                unifiedRulesArr.add(serializeUnifiedBlockRuleToJson(unifiedRule))
+            }
+            add("unified_rules", unifiedRulesArr)
+
+            add("always_on_shields", serializeAlwaysOnShieldsToJson(savedPrefs.loadAlwaysOnShieldsConfig()))
+
+            val screenTimeLimitsArr = JsonArray()
+            runCatching {
+                AmniShieldRuleDatabase.getInstance(context).getAllScreenTimeLimitRules()
+            }.getOrDefault(emptyList()).forEach { stRule ->
+                screenTimeLimitsArr.add(serializeScreenTimeLimitRuleToJson(stRule))
+            }
+            add("screen_time_limits", screenTimeLimitsArr)
+
             val pinEnabled = savedPrefs.isPinSecurityEnabled()
             addProperty("masterPinEnabled", pinEnabled)
             addProperty("master_pin_enabled", pinEnabled)
@@ -653,35 +811,31 @@ object PolicySyncManager {
         val deviceLabel = runCatching { savedPrefs.getDeviceLabel() }.getOrDefault("Android")
         val rest = SupabaseRest()
         val session = resolveActiveSession(context, rest)
+        if (session == null) {
+            Log.w(TAG, "Cannot push policy to cloud without an authenticated Supabase session.")
+            return@withContext false
+        }
+        val dekBytes = getCachedDekBytes(context)
 
         var pushed = false
 
         try {
             if (!pairedDeviceId.isNullOrBlank()) {
-                if (rest.updateDevicePolicy(pairedDeviceId, payload, deviceLabel, session?.accessToken)) {
+                if (rest.updateDevicePolicy(pairedDeviceId, payload, deviceLabel, session.accessToken)) {
                     pushed = true
                 }
             }
 
-            if (session != null) {
-                val targetDeviceId = pairedDeviceId?.takeIf { it.isNotEmpty() }
-                    ?: runCatching { SecureKeyStore(context).deviceId }.getOrDefault(savedPrefs.getDeviceId())
-                if (rest.pushUserCloudPolicy(session, targetDeviceId, deviceLabel, payload)) {
-                    pushed = true
-                }
+            val targetDeviceId = pairedDeviceId?.takeIf { it.isNotEmpty() }
+                ?: runCatching { resolveKeyStore(context).deviceId }.getOrDefault(savedPrefs.getDeviceId())
+            if (rest.pushUserCloudPolicy(session, targetDeviceId, deviceLabel, payload, dekBytes)) {
+                pushed = true
             }
 
             if (!pushed) {
-                val userEmail = appPrefs.getString("profile_email", null)?.takeIf { it.isNotBlank() }
-                    ?: savedPrefs.getUserEmail()?.takeIf { it.isNotBlank() }
-                val ownerId = pairedOwnerId?.takeIf { it.isNotEmpty() }
-                    ?: savedPrefs.getUserId()?.takeIf { it.isNotBlank() }
-                    ?: if (!userEmail.isNullOrBlank()) {
-                        runCatching { rest.fetchProfileByEmail(userEmail)?.id }.getOrNull()
-                    } else null
-
-                if (!ownerId.isNullOrBlank()) {
-                    if (rest.upsertDevicePolicyForOwner(ownerId, pairedDeviceId, deviceLabel, payload)) {
+                val ownerId = pairedOwnerId?.takeIf { it.isNotEmpty() } ?: session.userId
+                if (ownerId.isNotBlank()) {
+                    if (rest.upsertDevicePolicyForOwner(ownerId, pairedDeviceId, deviceLabel, payload, session.accessToken)) {
                         pushed = true
                     }
                 }
@@ -699,6 +853,35 @@ object PolicySyncManager {
 
     fun restorePreSyncSnapshot(context: Context): Boolean {
         return SavedPreferencesLoader(context).restorePreSyncRuleSnapshot()
+    }
+
+    /**
+     * Complete local session & cloud-sync teardown called by every sign-out or account-deletion
+     * path across activities and fragments.
+     */
+    fun clearSessionOnSignOut(context: Context) {
+        val appContext = runCatching { context.applicationContext }.getOrNull() ?: context
+        runCatching { resolveKeyStore(appContext).clear() }
+            .onFailure { Log.w(TAG, "SecureKeyStore clear failed during sign-out", it) }
+        runCatching { SyncWorker.cancel(appContext) }
+        runCatching { RealtimeClient.disconnectAll() }
+        runCatching {
+            val savedPrefs = SavedPreferencesLoader(appContext)
+            savedPrefs.clearUserProfile()
+            savedPrefs.setConsoleManaged(false)
+        }
+        runCatching {
+            val appPrefs = appContext.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+            appPrefs.edit()
+                .remove("profile_name")
+                .remove("profile_email")
+                .putBoolean("is_google_signed_in", false)
+                .putBoolean("is_paired_with_console", false)
+                .putBoolean("is_console_managed", false)
+                .remove("paired_device_id")
+                .remove("paired_owner_id")
+                .apply()
+        }
     }
 
     internal fun parseScheduleRuleFromJson(obj: JsonObject, index: Int = 0): AppBlockScheduleRule? {
@@ -1037,34 +1220,267 @@ object PolicySyncManager {
         }
     }
 
-    private fun resolveActiveSession(context: Context, rest: SupabaseRest): SupabaseRest.Session? {
+    internal fun serializeUnifiedBlockRuleToJson(rule: UnifiedBlockRule): JsonObject {
+        val sanitized = rule.sanitize().copy(
+            // Strip local per-rule secret hashes/salts so custom PIN material is not leaked across devices
+            rulePasswordHash = null,
+            rulePasswordSalt = null
+        )
+        return gson.toJsonTree(sanitized).asJsonObject
+    }
+
+    internal fun parseUnifiedBlockRuleFromJson(
+        obj: JsonObject,
+        existingById: Map<String, UnifiedBlockRule> = emptyMap()
+    ): UnifiedBlockRule? {
         return try {
-            val keys = SecureKeyStore(context)
+            val parsed = gson.fromJson(obj, UnifiedBlockRule::class.java) ?: return null
+            val existing = existingById[parsed.id]
+            val merged = if (parsed.rulePasswordHash.isNullOrBlank() && existing != null) {
+                parsed.copy(
+                    rulePasswordHash = existing.rulePasswordHash,
+                    rulePasswordSalt = existing.rulePasswordSalt
+                )
+            } else {
+                parsed
+            }
+            merged.sanitize()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to parse UnifiedBlockRule", e)
+            null
+        }
+    }
+
+    internal fun serializeAlwaysOnShieldsToJson(config: AlwaysOnShieldsConfig): JsonObject {
+        val sanitized = config.sanitize()
+        val stripped = sanitized.copy(
+            reels = sanitized.reels.copy(
+                lockConfig = sanitized.reels.lockConfig.copy(customPinHash = null, customPinSalt = null)
+            ),
+            website = sanitized.website.copy(
+                lockConfig = sanitized.website.lockConfig.copy(customPinHash = null, customPinSalt = null)
+            ),
+            keyword = sanitized.keyword.copy(
+                lockConfig = sanitized.keyword.lockConfig.copy(customPinHash = null, customPinSalt = null)
+            )
+        )
+        return gson.toJsonTree(stripped).asJsonObject
+    }
+
+    internal fun parseAlwaysOnShieldsFromJson(
+        obj: JsonObject,
+        existing: AlwaysOnShieldsConfig = AlwaysOnShieldsConfig()
+    ): AlwaysOnShieldsConfig? {
+        return try {
+            val parsed = gson.fromJson(obj, AlwaysOnShieldsConfig::class.java) ?: return null
+            val merged = parsed.copy(
+                reels = parsed.reels.copy(
+                    lockConfig = parsed.reels.lockConfig.copy(
+                        customPinHash = parsed.reels.lockConfig.customPinHash ?: existing.reels.lockConfig.customPinHash,
+                        customPinSalt = parsed.reels.lockConfig.customPinSalt ?: existing.reels.lockConfig.customPinSalt
+                    )
+                ),
+                website = parsed.website.copy(
+                    lockConfig = parsed.website.lockConfig.copy(
+                        customPinHash = parsed.website.lockConfig.customPinHash ?: existing.website.lockConfig.customPinHash,
+                        customPinSalt = parsed.website.lockConfig.customPinSalt ?: existing.website.lockConfig.customPinSalt
+                    )
+                ),
+                keyword = parsed.keyword.copy(
+                    lockConfig = parsed.keyword.lockConfig.copy(
+                        customPinHash = parsed.keyword.lockConfig.customPinHash ?: existing.keyword.lockConfig.customPinHash,
+                        customPinSalt = parsed.keyword.lockConfig.customPinSalt ?: existing.keyword.lockConfig.customPinSalt
+                    )
+                )
+            )
+            merged.sanitize()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to parse AlwaysOnShieldsConfig", e)
+            null
+        }
+    }
+
+    internal fun serializeScreenTimeLimitRuleToJson(rule: ScreenTimeLimitRule): JsonObject {
+        return JsonObject().apply {
+            addProperty("id", rule.id)
+            addProperty("packageName", rule.packageName)
+            addProperty("maxLaunches", rule.maxLaunches)
+            addProperty("timePeriod", rule.timePeriod)
+            addProperty("dayOfWeek", rule.dayOfWeek)
+            addProperty("limitMinutes", rule.limitMinutes)
+            addProperty("createdAt", rule.createdAt)
+            addProperty("isEnabled", rule.isEnabled)
+            addProperty("authType", rule.authType.name)
+        }
+    }
+
+    internal fun parseScreenTimeLimitRuleFromJson(obj: JsonObject, index: Int = 0): ScreenTimeLimitRule? {
+        return try {
+            val pkg = obj.get("packageName")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                ?: obj.get("package_name")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                ?: ""
+            if (pkg.isEmpty()) return null
+            val id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: "cloud_st_${pkg}_$index"
+            val maxLaunches = obj.get("maxLaunches")?.takeIf { !it.isJsonNull }?.asInt
+                ?: obj.get("max_launches")?.takeIf { !it.isJsonNull }?.asInt
+                ?: 0
+            val limitMinutes = obj.get("limitMinutes")?.takeIf { !it.isJsonNull }?.asInt
+                ?: obj.get("limit_minutes")?.takeIf { !it.isJsonNull }?.asInt
+                ?: 0
+            val timePeriod = (obj.get("timePeriod")?.takeIf { !it.isJsonNull }?.asString
+                ?: obj.get("time_period")?.takeIf { !it.isJsonNull }?.asString
+                ?: "DAILY").trim().uppercase(Locale.ROOT)
+            val dayOfWeek = obj.get("dayOfWeek")?.takeIf { !it.isJsonNull }?.asInt
+                ?: obj.get("day_of_week")?.takeIf { !it.isJsonNull }?.asInt
+                ?: 0
+            val isEnabled = obj.get("isEnabled")?.takeIf { !it.isJsonNull }?.asBoolean
+                ?: obj.get("is_enabled")?.takeIf { !it.isJsonNull }?.asBoolean
+                ?: true
+            val createdAt = obj.get("createdAt")?.takeIf { !it.isJsonNull }?.asLong
+                ?: obj.get("created_at")?.takeIf { !it.isJsonNull }?.asLong
+                ?: System.currentTimeMillis()
+            val authStr = obj.get("authType")?.takeIf { !it.isJsonNull }?.asString?.trim()
+            val authType = runCatching { if (authStr != null) AuthType.valueOf(authStr) else AuthType.NONE }
+                .getOrDefault(AuthType.NONE)
+
+            ScreenTimeLimitRule(
+                id = id,
+                packageName = pkg,
+                maxLaunches = maxLaunches.coerceAtLeast(0),
+                timePeriod = timePeriod,
+                dayOfWeek = dayOfWeek.coerceIn(0, 7),
+                limitMinutes = limitMinutes.coerceAtLeast(0),
+                createdAt = createdAt,
+                isEnabled = isEnabled,
+                authType = authType
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to parse ScreenTimeLimitRule at index $index", e)
+            null
+        }
+    }
+
+    internal fun resolveKeyStore(context: Context): SecureKeyStore {
+        return keyStoreProviderForTesting?.invoke(context) ?: SecureKeyStore(context)
+    }
+
+    internal fun getCachedDekBytes(context: Context): ByteArray? {
+        return runCatching {
+            val dekB64 = resolveKeyStore(context).dekB64 ?: return@runCatching null
+            val bytes = SyncCryptoEngine.decodeBase64(dekB64)
+            bytes.takeIf { it.size == 32 }
+        }.getOrNull()
+    }
+
+    /**
+     * Initializes or unlocks the user's zero-knowledge E2EE vault (`public.vault`) using
+     * PBKDF2-HMAC-SHA256 (600,000 iterations) and AES-256-GCM DEK wrapping, caching the
+     * unwrapped 32-byte DEK in Android Keystore-backed [SecureKeyStore].
+     */
+    suspend fun initializeOrUnlockVault(
+        context: Context,
+        passphrase: String,
+        sessionOverride: SupabaseRest.Session? = null,
+        rest: SupabaseRest = SupabaseRest()
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (passphrase.isBlank()) return@withContext false
+        val session = sessionOverride ?: resolveActiveSession(context, rest) ?: return@withContext false
+        return@withContext try {
+            val keys = resolveKeyStore(context)
+            val existingVault = rest.getVault(session)
+            val dek = if (existingVault != null) {
+                val salt = SyncCryptoEngine.decodeBase64(existingVault.saltB64)
+                val kek = SyncCryptoEngine.deriveKek(passphrase, salt, existingVault.kdfIterations)
+                SyncCryptoEngine.unwrapDek(existingVault.wrappedB64, kek, session.userId)
+            } else {
+                val salt = SyncCryptoEngine.generateSalt()
+                val newDek = SyncCryptoEngine.generateDek()
+                val iterations = SyncCryptoEngine.DEFAULT_KDF_ITERATIONS
+                val kek = SyncCryptoEngine.deriveKek(passphrase, salt, iterations)
+                val wrapped = SyncCryptoEngine.wrapDek(newDek, kek, session.userId)
+                rest.insertVault(
+                    session = session,
+                    saltB64 = SyncCryptoEngine.encodeBase64(salt),
+                    wrappedB64 = wrapped,
+                    kdfIterations = iterations
+                )
+                newDek
+            }
+            keys.dekB64 = SyncCryptoEngine.encodeBase64(dek)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to initialize or unlock E2EE vault", e)
+            false
+        }
+    }
+
+    internal suspend fun resolveActiveSession(
+        context: Context,
+        rest: SupabaseRest = SupabaseRest()
+    ): SupabaseRest.Session? = sessionRefreshMutex.withLock {
+        try {
+            val keys = resolveKeyStore(context)
             val accessToken = keys.accessToken
             val refreshToken = keys.refreshToken
-            if (accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
-                return null
+            val expiresAt = keys.expiresAt
+            val savedPrefs = SavedPreferencesLoader(context)
+            val storedUserId = keys.userId?.takeIf { it.isNotBlank() } ?: savedPrefs.getUserId().orEmpty()
+            val storedEmail = keys.userEmail?.takeIf { it.isNotBlank() } ?: savedPrefs.getUserEmail()
+
+            if (accessToken.isNullOrBlank() && refreshToken.isNullOrBlank()) {
+                return@withLock null
             }
-            try {
-                val refreshed = rest.refresh(refreshToken)
-                keys.accessToken = refreshed.accessToken
-                keys.refreshToken = refreshed.refreshToken
-                refreshed
-            } catch (_: Exception) {
-                val savedPrefs = SavedPreferencesLoader(context)
-                val userId = savedPrefs.getUserId().orEmpty()
-                if (userId.isNotBlank()) {
+
+            val nowMs = clockProviderForTesting?.invoke() ?: System.currentTimeMillis()
+            val needsRefresh = accessToken.isNullOrBlank() ||
+                expiresAt <= 0L ||
+                nowMs >= (expiresAt - TOKEN_REFRESH_LEAD_TIME_MS)
+
+            if (!needsRefresh && storedUserId.isNotBlank()) {
+                return@withLock SupabaseRest.Session(
+                    accessToken = accessToken!!,
+                    refreshToken = refreshToken.orEmpty(),
+                    userId = storedUserId,
+                    email = storedEmail,
+                    expiresAt = expiresAt
+                )
+            }
+
+            if (refreshToken.isNullOrBlank()) {
+                return@withLock if (!accessToken.isNullOrBlank() && storedUserId.isNotBlank() && nowMs < expiresAt) {
                     SupabaseRest.Session(
                         accessToken = accessToken,
-                        refreshToken = refreshToken,
-                        userId = userId,
-                        email = savedPrefs.getUserEmail()
+                        refreshToken = "",
+                        userId = storedUserId,
+                        email = storedEmail,
+                        expiresAt = expiresAt
                     )
                 } else {
                     null
                 }
             }
-        } catch (_: Throwable) {
+
+            try {
+                val refreshed = sessionRefresherForTesting?.invoke(refreshToken) ?: rest.refresh(refreshToken)
+                keys.saveSession(refreshed)
+                refreshed
+            } catch (e: Exception) {
+                Log.w(TAG, "Session token refresh failed", e)
+                if (!accessToken.isNullOrBlank() && storedUserId.isNotBlank() && (expiresAt <= 0L || nowMs < expiresAt)) {
+                    SupabaseRest.Session(
+                        accessToken = accessToken,
+                        refreshToken = refreshToken,
+                        userId = storedUserId,
+                        email = storedEmail,
+                        expiresAt = expiresAt
+                    )
+                } else {
+                    null
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to resolve active session", t)
             null
         }
     }
@@ -1082,6 +1498,8 @@ object PolicySyncManager {
     }
 
     private fun sendHeartbeat(context: Context, deviceId: String, accessToken: String? = null) {
+        val bearer = accessToken?.takeIf { it.isNotBlank() } ?: return
+        if (deviceId.isBlank()) return
         try {
             val nowIso = java.time.Instant.now().toString()
             val updateObj = JsonObject().apply {
@@ -1091,10 +1509,10 @@ object PolicySyncManager {
                 addProperty("platform", "android")
             }
 
-            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: ANON_KEY
+            val encodedId = URLEncoder.encode(deviceId, "UTF-8")
             val patchReq = Request.Builder()
-                .url("$BASE_URL/rest/v1/devices?id=eq.$deviceId")
-                .header("apikey", ANON_KEY)
+                .url("${SupabaseRest.BASE_URL}/rest/v1/devices?id=eq.$encodedId")
+                .header("apikey", SupabaseRest.ANON_KEY)
                 .header("Authorization", "Bearer $bearer")
                 .header("Content-Type", "application/json")
                 .patch(updateObj.toString().toRequestBody(jsonType))

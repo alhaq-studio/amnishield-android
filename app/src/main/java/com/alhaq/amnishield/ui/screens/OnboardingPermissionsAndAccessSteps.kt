@@ -1439,7 +1439,7 @@ fun OnboardingReadyAndSupportStep(
                             SupportTierChip(
                                 modifier = Modifier.weight(1f),
                                 title = "Lifetime",
-                                price = "$49.99",
+                                price = "$89.99",
                                 highlighted = false,
                                 onClick = {
                                     if (!BuildConfig.IS_PLAYSTORE) {

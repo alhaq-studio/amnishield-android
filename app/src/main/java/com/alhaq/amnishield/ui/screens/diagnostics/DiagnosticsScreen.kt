@@ -56,7 +56,7 @@ import kotlinx.coroutines.withContext
 private enum class DiagnosticFilter(val label: String) {
     ALL("All"),
     ERRORS_ONLY("Errors Only"),
-    SYNC("Sync (Coming Soon)"),
+    SYNC("Sync"),
     BLOCKERS("Blockers"),
     WARNINGS("Warnings")
 }

@@ -3,6 +3,7 @@ package com.alhaq.amnishield.data.sync
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -17,16 +18,18 @@ class RealtimeClient(
     private val onChange: () -> Unit,
     private val onConnected: (Boolean) -> Unit = {},
     private val anonKey: String = SupabaseRest.ANON_KEY,
-    private val baseWss: String = "wss://jrgpmcomvibgklmvnxud.supabase.co/realtime/v1/websocket",
+    private val baseWss: String = defaultWssUrl(),
 ) {
     private val client = OkHttpClient()
     @Volatile private var ws: WebSocket? = null
     private val topic = "realtime:amnishield:$userId"
     private val running = AtomicBoolean(false)
     private val reconnecting = AtomicBoolean(false)
-    private var ref = 0
+    private val ref = AtomicInteger(0)
+    private val reconnectAttempts = AtomicInteger(0)
 
     fun start() {
+        if (anonKey.isBlank() || accessToken.isBlank() || userId.isBlank()) return
         if (!running.compareAndSet(false, true)) return
         activeInstances.add(this)
         connect()
@@ -35,9 +38,16 @@ class RealtimeClient(
     fun stop() {
         activeInstances.remove(this)
         running.set(false)
+        reconnecting.set(false)
+        reconnectAttempts.set(0)
         onConnected(false)
         runCatching { ws?.close(1000, null) }
         ws = null
+        runCatching {
+            client.dispatcher.cancelAll()
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
     }
 
     fun updateToken(token: String) {
@@ -49,7 +59,7 @@ class RealtimeClient(
                     .put("topic", topic)
                     .put("event", "access_token")
                     .put("payload", JSONObject().put("access_token", token))
-                    .put("ref", (++ref).toString())
+                    .put("ref", ref.incrementAndGet().toString())
                     .toString(),
             )
         }
@@ -62,6 +72,7 @@ class RealtimeClient(
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    reconnectAttempts.set(0)
                     onConnected(true)
                     join(webSocket)
                     startHeartbeat(webSocket)
@@ -85,23 +96,33 @@ class RealtimeClient(
         )
     }
 
-    private fun join(webSocket: WebSocket) {
-        val change = JSONObject()
+    internal fun buildJoinPayloadJson(): String {
+        val syncRecordsChange = JSONObject()
             .put("event", "*")
             .put("schema", "public")
             .put("table", "sync_records")
             .put("filter", "user_id=eq.$userId")
+        val devicesChange = JSONObject()
+            .put("event", "*")
+            .put("schema", "public")
+            .put("table", "devices")
+            .put("filter", "owner_id=eq.$userId")
+        val changes = JSONArray()
+            .put(syncRecordsChange)
+            .put(devicesChange)
         val payload = JSONObject()
-            .put("config", JSONObject().put("postgres_changes", JSONArray().put(change)))
+            .put("config", JSONObject().put("postgres_changes", changes))
             .put("access_token", accessToken)
-        webSocket.send(
-            JSONObject()
-                .put("topic", topic)
-                .put("event", "phx_join")
-                .put("payload", payload)
-                .put("ref", (++ref).toString())
-                .toString(),
-        )
+        return JSONObject()
+            .put("topic", topic)
+            .put("event", "phx_join")
+            .put("payload", payload)
+            .put("ref", ref.incrementAndGet().toString())
+            .toString()
+    }
+
+    private fun join(webSocket: WebSocket) {
+        webSocket.send(buildJoinPayloadJson())
     }
 
     private fun startHeartbeat(webSocket: WebSocket) {
@@ -114,7 +135,7 @@ class RealtimeClient(
                             .put("topic", "phoenix")
                             .put("event", "heartbeat")
                             .put("payload", JSONObject())
-                            .put("ref", (++ref).toString())
+                            .put("ref", ref.incrementAndGet().toString())
                             .toString(),
                     )
                     if (!ok) break
@@ -125,13 +146,20 @@ class RealtimeClient(
         }.apply { isDaemon = true }.start()
     }
 
+    internal fun computeBackoffDelayMs(attempt: Int): Long {
+        val exp = (1L shl attempt.coerceIn(0, 5)) * 1_000L
+        return exp.coerceAtMost(MAX_RECONNECT_DELAY_MS)
+    }
+
     private fun reconnectLater() {
         if (!running.get()) return
         if (!reconnecting.compareAndSet(false, true)) return
         ws = null
+        val attempt = reconnectAttempts.getAndIncrement()
+        val delayMs = computeBackoffDelayMs(attempt)
         Thread {
             try {
-                Thread.sleep(3000)
+                Thread.sleep(delayMs)
             } catch (_: InterruptedException) {
             }
             reconnecting.set(false)
@@ -140,8 +168,20 @@ class RealtimeClient(
     }
 
     companion object {
+        private const val MAX_RECONNECT_DELAY_MS = 30_000L
+
         private val activeInstances: MutableSet<RealtimeClient> =
             Collections.newSetFromMap(ConcurrentHashMap<RealtimeClient, Boolean>())
+
+        fun defaultWssUrl(): String {
+            val base = SupabaseRest.BASE_URL.trimEnd('/')
+            val wssBase = when {
+                base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
+                base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
+                else -> base
+            }
+            return "$wssBase/realtime/v1/websocket"
+        }
 
         fun disconnectAll() {
             val snapshot = synchronized(activeInstances) { activeInstances.toList() }

@@ -67,13 +67,16 @@ class ProfileFragment : Fragment() {
                 val rest = SupabaseRest()
                 var profile: SupabaseRest.UserProfile? = null
 
+                var activeAccessToken: String? = null
                 if (!account.idToken.isNullOrBlank()) {
                     try {
                         val session = rest.signInWithGoogleIdToken(account.idToken)
                         if (session != null) {
-                            com.alhaq.amnishield.data.sync.SecureKeyStore(appContext).apply {
-                                accessToken = session.accessToken
-                                refreshToken = session.refreshToken
+                            activeAccessToken = session.accessToken
+                            runCatching {
+                                com.alhaq.amnishield.data.sync.SecureKeyStore(appContext).saveSession(session)
+                            }.onFailure { err ->
+                                android.util.Log.e("ProfileFragment", "Failed to store session in SecureKeyStore", err)
                             }
                             com.alhaq.amnishield.utils.SavedPreferencesLoader(appContext).saveUserProfile(
                                 session.userId,
@@ -89,7 +92,9 @@ class ProfileFragment : Fragment() {
 
                 if (profile == null && !account.email.isNullOrBlank()) {
                     try {
-                        profile = rest.fetchProfileByEmail(account.email)
+                        val fallbackToken = activeAccessToken ?: com.alhaq.amnishield.data.sync.PolicySyncManager
+                            .resolveActiveSession(appContext, rest)?.accessToken
+                        profile = rest.fetchProfileByEmail(account.email, fallbackToken)
                     } catch (e: Exception) {
                         android.util.Log.w("ProfileFragment", "Fetch profile by email failed", e)
                     }
@@ -173,13 +178,7 @@ class ProfileFragment : Fragment() {
 
     private fun signOutFromGoogle() {
         googleSignInHelper.signOut {
-            val sharedPrefs = requireContext().getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-            sharedPrefs.edit().apply {
-                remove("profile_name")
-                remove("profile_email")
-                putBoolean("is_google_signed_in", false)
-                apply()
-            }
+            com.alhaq.amnishield.data.sync.PolicySyncManager.clearSessionOnSignOut(requireContext())
             loadProfileData()
             Toast.makeText(requireContext(), getString(R.string.signed_out_successfully), Toast.LENGTH_SHORT).show()
         }

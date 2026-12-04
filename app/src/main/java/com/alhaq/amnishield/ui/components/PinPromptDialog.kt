@@ -32,7 +32,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.alhaq.amnishield.utils.PasswordHasher
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class PinDialogMode {
     VERIFY,
@@ -107,12 +110,14 @@ fun PinPromptContent(
         }
     }
 
+    val coroutineScope = rememberCoroutineScope()
     var currentMode by remember { mutableStateOf(initialMode) }
     var pinText by remember { mutableStateOf("") }
     var firstEnteredPin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf("") }
     var useExtendedPasswordEntry by remember { mutableStateOf(false) }
     var extendedPinInput by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
     var remainingMillis by remember { mutableStateOf(loader.getPinResetRemainingMillis()) }
 
     // Live countdown ticker if in countdown mode
@@ -211,12 +216,22 @@ fun PinPromptContent(
                                     errorText = ""
                                 },
                                 onSubmit = {
-                                    val expectedPin = correctPin.ifEmpty { loader.getPinCode() }
-                                    if (PasswordHasher.verify(extendedPinInput, expectedPin)) {
-                                        onPinSuccess(extendedPinInput)
-                                    } else {
-                                        extendedPinInput = ""
-                                        errorText = "Incorrect PIN or password"
+                                    if (!isVerifying) {
+                                        val candidate = extendedPinInput
+                                        val expectedPin = correctPin.ifEmpty { loader.getPinCode() }
+                                        isVerifying = true
+                                        coroutineScope.launch {
+                                            val ok = withContext(Dispatchers.Default) {
+                                                PasswordHasher.verify(candidate, expectedPin)
+                                            }
+                                            isVerifying = false
+                                            if (ok) {
+                                                onPinSuccess(candidate)
+                                            } else {
+                                                extendedPinInput = ""
+                                                errorText = "Incorrect PIN or password"
+                                            }
+                                        }
                                     }
                                 },
                                 onSwitchToKeypad = {
@@ -246,16 +261,24 @@ fun PinPromptContent(
                                     extendedPinInput = ""
                                 },
                                 onCharClick = { char ->
-                                    if (pinText.length < 4) {
+                                    if (!isVerifying && pinText.length < 4) {
                                         pinText += char
                                         errorText = ""
                                         if (pinText.length == 4) {
+                                            val candidate = pinText
                                             val expectedPin = correctPin.ifEmpty { loader.getPinCode() }
-                                            if (PasswordHasher.verify(pinText, expectedPin)) {
-                                                onPinSuccess(pinText)
-                                            } else {
-                                                pinText = ""
-                                                errorText = "Incorrect PIN code"
+                                            isVerifying = true
+                                            coroutineScope.launch {
+                                                val ok = withContext(Dispatchers.Default) {
+                                                    PasswordHasher.verify(candidate, expectedPin)
+                                                }
+                                                isVerifying = false
+                                                if (ok) {
+                                                    onPinSuccess(candidate)
+                                                } else {
+                                                    pinText = ""
+                                                    errorText = "Incorrect PIN code"
+                                                }
                                             }
                                         }
                                     }

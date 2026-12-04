@@ -923,6 +923,7 @@ open class SavedPreferencesLoader(
             .remove("license_key")
             .remove("user_id")
             .remove("user_email")
+            .putBoolean("is_premium", false)
             .apply()
     }
 
@@ -948,6 +949,15 @@ open class SavedPreferencesLoader(
             .putString("user_email", email)
             .putString("display_name", displayName ?: email.substringBefore("@"))
             .putLong("last_profile_sync", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun clearUserProfile() {
+        getPremiumPrefs().edit()
+            .remove("user_id")
+            .remove("user_email")
+            .remove("display_name")
+            .remove("last_profile_sync")
             .apply()
     }
 
@@ -2258,6 +2268,9 @@ open class SavedPreferencesLoader(
         val adultPackEnabled: Boolean = false,
         val scheduleRules: List<AppBlockScheduleRule> = emptyList(),
         val launchLimitRules: List<AppLaunchLimitRule> = emptyList(),
+        val screenTimeLimitRules: List<com.alhaq.amnishield.data.db.ScreenTimeLimitRule> = emptyList(),
+        val unifiedBlockRules: List<UnifiedBlockRule> = emptyList(),
+        val alwaysOnShieldsConfig: AlwaysOnShieldsConfig? = null,
         val appBlockerEnabled: Boolean = false,
         val websiteBlockerEnabled: Boolean = false,
         val keywordBlockerEnabled: Boolean = false,
@@ -2271,7 +2284,11 @@ open class SavedPreferencesLoader(
         val focusModeEnabled: Boolean = false,
         val focusStrictness: Int = 0,
         val focusEarlyStopAllowed: Boolean = true,
-        val alwaysWhitelistedApps: List<String> = emptyList()
+        val alwaysWhitelistedApps: List<String> = emptyList(),
+        val pinSecurityEnabled: Boolean = false,
+        val pinCodeHash: String = "",
+        val appLockEnabled: Boolean = false,
+        val bypassPinLockEnabled: Boolean = false
     )
 
     fun hasPreSyncRuleSnapshot(): Boolean {
@@ -2301,6 +2318,11 @@ open class SavedPreferencesLoader(
                 adultPackEnabled = isKeywordBlockerAdultPackEnabled(),
                 scheduleRules = loadAppBlockerScheduleRules().toList(),
                 launchLimitRules = loadAppLaunchLimitRules(),
+                screenTimeLimitRules = runCatching {
+                    AmniShieldRuleDatabase.getInstance(context).getAllScreenTimeLimitRules()
+                }.getOrDefault(emptyList()),
+                unifiedBlockRules = loadUnifiedBlockRules().toList(),
+                alwaysOnShieldsConfig = loadAlwaysOnShieldsConfig(),
                 appBlockerEnabled = isAppBlockerFeatureEnabled(false),
                 websiteBlockerEnabled = isWebsiteBlockerEnabled(false),
                 keywordBlockerEnabled = isKeywordBlockerFeatureEnabled(false),
@@ -2314,7 +2336,11 @@ open class SavedPreferencesLoader(
                 focusModeEnabled = isFocusModeFeatureEnabled(false),
                 focusStrictness = getFocusModeStrictness(),
                 focusEarlyStopAllowed = isFocusModeEarlyStopAllowed(),
-                alwaysWhitelistedApps = getAlwaysWhitelistedApps()
+                alwaysWhitelistedApps = getAlwaysWhitelistedApps(),
+                pinSecurityEnabled = isPinSecurityEnabled(),
+                pinCodeHash = getPinCode(),
+                appLockEnabled = isAppLockEnabled(),
+                bypassPinLockEnabled = isBypassPinLockEnabled()
             )
             val json = Gson().toJson(snapshot)
             context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
@@ -2345,8 +2371,21 @@ open class SavedPreferencesLoader(
             saveBlockedKeywords(snapshot.blockedKeywords.toSet())
             setKeywordBlockerAdultPackEnabled(snapshot.adultPackEnabled)
 
+            if (snapshot.unifiedBlockRules.isNotEmpty() || loadUnifiedBlockRules().isNotEmpty()) {
+                saveUnifiedBlockRules(snapshot.unifiedBlockRules.map { it.sanitize() }, syncToEngines = false)
+            }
+            snapshot.alwaysOnShieldsConfig?.let { shields ->
+                saveAlwaysOnShieldsConfig(shields.sanitize(), syncToEngines = false)
+            }
+
             saveAppBlockerScheduleRules(snapshot.scheduleRules.map { it.sanitize() }.toMutableList())
             saveAppLaunchLimitRules(snapshot.launchLimitRules.map { it.sanitize() })
+            if (snapshot.screenTimeLimitRules.isNotEmpty()) {
+                runCatching {
+                    AmniShieldRuleDatabase.getInstance(context)
+                        .upsertScreenTimeLimitRules(snapshot.screenTimeLimitRules)
+                }
+            }
 
             setAppBlockerFeatureEnabled(snapshot.appBlockerEnabled)
             setWebsiteBlockerEnabled(snapshot.websiteBlockerEnabled)
@@ -2364,6 +2403,13 @@ open class SavedPreferencesLoader(
             setFocusModeEarlyStopAllowed(snapshot.focusEarlyStopAllowed)
             saveAlwaysWhitelistedApps(snapshot.alwaysWhitelistedApps)
 
+            // Restore Master PIN & Lock configuration
+            setPinSecurityEnabled(snapshot.pinSecurityEnabled)
+            setPinCode(snapshot.pinCodeHash)
+            setAppLockEnabled(snapshot.appLockEnabled)
+            setBypassPinLockEnabled(snapshot.bypassPinLockEnabled)
+
+            invalidateScheduleRulesCache()
             runCatching {
                 context.sendBroadcast(Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER).setPackage(context.packageName))
                 context.sendBroadcast(Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_WEBSITE_BLOCKER).setPackage(context.packageName))
@@ -2371,6 +2417,7 @@ open class SavedPreferencesLoader(
                 context.sendBroadcast(Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_REEL_BLOCKER).setPackage(context.packageName))
                 context.sendBroadcast(Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE).setPackage(context.packageName))
                 context.sendBroadcast(Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_UNIFIED_FEATURE_SCHEDULES).setPackage(context.packageName))
+                context.sendBroadcast(Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS).setPackage(context.packageName))
             }
             true
         } catch (e: Exception) {

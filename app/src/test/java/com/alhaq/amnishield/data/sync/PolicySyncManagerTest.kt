@@ -6,25 +6,47 @@ import android.content.Intent
 import android.content.SharedPreferences
 import com.alhaq.amnishield.InMemorySharedPreferences
 import com.alhaq.amnishield.blockers.ReelBlocker
+import com.alhaq.amnishield.data.blockers.AlwaysOnShieldsConfig
 import com.alhaq.amnishield.data.blockers.AppBlockScheduleRule
+import com.alhaq.amnishield.data.blockers.AppInterceptionLevel
 import com.alhaq.amnishield.data.blockers.AppLaunchLimitRule
 import com.alhaq.amnishield.data.blockers.BlockerType
+import com.alhaq.amnishield.data.blockers.KeywordGuardConfig
+import com.alhaq.amnishield.data.blockers.LimitPeriod
+import com.alhaq.amnishield.data.blockers.ReelsGuardConfig
+import com.alhaq.amnishield.data.blockers.ReelsLimitMode
+import com.alhaq.amnishield.data.blockers.ScreenTimeLimitTrigger
+import com.alhaq.amnishield.data.blockers.ShieldLockConfig
+import com.alhaq.amnishield.data.blockers.ShieldLockMode
+import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
+import com.alhaq.amnishield.data.blockers.WebsiteGuardConfig
+import com.alhaq.amnishield.data.db.AmniShieldRuleDatabase
+import com.alhaq.amnishield.data.db.ScreenTimeLimitRule
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
+import com.alhaq.amnishield.utils.PasswordHasher
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.alhaq.amnishield.premium.LicensePayload
 import com.alhaq.amnishield.premium.LicenseValidator
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
@@ -38,13 +60,28 @@ class PolicySyncManagerTest {
     @Before
     fun setUp() {
         SavedPreferencesLoader.invalidateScheduleRulesCache()
+        AmniShieldRuleDatabase.clearInstances()
         prefsMap = mutableMapOf()
         broadcastedActions = mutableListOf()
         PolicySyncManager.broadcastListenerForTesting = { action ->
             broadcastedActions.add(action)
         }
+        PolicySyncManager.keyStoreProviderForTesting = null
+        PolicySyncManager.sessionRefresherForTesting = null
+        PolicySyncManager.remotePolicyFetcherForTesting = null
+        PolicySyncManager.clockProviderForTesting = null
         context = createTestContext(prefsMap, broadcastedActions)
         savedPrefs = SavedPreferencesLoader(context)
+    }
+
+    @After
+    fun tearDown() {
+        PolicySyncManager.broadcastListenerForTesting = null
+        PolicySyncManager.keyStoreProviderForTesting = null
+        PolicySyncManager.sessionRefresherForTesting = null
+        PolicySyncManager.remotePolicyFetcherForTesting = null
+        PolicySyncManager.clockProviderForTesting = null
+        AmniShieldRuleDatabase.clearInstances()
     }
 
     private fun createTestContext(
@@ -646,7 +683,8 @@ class PolicySyncManagerTest {
         val client = RealtimeClient(
             userId = "unit_test_user",
             accessToken = "unit_test_token",
-            onChange = {}
+            onChange = {},
+            anonKey = "unit_test_anon_key"
         )
         client.start()
         assertTrue("RealtimeClient instance must register as active", RealtimeClient.getActiveClientCount() > 0)
@@ -785,6 +823,287 @@ class PolicySyncManagerTest {
         assertEquals("dev-123", savedPrefs.getPairedDeviceId())
         assertEquals("owner-456", savedPrefs.getPairedOwnerId())
         assertTrue(savedPrefs.isPersonalSyncEnabled())
+    }
+
+    @Test
+    fun `v2_1 payload round-trips UnifiedBlockRule, AlwaysOnShieldsConfig, and ScreenTimeLimitRule with SQLite projection`() {
+        val unified = UnifiedBlockRule(
+            id = "unified_focus_1",
+            name = "Deep Work Block",
+            appTargets = mapOf("com.instagram.android" to AppInterceptionLevel.BLOCK_ENTIRE_APP),
+            blockedDomains = listOf("reddit.com"),
+            blockedKeywords = listOf("doomscroll"),
+            screenTimeLimits = listOf(ScreenTimeLimitTrigger(id = "stl_1", period = LimitPeriod.DAILY, maxMinutes = 30)),
+            rulePasswordHash = "local-secret-hash",
+            rulePasswordSalt = "local-secret-salt"
+        )
+        savedPrefs.saveUnifiedBlockRules(listOf(unified), syncToEngines = false)
+
+        val shields = AlwaysOnShieldsConfig(
+            reels = ReelsGuardConfig(
+                enabled = true,
+                blockYoutubeShorts = true,
+                blockInstagramReels = true,
+                limitMode = ReelsLimitMode.LIMIT_BY_COUNT,
+                dailyReelLimit = 15,
+                lockConfig = ShieldLockConfig(
+                    mode = ShieldLockMode.CUSTOM_PIN,
+                    delaySeconds = 45,
+                    customPinHash = "secret-shield-hash",
+                    customPinSalt = "secret-shield-salt"
+                )
+            ),
+            website = WebsiteGuardConfig(
+                enabled = true,
+                customDomains = listOf("news.example.com"),
+                blockIncognitoMode = true
+            ),
+            keyword = KeywordGuardConfig(
+                enabled = true,
+                customKeywords = listOf("casino"),
+                wholeWordOnly = false
+            )
+        )
+        savedPrefs.saveAlwaysOnShieldsConfig(shields, syncToEngines = false)
+
+        val standaloneLimit = ScreenTimeLimitRule(
+            id = "standalone_limit_yt",
+            packageName = "com.google.android.youtube",
+            maxLaunches = 0,
+            timePeriod = "DAILY",
+            limitMinutes = 45,
+            isEnabled = true
+        )
+        AmniShieldRuleDatabase.getInstance(context).upsertScreenTimeLimitRules(listOf(standaloneLimit))
+
+        val exported = PolicySyncManager.exportLocalPolicyPayload(context)
+        assertEquals(2, exported.get("schema_version").asInt)
+        assertEquals(1, exported.get("schema_minor").asInt)
+        assertEquals("2.1", exported.get("payload_version").asString)
+
+        // Verify local per-rule and shield custom PIN secrets are stripped on export
+        val exportedUnified = exported.getAsJsonArray("unified_rules")[0].asJsonObject
+        assertFalse("Exported unified rule must not leak rulePasswordHash", exportedUnified.has("rulePasswordHash"))
+        val exportedReelsLock = exported.getAsJsonObject("always_on_shields")
+            .getAsJsonObject("reels")
+            .getAsJsonObject("lockConfig")
+        assertFalse("Exported shield lock must not leak customPinHash", exportedReelsLock.has("customPinHash"))
+
+        // Import into a fresh target device context
+        val targetStore = mutableMapOf<String, InMemorySharedPreferences>()
+        val targetBroadcasts = mutableListOf<String>()
+        val targetContext = createTestContext(targetStore, targetBroadcasts)
+        val targetPrefs = SavedPreferencesLoader(targetContext)
+        PolicySyncManager.broadcastListenerForTesting = { action -> targetBroadcasts.add(action) }
+
+        val summary = PolicySyncManager.applyPolicyPayload(
+            targetContext,
+            exported,
+            PolicySyncManager.ApplyMode.FORCE_REPLACE
+        )
+        assertTrue(summary.success)
+        assertEquals(1, summary.unifiedRulesCount)
+        assertTrue(summary.screenTimeLimitsCount >= 1)
+
+        val importedUnified = targetPrefs.loadUnifiedBlockRules()
+        assertEquals(1, importedUnified.size)
+        assertEquals("unified_focus_1", importedUnified[0].id)
+        assertEquals("Deep Work Block", importedUnified[0].name)
+        assertEquals(listOf("reddit.com"), importedUnified[0].blockedDomains)
+
+        val importedShields = targetPrefs.loadAlwaysOnShieldsConfig()
+        assertTrue(importedShields.reels.enabled)
+        assertEquals(ReelsLimitMode.LIMIT_BY_COUNT, importedShields.reels.limitMode)
+        assertEquals(15, importedShields.reels.dailyReelLimit)
+        assertTrue(importedShields.website.blockIncognitoMode)
+        assertEquals(listOf("news.example.com"), importedShields.website.customDomains)
+        assertFalse(importedShields.keyword.wholeWordOnly)
+
+        val db = AmniShieldRuleDatabase.getInstance(targetContext)
+        assertTrue(
+            "SQLite StateFlow must reflect projected UnifiedBlockRule",
+            db.appBlockRulesFlow.value.any { it.groupId == "unified_focus_1" && it.packageName == "com.instagram.android" }
+        )
+        assertTrue(
+            "SQLite StateFlow must reflect synced ScreenTimeLimitRule",
+            db.screenTimeLimitRulesFlow.value.any { it.id == "standalone_limit_yt" && it.limitMinutes == 45 }
+        )
+        assertTrue(
+            "Applying AlwaysOnShieldsConfig must broadcast INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS",
+            targetBroadcasts.contains(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS)
+        )
+    }
+
+    @Test
+    fun `offline FORCE_REPLACE fails closed without overwriting local rules from stale cache`() = runBlocking {
+        savedPrefs.setPairedPersonalSync("dev-1", "owner-1")
+        savedPrefs.saveBlockedApps(setOf("com.local.protected"))
+        savedPrefs.saveBlockedWebsites(setOf("keep-me.com"))
+        // Seed a stale cached payload that would wipe local rules if incorrectly used offline
+        savedPrefs.saveCachedPolicyPayload("""{"schema_version":2,"blocked_apps":[],"blocked_domains":[]}""")
+
+        PolicySyncManager.remotePolicyFetcherForTesting = { _, _ -> null }
+
+        val forceResult = PolicySyncManager.syncNow(context, PolicySyncManager.ApplyMode.FORCE_REPLACE)
+        assertFalse("Offline FORCE_REPLACE must fail closed", forceResult.success)
+        assertEquals(setOf("com.local.protected"), savedPrefs.loadBlockedApps())
+        assertEquals(setOf("keep-me.com"), savedPrefs.loadBlockedWebsites())
+
+        // MERGE mode still falls back to cached payload gracefully when offline
+        val mergeResult = PolicySyncManager.syncNow(context, PolicySyncManager.ApplyMode.MERGE)
+        assertTrue("Offline MERGE may fall back to cached payload", mergeResult.success)
+        assertEquals(setOf("com.local.protected"), savedPrefs.loadBlockedApps())
+    }
+
+    @Test
+    fun `resolveActiveSession skips refresh when token is valid and executes single refresh under mutex when expiring`() = runBlocking {
+        val fakeKeyStore = SecureKeyStore.createForTesting(InMemorySharedPreferences())
+        val baseNow = 1_700_000_000_000L
+        fakeKeyStore.saveSession(
+            SupabaseRest.Session(
+                accessToken = "valid_access_token",
+                refreshToken = "refresh_tok_1",
+                userId = "user-uuid-1",
+                email = "test@amnishield.com",
+                expiresAt = baseNow + 300_000L // 5 minutes remaining
+            )
+        )
+
+        val refreshCount = AtomicInteger(0)
+        PolicySyncManager.keyStoreProviderForTesting = { fakeKeyStore }
+        PolicySyncManager.clockProviderForTesting = { baseNow }
+        PolicySyncManager.sessionRefresherForTesting = { rt ->
+            refreshCount.incrementAndGet()
+            SupabaseRest.Session(
+                accessToken = "refreshed_access_${refreshCount.get()}",
+                refreshToken = "refreshed_rt_${refreshCount.get()}",
+                userId = "user-uuid-1",
+                email = "test@amnishield.com",
+                expiresAt = baseNow + 3_600_000L
+            )
+        }
+
+        // Token still has 5m left (> 60s lead time): must NOT call refresh
+        val active1 = PolicySyncManager.resolveActiveSession(context)
+        assertNotNull(active1)
+        assertEquals("valid_access_token", active1!!.accessToken)
+        assertEquals(0, refreshCount.get())
+
+        // Advance clock to within 30s of expiry and fire concurrent resolve calls
+        PolicySyncManager.clockProviderForTesting = { baseNow + 270_000L }
+        val results = (1..4).map {
+            async { PolicySyncManager.resolveActiveSession(context) }
+        }.awaitAll()
+
+        assertEquals("Mutex must serialize refresh so refresh token rotates exactly once", 1, refreshCount.get())
+        results.forEach { s ->
+            assertNotNull(s)
+            assertEquals("refreshed_access_1", s!!.accessToken)
+        }
+        assertEquals("refreshed_rt_1", fakeKeyStore.refreshToken)
+    }
+
+    @Test
+    fun `PreSyncRuleSnapshot preserves and restores Master PIN, UnifiedBlockRule, and AlwaysOnShieldsConfig`() {
+        val pinHash = PasswordHasher.hash("135790")
+        savedPrefs.setPinSecurityEnabled(true)
+        savedPrefs.setPinCode(pinHash)
+        savedPrefs.setAppLockEnabled(true)
+        savedPrefs.setBypassPinLockEnabled(true)
+        savedPrefs.saveUnifiedBlockRules(
+            listOf(UnifiedBlockRule(id = "snap_unified", name = "Snapshot Rule", blockedDomains = listOf("snap.org"))),
+            syncToEngines = false
+        )
+        savedPrefs.saveAlwaysOnShieldsConfig(
+            AlwaysOnShieldsConfig(reels = ReelsGuardConfig(enabled = true, dailyReelLimit = 10)),
+            syncToEngines = false
+        )
+
+        // Trigger FORCE_REPLACE that disables PIN and clears unified rules
+        val wipePayload = JsonParser.parseString(
+            """
+            {
+              "schema_version": 2,
+              "masterPinEnabled": false,
+              "masterPinHash": null,
+              "unified_rules": [],
+              "always_on_shields": { "reels": { "enabled": false, "dailyReelLimit": 50 } }
+            }
+            """.trimIndent()
+        ).asJsonObject
+        PolicySyncManager.applyPolicyPayload(context, wipePayload, PolicySyncManager.ApplyMode.FORCE_REPLACE)
+
+        assertFalse(savedPrefs.isPinSecurityEnabled())
+        assertTrue(savedPrefs.loadUnifiedBlockRules().isEmpty())
+        assertFalse(savedPrefs.loadAlwaysOnShieldsConfig().reels.enabled)
+
+        assertTrue(PolicySyncManager.restorePreSyncSnapshot(context))
+        assertTrue(savedPrefs.isPinSecurityEnabled())
+        assertEquals(pinHash, savedPrefs.getPinCode())
+        assertTrue(savedPrefs.isAppLockEnabled())
+        assertTrue(savedPrefs.isBypassPinLockEnabled())
+        assertTrue(savedPrefs.verifyMasterPin("135790"))
+        assertEquals(1, savedPrefs.loadUnifiedBlockRules().size)
+        assertEquals("snap_unified", savedPrefs.loadUnifiedBlockRules()[0].id)
+        assertTrue(savedPrefs.loadAlwaysOnShieldsConfig().reels.enabled)
+        assertEquals(10, savedPrefs.loadAlwaysOnShieldsConfig().reels.dailyReelLimit)
+    }
+
+    @Test
+    fun `PasswordHasher rejects zero iterations, huge DoS iterations, and empty decoded hash`() {
+        assertFalse("Zero iterations must be rejected", PasswordHasher.verify("1234", "v3\$0\$AAAA\$AAAA"))
+        assertFalse("Negative iterations must be rejected", PasswordHasher.verify("1234", "v3\$-5\$AAAA\$AAAA"))
+        assertFalse("Empty salt/hash must be rejected", PasswordHasher.verify("1234", "v3\$100000\$\$"))
+        assertFalse("Malformed huge iteration count must not match bogus hash", PasswordHasher.verify("1234", "v3\$999999999\$AAAAAAAAAAAAAAAAAAAAAA==\$AAAA"))
+        val valid = PasswordHasher.hash("654321")
+        assertTrue(PasswordHasher.verify("654321", valid))
+        assertFalse(PasswordHasher.verify("000000", valid))
+    }
+
+    @Test
+    fun `SyncCryptoEngine wraps DEK and encrypts sync records with AAD and tamper detection`() {
+        val salt = SyncCryptoEngine.generateSalt()
+        val dek = SyncCryptoEngine.generateDek()
+        val kek = SyncCryptoEngine.deriveKek("correct-horse-battery-staple", salt, SyncCryptoEngine.MIN_KDF_ITERATIONS)
+
+        val wrapped = SyncCryptoEngine.wrapDek(dek, kek, "user-42")
+        assertTrue(SyncCryptoEngine.isEncryptedEnvelope(wrapped))
+        val unwrapped = SyncCryptoEngine.unwrapDek(wrapped, kek, "user-42")
+        assertArrayEquals(dek, unwrapped)
+
+        // Wrong userId AAD must fail authentication
+        try {
+            SyncCryptoEngine.unwrapDek(wrapped, kek, "user-99")
+            fail("Expected GeneralSecurityException for wrong vault AAD")
+        } catch (_: GeneralSecurityException) {
+            // expected
+        }
+
+        val plaintext = """{"schema_version":2,"blocked_domains":["distraction.example"]}"""
+        val envelope = SyncCryptoEngine.encryptRecord(plaintext, dek, "user-42", "default")
+        assertTrue(SyncCryptoEngine.isEncryptedEnvelope(envelope))
+        assertFalse(envelope.contains("distraction.example"))
+        assertEquals(plaintext, SyncCryptoEngine.decryptRecord(envelope, dek, "user-42", "default"))
+
+        // Tampered recordKey AAD must fail authentication
+        try {
+            SyncCryptoEngine.decryptRecord(envelope, dek, "user-42", "other_key")
+            fail("Expected GeneralSecurityException for wrong record AAD")
+        } catch (_: GeneralSecurityException) {
+            // expected
+        }
+
+        // Tampered ciphertext byte must fail authentication
+        val parts = envelope.split(":")
+        val ctBytes = SyncCryptoEngine.decodeBase64(parts[2])
+        ctBytes[0] = (ctBytes[0].toInt() xor 0xFF).toByte()
+        val tampered = "${parts[0]}:${parts[1]}:${SyncCryptoEngine.encodeBase64(ctBytes)}"
+        try {
+            SyncCryptoEngine.decryptRecord(tampered, dek, "user-42", "default")
+            fail("Expected GeneralSecurityException for tampered ciphertext")
+        } catch (_: GeneralSecurityException) {
+            // expected
+        }
     }
 
     private fun generateLicenseKeyForTest(payload: LicensePayload): String {

@@ -114,10 +114,11 @@ class PremiumManager internal constructor(
     }
 
     /**
-     * Remove offline license key
+     * Remove offline license key and reset premium entitlement flag cleanly.
      */
     fun removeLicenseKey() {
         preferencesLoader.clearLicenseKey()
+        preferencesLoader.setPremiumUser(false)
     }
 
     fun shouldShowReminder(): Boolean {

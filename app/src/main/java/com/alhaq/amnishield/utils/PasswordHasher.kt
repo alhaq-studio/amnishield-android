@@ -8,7 +8,7 @@ import javax.crypto.spec.PBEKeySpec
 
 /**
  * Enterprise-grade cryptographic PIN and password hasher for AmniShield.
- * Uses PBKDF2 with HMAC-SHA256, 10,000 iterations, and a 16-byte secure random salt.
+ * Uses PBKDF2 with HMAC-SHA256, bounded iterations, and a 16-byte secure random salt.
  *
  * Supported formats:
  * - v3: "v3$<iterations>$<base64-salt>$<base64-hash>" (Default & Recommended)
@@ -21,6 +21,8 @@ object PasswordHasher {
     private const val PREFIX_V2 = "v2$"
     private const val SALT_BYTES = 16
     private const val ITERATIONS = 10000
+    internal const val MIN_REMOTE_ITERATIONS = 10_000
+    internal const val MAX_REMOTE_ITERATIONS = 1_000_000
     private const val KEY_LENGTH_BITS = 256
     private const val ALGORITHM = "PBKDF2WithHmacSHA256"
 
@@ -28,12 +30,17 @@ object PasswordHasher {
         Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
     private fun decodeB64(str: String): ByteArray {
+        val clean = str.trim()
+        if (clean.isEmpty()) return ByteArray(0)
         return try {
-            Base64.getUrlDecoder().decode(str)
+            Base64.getUrlDecoder().decode(clean)
         } catch (e: Exception) {
-            Base64.getDecoder().decode(str)
+            Base64.getDecoder().decode(clean)
         }
     }
+
+    internal fun clampIterations(rawIterations: Int): Int =
+        rawIterations.coerceIn(MIN_REMOTE_ITERATIONS, MAX_REMOTE_ITERATIONS)
 
     /**
      * Hashes a PIN or password string into a self-contained v3 PBKDF2 string.
@@ -64,6 +71,7 @@ object PasswordHasher {
         if (storedHash.isNullOrEmpty() || storedSalt.isNullOrEmpty()) return false
         val salt = runCatching { decodeB64(storedSalt) }.getOrNull() ?: return false
         val expectedHash = runCatching { decodeB64(storedHash) }.getOrNull() ?: return false
+        if (salt.isEmpty() || expectedHash.isEmpty()) return false
 
         val actualHash = pbkdf2(input.toCharArray(), salt, ITERATIONS, KEY_LENGTH_BITS)
         return MessageDigest.isEqual(expectedHash, actualHash)
@@ -79,11 +87,17 @@ object PasswordHasher {
             stored.startsWith(PREFIX_V3) -> {
                 val parts = stored.removePrefix(PREFIX_V3).split('$')
                 if (parts.size != 3) return false
-                val iterations = parts[0].toIntOrNull() ?: ITERATIONS
+                val rawIterations = parts[0].toIntOrNull() ?: return false
+                if (rawIterations <= 0) return false
+                val iterations = clampIterations(rawIterations)
                 val salt = runCatching { decodeB64(parts[1]) }.getOrNull() ?: return false
                 val expected = runCatching { decodeB64(parts[2]) }.getOrNull() ?: return false
+                if (salt.isEmpty() || expected.isEmpty()) return false
 
-                val actual = pbkdf2(input.toCharArray(), salt, iterations, expected.size * 8)
+                val keyBits = expected.size * 8
+                if (keyBits < 64 || keyBits > 1024) return false
+
+                val actual = pbkdf2(input.toCharArray(), salt, iterations, keyBits)
                 MessageDigest.isEqual(expected, actual)
             }
             stored.startsWith(PREFIX_V2) -> {
@@ -104,6 +118,7 @@ object PasswordHasher {
 
                 val salt = runCatching { decodeB64(saltStr) }.getOrNull() ?: return false
                 val expected = runCatching { decodeB64(expectedStr) }.getOrNull() ?: return false
+                if (salt.isEmpty() || expected.isEmpty()) return false
 
                 val actual = sha256(salt + input.toByteArray(Charsets.UTF_8))
                 MessageDigest.isEqual(expected, actual)
@@ -130,8 +145,12 @@ object PasswordHasher {
 
     private fun pbkdf2(password: CharArray, salt: ByteArray, iterations: Int, keyLengthBits: Int): ByteArray {
         val spec = PBEKeySpec(password, salt, iterations, keyLengthBits)
-        val skf = SecretKeyFactory.getInstance(ALGORITHM)
-        return skf.generateSecret(spec).encoded
+        return try {
+            val skf = SecretKeyFactory.getInstance(ALGORITHM)
+            skf.generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     private fun sha256(data: ByteArray): ByteArray =

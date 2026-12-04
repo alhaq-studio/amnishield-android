@@ -544,6 +544,7 @@ class SettingsFragment : Fragment() {
             .setMessage(getString(R.string.sign_out_confirmation))
             .setPositiveButton(getString(R.string.sign_out)) { _, _ ->
                 googleSignInHelper.signOut {
+                    com.alhaq.amnishield.data.sync.PolicySyncManager.clearSessionOnSignOut(requireContext())
                     Toast.makeText(requireContext(), getString(R.string.signed_out_successfully), Toast.LENGTH_SHORT).show()
                     loadSettingsState()
                 }

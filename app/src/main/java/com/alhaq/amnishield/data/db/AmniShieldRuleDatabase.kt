@@ -216,6 +216,58 @@ class AmniShieldRuleDatabase private constructor(context: Context) : SQLiteOpenH
         return@synchronized getAllScreenTimeLimitRules().map { it.toLaunchLimitRule() }
     }
 
+    fun syncScreenTimeLimitRules(rules: List<ScreenTimeLimitRule>) = synchronized(dbLock) {
+        inMemoryScreenTimeRules.clear()
+        rules.forEach { inMemoryScreenTimeRules[it.id] = it }
+
+        runCatching {
+            val db = writableDatabase
+            if (db != null) {
+                db.beginTransaction()
+                try {
+                    db.delete(TABLE_SCREEN_TIME_LIMIT_RULES, null, null)
+                    rules.forEach { entity ->
+                        db.insertWithOnConflict(
+                            TABLE_SCREEN_TIME_LIMIT_RULES,
+                            null,
+                            entity.toContentValues(),
+                            SQLiteDatabase.CONFLICT_REPLACE
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
+        emitCurrentFlows()
+    }
+
+    fun upsertScreenTimeLimitRules(rules: List<ScreenTimeLimitRule>) = synchronized(dbLock) {
+        rules.forEach { inMemoryScreenTimeRules[it.id] = it }
+
+        runCatching {
+            val db = writableDatabase
+            if (db != null) {
+                db.beginTransaction()
+                try {
+                    rules.forEach { entity ->
+                        db.insertWithOnConflict(
+                            TABLE_SCREEN_TIME_LIMIT_RULES,
+                            null,
+                            entity.toContentValues(),
+                            SQLiteDatabase.CONFLICT_REPLACE
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
+        emitCurrentFlows()
+    }
+
     /**
      * Projects active/non-archived [UnifiedBlockRule] entries into the relational SQLite
      * `app_block_rules` and `screen_time_limit_rules` tables so reactive [StateFlow] observers

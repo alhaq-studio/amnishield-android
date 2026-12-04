@@ -1,4 +1,4 @@
-import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -7,10 +7,17 @@ const corsHeaders = {
 };
 
 const PRIVATE_KEY_PEM = (Deno.env.get("ECDSA_PRIVATE_KEY_PEM") ?? "").replace(/^["']|["']$/g, "").trim();
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "https://jrgpmcomvibgklmvnxud.supabase.co";
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "https://jrgpmcomvibgklmvnxud.supabase.co").trim();
 const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").replace(/^["']|["']$/g, "").trim();
+const SUPABASE_ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") ?? "").replace(/^["']|["']$/g, "").trim();
 
-// Helper: Import ECDSA Private Key
+function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
 async function importPrivateKey(pem: string): Promise<CryptoKey> {
   const cleanPem = pem.replace(/^["']|["']$/g, "").trim();
 
@@ -21,7 +28,7 @@ async function importPrivateKey(pem: string): Promise<CryptoKey> {
       jwk,
       { name: "ECDSA", namedCurve: "P-256" },
       false,
-      ["sign"]
+      ["sign"],
     );
   }
 
@@ -39,89 +46,118 @@ async function importPrivateKey(pem: string): Promise<CryptoKey> {
     binaryDer,
     { name: "ECDSA", namedCurve: "P-256" },
     false,
-    ["sign"]
+    ["sign"],
   );
 }
 
-Deno.serve(async (req) => {
+function timingSafeStringEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
-      status: 405,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  if (!PRIVATE_KEY_PEM) {
+    console.error("[ERROR] ECDSA_PRIVATE_KEY_PEM secret is not configured.");
+    return jsonResponse({ error: "License signing service is misconfigured." }, 500);
+  }
+
+  if (!SUPABASE_SERVICE_ROLE_KEY) {
+    console.error("[ERROR] SUPABASE_SERVICE_ROLE_KEY secret is not configured.");
+    return jsonResponse({ error: "Authorization backend is misconfigured." }, 500);
+  }
+
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+  if (!bearerToken) {
+    return jsonResponse({ error: "Unauthorized: Bearer token is required." }, 401);
   }
 
   try {
-    const authHeader = req.headers.get("Authorization") || "";
-    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-
-    if (!token) {
-      return new Response(
-        JSON.stringify({ error: "Unauthorized: Missing Authorization header" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // 1. Authenticate caller: Verify token against Supabase Auth or Service Role
-    let isServiceRole = (token === SUPABASE_SERVICE_ROLE_KEY && SUPABASE_SERVICE_ROLE_KEY.length > 0);
-    let callerUser: any = null;
-
-    if (!isServiceRole) {
-      const userResp = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-        headers: {
-          "apikey": SUPABASE_SERVICE_ROLE_KEY || token,
-          "Authorization": `Bearer ${token}`
-        }
-      });
-      if (!userResp.ok) {
-        return new Response(
-          JSON.stringify({ error: "Unauthorized: Invalid authentication token" }),
-          { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      callerUser = await userResp.json();
-    }
-
     const body = await req.json();
-    const { email, user_id, type = "premium", expires } = body;
+    const isServiceRole = timingSafeStringEqual(bearerToken, SUPABASE_SERVICE_ROLE_KEY);
 
-    const targetEmail = (email || callerUser?.email || "").toLowerCase().trim();
-    const targetUserId = user_id || callerUser?.id;
+    let targetEmail = "";
+    let targetUserId: string | undefined = undefined;
+    let licenseType = typeof body.type === "string" && body.type.trim() ? body.type.trim() : "premium";
+    let expiryTimestamp = typeof body.expires === "number" && body.expires > Date.now()
+      ? body.expires
+      : Date.now() + 366 * 24 * 60 * 60 * 1000;
 
-    if (!targetEmail) {
-      return new Response(
-        JSON.stringify({ error: "email is required" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    if (isServiceRole) {
+      targetEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      targetUserId = typeof body.user_id === "string" && body.user_id.trim() ? body.user_id.trim() : undefined;
+      if (!targetEmail) {
+        return jsonResponse({ error: "email is required" }, 400);
+      }
+    } else {
+      // Verify authenticated Supabase user JWT
+      const userRes = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        method: "GET",
+        headers: {
+          apikey: SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${bearerToken}`,
+        },
+      });
+
+      if (!userRes.ok) {
+        return jsonResponse({ error: "Unauthorized: Invalid or expired session token." }, 401);
+      }
+
+      const authUser = await userRes.json();
+      if (!authUser?.id || !authUser?.email) {
+        return jsonResponse({ error: "Unauthorized: Unable to resolve authenticated user." }, 401);
+      }
+
+      targetUserId = String(authUser.id);
+      targetEmail = String(authUser.email).trim().toLowerCase();
+
+      // Enforce server-side Pro entitlement check against public.profiles
+      const profileRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(targetUserId)}&select=id,email,is_premium`,
+        {
+          method: "GET",
+          headers: {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+        },
       );
-    }
 
-    // If not service role, verify the user is requesting a license for themselves or is admin
-    if (!isServiceRole && callerUser) {
-      if (callerUser.email?.toLowerCase() !== targetEmail && callerUser.id !== targetUserId) {
-        return new Response(
-          JSON.stringify({ error: "Forbidden: Cannot generate license for another user account" }),
-          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      if (!profileRes.ok) {
+        return jsonResponse({ error: "Unable to verify account entitlement." }, 500);
+      }
+
+      const profiles = await profileRes.json();
+      const profile = Array.isArray(profiles) && profiles.length > 0 ? profiles[0] : null;
+      if (!profile || profile.is_premium !== true) {
+        return jsonResponse(
+          { error: "Forbidden: Active AmniShield Pro entitlement is required to mint a license key." },
+          403,
         );
       }
-    }
 
-    if (!PRIVATE_KEY_PEM) {
-      return new Response(
-        JSON.stringify({ error: "Server Configuration Error: ECDSA_PRIVATE_KEY_PEM not set" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      // Authenticated non-service callers cannot extend arbitrary expiries or mint arbitrary tiers
+      licenseType = "premium";
+      expiryTimestamp = Date.now() + 366 * 24 * 60 * 60 * 1000;
     }
-
-    const expiryTimestamp = expires || (Date.now() + 100 * 365 * 24 * 60 * 60 * 1000);
 
     const payload = {
       email: targetEmail,
       ...(targetUserId ? { user_id: targetUserId } : {}),
-      type,
+      type: licenseType,
       expires: expiryTimestamp,
       version: 1,
     };
@@ -135,48 +171,41 @@ Deno.serve(async (req) => {
     const signatureBytes = await crypto.subtle.sign(
       { name: "ECDSA", hash: { name: "SHA-256" } },
       privateKey,
-      payloadBytes
+      payloadBytes,
     );
     const base64Signature = btoa(String.fromCharCode(...new Uint8Array(signatureBytes)));
     const licenseKey = `${base64Payload}.${base64Signature}`;
 
-    // Update Supabase profile database
-    if (SUPABASE_SERVICE_ROLE_KEY && (targetUserId || targetEmail)) {
-      try {
-        const filter = targetUserId ? `id=eq.${targetUserId}` : `email=eq.${encodeURIComponent(targetEmail)}`;
-        await fetch(`${SUPABASE_URL}/rest/v1/profiles?${filter}`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            "apikey": SUPABASE_SERVICE_ROLE_KEY,
-            "Authorization": `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-            "Prefer": "return=minimal"
-          },
-          body: JSON.stringify({
-            is_premium: true,
-            license_key: licenseKey,
-            updated_at: new Date().toISOString()
-          })
-        });
-      } catch (dbErr: any) {
-        console.error("Database profile update error:", dbErr.message);
-      }
+    // Persist signed license key to public.profiles using service_role
+    if (targetUserId || targetEmail) {
+      const filter = targetUserId
+        ? `id=eq.${encodeURIComponent(targetUserId)}`
+        : `email=eq.${encodeURIComponent(targetEmail)}`;
+      await fetch(`${SUPABASE_URL}/rest/v1/profiles?${filter}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify({
+          is_premium: true,
+          license_key: licenseKey,
+          updated_at: new Date().toISOString(),
+        }),
+      });
     }
 
-    return new Response(
-      JSON.stringify({
-        success: true,
-        license_key: licenseKey,
-        email: targetEmail,
-        expires: expiryTimestamp,
-      }),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  } catch (err: any) {
-    console.error("generate-license error:", err.message);
-    return new Response(
-      JSON.stringify({ error: err.message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return jsonResponse({
+      success: true,
+      licenseKey,
+      license_key: licenseKey,
+      payload,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Internal server error";
+    console.error("[ERROR] generate-license failure:", message);
+    return jsonResponse({ error: message }, 500);
   }
 });

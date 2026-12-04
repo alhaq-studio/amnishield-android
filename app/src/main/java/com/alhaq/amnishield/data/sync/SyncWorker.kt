@@ -1,6 +1,7 @@
 package com.alhaq.amnishield.data.sync
 
 import android.content.Context
+import android.util.Log
 import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -17,26 +18,28 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val savedPrefs = SavedPreferencesLoader(applicationContext)
         if (savedPrefs.isStandaloneMode()) {
             cancel(applicationContext)
+            RealtimeClient.disconnectAll()
             return Result.success()
         }
 
-        try {
-            PolicySyncManager.syncNow(applicationContext)
-        } catch (_: Exception) {}
-
-        SyncGateway.init(applicationContext)
-        val provider = SyncGateway.provider
-        if (!provider.isAvailable) return Result.success()
         return try {
-            provider.refresh()
-            provider.pushNow()
-            Result.success()
+            // Single deduplicated sync cycle: resolves/refreshes session once via PolicySyncManager mutex
+            val pullSummary = PolicySyncManager.syncNow(applicationContext, PolicySyncManager.ApplyMode.MERGE)
+            val pushed = PolicySyncManager.pushLocalPolicyToCloud(applicationContext)
+            if (pullSummary.success || pushed) {
+                Result.success()
+            } else {
+                Log.d(TAG, "SyncWorker cycle completed with no remote changes: ${pullSummary.message}")
+                Result.success()
+            }
         } catch (e: Exception) {
+            Log.w(TAG, "SyncWorker failed, scheduling retry", e)
             Result.retry()
         }
     }
 
     companion object {
+        private const val TAG = "SyncWorker"
         private const val NAME = "amnishield_sync"
 
         fun cancel(context: Context) {

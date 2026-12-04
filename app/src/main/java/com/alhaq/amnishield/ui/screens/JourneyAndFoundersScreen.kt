@@ -612,12 +612,14 @@ private fun parseFoundersJson(jsonString: String): List<FoundingSupporter> {
 
 private suspend fun fetchFoundersFromNetwork(context: Context): List<FoundingSupporter> {
     return try {
-        val url = java.net.URL("https://jrgpmcomvibgklmvnxud.supabase.co/rest/v1/founding_supporters?select=id,handle,joined_date,tier&order=id.asc")
+        val anonKey = com.alhaq.amnishield.data.sync.SupabaseRest.ANON_KEY
+        if (anonKey.isBlank()) return emptyList()
+        val url = java.net.URL("${com.alhaq.amnishield.data.sync.SupabaseRest.BASE_URL}/rest/v1/founding_supporters?select=id,handle,joined_date,tier&order=id.asc")
         val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 6000
             readTimeout = 6000
-            setRequestProperty("apikey", com.alhaq.amnishield.data.sync.SupabaseRest.ANON_KEY)
+            setRequestProperty("apikey", anonKey)
             setRequestProperty("Accept", "application/json")
         }
         if (conn.responseCode == 200) {
@@ -637,14 +639,16 @@ private suspend fun fetchFoundersFromNetwork(context: Context): List<FoundingSup
 private fun syncFounderOptInToCloud(handle: String) {
     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
         try {
-            val url = java.net.URL("https://jrgpmcomvibgklmvnxud.supabase.co/rest/v1/founding_supporters")
+            val anonKey = com.alhaq.amnishield.data.sync.SupabaseRest.ANON_KEY
+            if (anonKey.isBlank()) return@launch
+            val url = java.net.URL("${com.alhaq.amnishield.data.sync.SupabaseRest.BASE_URL}/rest/v1/founding_supporters")
             val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("apikey", com.alhaq.amnishield.data.sync.SupabaseRest.ANON_KEY)
+                setRequestProperty("apikey", anonKey)
                 setRequestProperty("Prefer", "return=minimal")
             }
             val payload = JSONObject().apply {
