@@ -13,7 +13,7 @@ val hasGoogleServices = file("src/playstore/google-services.json").exists() ||
     file("src/universal/google-services.json").exists() ||
     file("google-services.json").exists()
 if (!isFdroidBuild && hasGoogleServices) {
-    apply(plugin = "com.google.gms.google-services")
+    pluginManager.apply(libs.plugins.google.gms.google.services.get().pluginId)
 }
 
 // Load keystore properties for release signing
@@ -30,7 +30,7 @@ secrets {
 
 android {
     namespace = "com.alhaq.amnishield"
-    compileSdk = 36
+    compileSdk = 37
 
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
@@ -157,9 +157,9 @@ dependencies {
     implementation(libs.androidx.viewpager2)
 
     implementation(libs.gson)
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
-    add("playstoreImplementation", "com.google.firebase:firebase-messaging-ktx:24.1.0")
+    implementation(libs.okhttp)
+    implementation(libs.androidx.security.crypto)
+    add("playstoreImplementation", libs.firebase.messaging)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
@@ -171,8 +171,8 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     implementation(libs.mpandroidchart)
     implementation(libs.timerangepicker)
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation(libs.zxing.android.embedded)
+    implementation(libs.zxing.core)
 
     add("playstoreImplementation", libs.play.services.auth)
     add("playstoreImplementation", libs.billing.ktx)
