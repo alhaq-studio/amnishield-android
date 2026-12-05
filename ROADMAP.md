@@ -32,7 +32,7 @@ Last updated: November 2026
 
 ---
 
-### Active / Upcoming Milestones (v0.3.2 - v0.3.5)
+### Active / Upcoming Milestones (v0.5.0 / v1.0)
 
 - [ ] **Multi-Platform Cloud Policy Sync [Under Development - Premium Feature]:**
   - Planned end-to-end encrypted rule and policy synchronization across Android, Windows, and Web Console for AmniShield Premium.
