@@ -4,12 +4,15 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
+import android.util.Log
+import com.alhaq.amnishield.BuildConfig
 import com.alhaq.amnishield.api.ApiAuthStore
 import com.alhaq.amnishield.blockers.FocusModeBlocker
 import com.alhaq.amnishield.contract.GuardianContract
@@ -32,6 +35,7 @@ open class GuardianContentProvider(
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (!isCallerAuthorized()) {
+            logUnauthorizedCaller(method)
             throw SecurityException("Caller is not authorized to invoke GuardianContentProvider method: $method")
         }
 
@@ -107,19 +111,64 @@ open class GuardianContentProvider(
         return verifyCaller(ctx, callingUid)
     }
 
-    internal fun verifyCaller(ctx: Context, callingUid: Int): Boolean {
+    internal fun verifyCaller(
+        ctx: Context,
+        callingUid: Int,
+        isDebugBuild: Boolean = BuildConfig.DEBUG,
+        signatureCheck: (Int, Int) -> Int = { uid1, uid2 -> ctx.packageManager.checkSignatures(uid1, uid2) }
+    ): Boolean {
         if (callingUid == Process.myUid()) return true
 
         val pm = ctx.packageManager
-        if (pm.checkSignatures(callingUid, Process.myUid()) == PackageManager.SIGNATURE_MATCH) {
+        if (signatureCheck(callingUid, Process.myUid()) == PackageManager.SIGNATURE_MATCH) {
             return true
         }
 
         val packages = pm.getPackagesForUid(callingUid)
-        return ApiAuthStore.isAnyGranted(ctx, packages)
+        if (ApiAuthStore.isAnyGranted(ctx, packages)) {
+            return true
+        }
+
+        return isDebugBuild && isKnownDebugCompanion(pm, packages)
+    }
+
+    private fun isKnownDebugCompanion(pm: PackageManager, packages: Array<String>?): Boolean {
+        if (packages.isNullOrEmpty()) return false
+        return packages.any { pkg ->
+            if (pkg !in DEBUG_COMPANION_PACKAGES) return false
+            try {
+                val appInfo = pm.getApplicationInfo(pkg, 0)
+                (appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
+    }
+
+    private fun logUnauthorizedCaller(method: String) {
+        val callingUid = Binder.getCallingUid()
+        val callerPackages = try {
+            effectiveContext?.packageManager?.getPackagesForUid(callingUid)?.joinToString(",")
+        } catch (_: Throwable) {
+            null
+        } ?: "unknown"
+        Log.w(
+            TAG,
+            "Rejected unauthorized IPC call '$method' from uid=$callingUid packages=[$callerPackages] (signature mismatch and not granted in ApiAuthStore)"
+        )
     }
 
     companion object {
+        private const val TAG = "GuardianContentProvider"
+
+        private val DEBUG_COMPANION_PACKAGES = setOf(
+            "com.alhaq.amniquest",
+            "com.alhaq.amniquest.debug",
+            "com.alhaq.amnishield.guardian",
+            "com.alhaq.amnishield.guardian.debug",
+            "com.alhaq.amniguard",
+            "com.alhaq.amniguard.debug"
+        )
         fun startFocusSession(ctx: Context, minutes: Int): FocusResult {
             val loader = SavedPreferencesLoader(ctx)
             val durationMillis = minutes * 60_000L

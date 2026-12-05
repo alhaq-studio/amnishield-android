@@ -218,17 +218,29 @@ class MainActivity : AppCompatActivity() {
         }
 
     fun mountAdaptiveComposeShell() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         setContent {
             val state by adaptiveViewModel.state.collectAsState()
+            var showAccessibilityDisclosure by remember { mutableStateOf(false) }
             AmniShieldTheme {
                 AmniShieldAdaptiveApp(
                     viewModel = adaptiveViewModel,
                     state = state,
                     isGoogleSignedIn = false,
                     onOpenAccessibilitySettings = {
-                        com.alhaq.amnishield.utils.AccessibilityDisclosureDialog.showAndRequestPermission(
-                            activity = this@MainActivity
-                        )
+                        if (com.alhaq.amnishield.utils.AccessibilityUtils.isAccessibilityServiceEnabled(
+                                this@MainActivity,
+                                AmniShieldAccessibilityService::class.java
+                            )
+                        ) {
+                            com.alhaq.amnishield.utils.AccessibilityDisclosureDialog.openAccessibilitySettings(
+                                this@MainActivity
+                            )
+                        } else {
+                            showAccessibilityDisclosure = true
+                        }
                     },
                     onStartFocusMode = { _, _, _ -> },
                     onStopFocusMode = {},
@@ -241,6 +253,19 @@ class MainActivity : AppCompatActivity() {
                         showAboutDialog()
                     }
                 )
+                if (showAccessibilityDisclosure) {
+                    com.alhaq.amnishield.utils.AccessibilityDisclosureComposableDialog(
+                        onAgree = {
+                            showAccessibilityDisclosure = false
+                            com.alhaq.amnishield.utils.AccessibilityDisclosureDialog.openAccessibilitySettings(
+                                this@MainActivity
+                            )
+                        },
+                        onDecline = {
+                            showAccessibilityDisclosure = false
+                        }
+                    )
+                }
             }
         }
     }

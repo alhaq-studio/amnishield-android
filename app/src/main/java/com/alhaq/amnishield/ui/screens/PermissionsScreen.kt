@@ -29,11 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
+import com.alhaq.amnishield.BuildConfig
 import com.alhaq.amnishield.permissions.PermissionsManager
 import com.alhaq.amnishield.utils.AccessibilityDisclosureComposableDialog
 import com.alhaq.amnishield.utils.AccessibilityDisclosureDialog
@@ -160,7 +162,7 @@ fun PermissionsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding(),
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -206,19 +208,24 @@ fun PermissionsScreen(
             }
         }
     ) { padding ->
+        val layoutDirection = LocalLayoutDirection.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .consumeWindowInsets(padding),
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp),
+                    .fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
+                contentPadding = PaddingValues(
+                    start = padding.calculateStartPadding(layoutDirection) + 20.dp,
+                    end = padding.calculateEndPadding(layoutDirection) + 20.dp,
+                    top = padding.calculateTopPadding() + 12.dp,
+                    bottom = padding.calculateBottomPadding() + 24.dp
+                )
             ) {
                 // 1. Accessibility Service (Primary)
                 item {
@@ -468,18 +475,28 @@ fun PermissionsScreen(
             declineButtonText = "Decline",
             onConfirm = {
                 showBatteryDisclosure = false
-                try {
-                    val intent = Intent(
-                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:${context.packageName}")
-                    )
-                    batteryLauncher.launch(intent)
-                } catch (e: Exception) {
+                if (BuildConfig.IS_PLAYSTORE) {
                     try {
-                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                        context.startActivity(intent)
-                    } catch (e2: Exception) {
-                        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                        batteryLauncher.launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Exception) {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                        } catch (_: Exception) {}
+                    }
+                } else {
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        batteryLauncher.launch(intent)
+                    } catch (_: Exception) {
+                        try {
+                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                        }
                     }
                 }
             },

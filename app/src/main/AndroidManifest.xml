@@ -23,8 +23,8 @@
         <activity android:name=".ui.activity.WarningActivity" android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTask" />
         <activity android:name=".ui.activity.AmniSpaceActivity" android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTask" />
 
-        <activity android:name=".ui.activity.AntiUninstallPasswordActivity" android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTask" />
-        <activity android:name=".ui.activity.FragmentActivity" android:exported="false" />
+        <activity android:name=".ui.activity.AntiUninstallPasswordActivity" android:excludeFromRecents="true" android:exported="false" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.activity.FragmentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
 
 
         <activity android:name=".ui.activity.SelectAppsActivity" android:exported="false" />
@@ -37,7 +37,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ui.activity.MainActivity" android:exported="true" android:launchMode="singleTop">
+        <activity android:name=".ui.activity.MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

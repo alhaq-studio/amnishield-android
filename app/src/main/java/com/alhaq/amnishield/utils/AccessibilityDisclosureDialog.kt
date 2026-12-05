@@ -10,7 +10,6 @@ import android.provider.Settings
 import android.view.LayoutInflater
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +41,7 @@ import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
@@ -173,12 +173,13 @@ object AccessibilityDisclosureDialog {
     }
 
     internal fun persistConsentDecision(context: Context, accepted: Boolean) {
+        val appContext = context.applicationContext
         runCatching {
-            SavedPreferencesLoader(context).setAccessibilityDisclosureAccepted(accepted)
+            SavedPreferencesLoader(appContext).setAccessibilityDisclosureAccepted(accepted)
         }
         runCatching {
-            val dataStore = AmniShieldDataStore.getInstance(context)
-            CoroutineScope(Dispatchers.IO).launch {
+            val dataStore = AmniShieldDataStore.getInstance(appContext)
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 runCatching { dataStore.setAccessibilityDisclosureAccepted(accepted) }
             }
         }
@@ -225,7 +226,6 @@ fun AccessibilityDisclosureComposableDialog(
  * Unified, zoom-resilient 3-zone Prominent Permission Disclosure Dialog used across all permission requests
  * (Accessibility Service, Display Over Other Apps, App Usage Access, Unrestricted Background).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProminentPermissionDisclosureDialog(
     icon: ImageVector,
@@ -249,62 +249,60 @@ fun ProminentPermissionDisclosureDialog(
         properties = DialogProperties(
             dismissOnBackPress = !isNonDismissible,
             dismissOnClickOutside = !isNonDismissible,
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
         )
     ) {
         Surface(
             modifier = Modifier
                 .safeDrawingPadding()
                 .fillMaxWidth(0.92f)
-                .widthIn(max = 520.dp)
+                .widthIn(max = 480.dp)
                 .heightIn(max = 680.dp)
                 .padding(vertical = 16.dp)
                 .testTag("prominent_disclosure_dialog"),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            tonalElevation = 6.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 1. Pinned Header
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
+                // 1. Pinned Header (M3 AlertDialog style: icon -> title -> intro)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = introText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 20.sp
                     )
                 }
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
 
                 // 2. Scrollable Body (weight(1f, fill = false) guarantees sticky footer never clips at 200% zoom)
                 Column(
@@ -313,28 +311,20 @@ fun ProminentPermissionDisclosureDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = introText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 20.sp
-                    )
-
-                    // Core Features & Data Accessed Card
+                    // Core Features & Data Accessed Card (Tonal Surface Container)
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
                                 text = sectionTitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             bulletPoints.forEach { point ->
@@ -354,7 +344,7 @@ fun ProminentPermissionDisclosureDialog(
                                     Text(
                                         text = point,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         lineHeight = 18.sp,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -365,9 +355,8 @@ fun ProminentPermissionDisclosureDialog(
 
                     // Mandatory Privacy & Data Handling Card
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -377,17 +366,17 @@ fun ProminentPermissionDisclosureDialog(
                             Icon(
                                 imageVector = Icons.Filled.Lock,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier
                                     .padding(top = 2.dp)
-                                    .size(18.dp)
+                                    .size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = privacyGuaranteeText,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 lineHeight = 18.sp,
                                 modifier = Modifier.weight(1f)
                             )
@@ -395,21 +384,18 @@ fun ProminentPermissionDisclosureDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 3. Sticky Action Buttons Footer (Adaptive FlowRow so buttons never clip at 200% font scale)
+                // 3. Sticky Action Buttons Footer (Right-aligned M3 pills; FlowRow prevents clipping at 200% font scale)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
+                    TextButton(
                         onClick = onDecline,
                         modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minWidth = 110.dp, minHeight = 48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("disclosure_decline_button"),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = CircleShape
                     ) {
                         Text(
                             text = declineButtonText,
@@ -421,14 +407,13 @@ fun ProminentPermissionDisclosureDialog(
                     Button(
                         onClick = onConfirm,
                         modifier = Modifier
-                            .weight(1.3f)
-                            .defaultMinSize(minWidth = 140.dp, minHeight = 48.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("disclosure_agree_button"),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = CircleShape
                     ) {
                         Text(
                             text = confirmButtonText,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center
                         )
                     }
