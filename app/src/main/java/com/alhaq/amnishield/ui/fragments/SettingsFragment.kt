@@ -18,22 +18,31 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.alhaq.amnishield.BuildConfig
 import com.alhaq.amnishield.Constants
 import com.alhaq.amnishield.R
+import com.alhaq.amnishield.security.BypassProtectionChallenge
+import com.alhaq.amnishield.security.RestoreBypassProtectionResolver
 import com.alhaq.amnishield.ui.activity.MainActivity
 import com.alhaq.amnishield.ui.activity.FragmentActivity
 import com.alhaq.amnishield.ui.activity.RemindersActivity
+import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
 import com.alhaq.amnishield.ui.navigation.FragmentDestination
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.premium.PremiumManager
+import com.alhaq.amnishield.utils.ProfileBackupManager
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
-import com.alhaq.amnishield.utils.ZipUtils
 import com.alhaq.amnishield.utils.GoogleSignInHelper
 import com.alhaq.amnishield.ui.screens.SettingsScreen
 import com.alhaq.amnishield.ui.theme.AmniShieldTheme
 import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class SettingsFragment : Fragment() {
@@ -42,51 +51,56 @@ class SettingsFragment : Fragment() {
     private val premiumManager by lazy { PremiumManager.getInstance(requireContext().applicationContext) }
     private val savedPreferencesLoader by lazy { SavedPreferencesLoader(requireContext().applicationContext) }
     private lateinit var googleSignInHelper: GoogleSignInHelper
+    private var pendingRestoreChallenges by mutableStateOf<List<BypassProtectionChallenge>?>(null)
 
-    // Backup launcher
-    private val backupDirLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        result.data?.data?.let { uri ->
-            try {
-                val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                requireContext().contentResolver.takePersistableUriPermission(uri, takeFlags)
-                
-                // Create backup file in selected directory
-                val fileName = ZipUtils.createZipFileName()
-                val documentUri = requireContext().contentResolver.run {
-                    val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(
-                        uri,
-                        android.provider.DocumentsContract.getTreeDocumentId(uri)!!
-                    )
-                    android.provider.DocumentsContract.createDocument(
-                        this,
-                        docUri,
-                        "application/zip",
-                        fileName
-                    )
-                }
-                
-                documentUri?.let { zipUri ->
-                    ZipUtils.zipSharedPreferencesToUri(requireContext(), zipUri)
-                    Toast.makeText(requireContext(), "Backup saved: $fileName", Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(requireContext(), "Backup failed: ${e.message}", Toast.LENGTH_SHORT).show()
+    // Backup launcher (JSON v3 export via ProfileBackupManager on Dispatchers.IO)
+    private val backupExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val ctx = context?.applicationContext ?: return@registerForActivityResult
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ProfileBackupManager.exportBackupToUri(ctx, uri)
+            }
+            if (!isAdded) return@launch
+            if (result.isSuccess) {
+                Toast.makeText(requireContext(), "Backup exported successfully.", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(
+                    requireContext(),
+                    "Backup failed: ${result.exceptionOrNull()?.message ?: "Unknown error"}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
 
-    // Restore launcher
+    // Restore launcher (JSON v3 / legacy JSON / legacy ZIP via ProfileBackupManager on Dispatchers.IO)
     private val restoreFileLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        result.data?.data?.let { uri ->
-            try {
-                ZipUtils.unzipSharedPreferencesFromUri(requireContext(), uri)
-                Toast.makeText(requireContext(), "Restore complete! Restart app to apply changes.", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(requireContext(), "Restore failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val ctx = context?.applicationContext ?: return@registerForActivityResult
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ProfileBackupManager.importBackupFromUri(ctx, uri)
+            }
+            if (!isAdded) return@launch
+            if (result.success) {
+                viewModel.refreshProfileFromStorage(ctx)
+                loadSettingsState()
+                Toast.makeText(
+                    requireContext(),
+                    "Restored ${result.restoredRuleCount} block rules and profile settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                Toast.makeText(
+                    requireContext(),
+                    result.errorMessage ?: "Restore failed.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -194,6 +208,19 @@ class SettingsFragment : Fragment() {
                             }
                         }
                     )
+
+                    pendingRestoreChallenges?.let { activeChallenges ->
+                        RestoreBypassChallengeDialog(
+                            challenges = activeChallenges,
+                            onDismiss = { pendingRestoreChallenges = null },
+                            onAllChallengesPassed = {
+                                pendingRestoreChallenges = null
+                                restoreFileLauncher.launch(
+                                    arrayOf("application/json", "application/zip", "text/plain", "*/*")
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -217,13 +244,18 @@ class SettingsFragment : Fragment() {
         val websiteUsageTrackingEnabled = savedPreferencesLoader.isWebsiteUsageTrackingEnabled()
         val reelsTrackingEnabled = savedPreferencesLoader.isReelsTrackingEnabled()
         val account = googleSignInHelper.getLastSignedInAccount()
-        val name = account?.displayName ?: "Alhaq DST"
-        val email = account?.email ?: "alhaq.dst@gmail.com"
+        val name = savedPreferencesLoader.getProfileName().ifBlank { account?.displayName ?: "Guardian" }
+        val email = savedPreferencesLoader.getProfileEmail().ifBlank { account?.email ?: "" }
+        val bio = savedPreferencesLoader.getProfileBio()
+        val goalMinutes = savedPreferencesLoader.getProfileGoalMinutes()
+        val profileType = savedPreferencesLoader.getProfileType()
+        val avatarId = savedPreferencesLoader.getProfileAvatarId()
+        val imageUri = savedPreferencesLoader.getProfileImageUri()
         val pinResetCooldown = savedPreferencesLoader.getPinResetCooldownMinutes()
         val emergencyCooldown = savedPreferencesLoader.getEmergencyAccessCooldownMinutes()
-        
+
         val isAdvanced = true
-        
+
         viewModel.loadState(
             viewModel.state.value.copy(
                 isWebFilterEnabled = webFilterEnabled,
@@ -235,6 +267,12 @@ class SettingsFragment : Fragment() {
                 emergencyAccessCooldownMinutes = emergencyCooldown,
                 userName = name,
                 userEmail = email,
+                userBio = bio,
+                userGoalMinutes = goalMinutes,
+                focusProfileType = profileType,
+                profileAvatarId = avatarId,
+                profileImageUri = imageUri,
+                smartRecommendationsEnabled = savedPreferencesLoader.isSmartRecommendationsEnabled(),
                 isAdvancedMode = isAdvanced
             )
         )
@@ -246,19 +284,22 @@ class SettingsFragment : Fragment() {
     }
 
     private fun showBackupRestoreDialog() {
-        MaterialAlertDialogBuilder(requireContext())
+        val ctx = requireContext()
+        MaterialAlertDialogBuilder(ctx)
             .setTitle("Backup & Restore")
-            .setMessage("Choose an action:")
-            .setPositiveButton("Backup") { _, _ ->
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                backupDirLauncher.launch(intent)
+            .setMessage("Export a JSON backup of your profile and rules, or import an existing backup.")
+            .setPositiveButton("Export Backup") { _, _ ->
+                backupExportLauncher.launch(ProfileBackupManager.createBackupFileName())
             }
-            .setNegativeButton("Restore") { _, _ ->
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
+            .setNegativeButton("Import Backup") { _, _ ->
+                val requiredChallenges = RestoreBypassProtectionResolver.resolveRequiredChallenges(ctx)
+                if (requiredChallenges.isNotEmpty()) {
+                    pendingRestoreChallenges = requiredChallenges
+                } else {
+                    restoreFileLauncher.launch(
+                        arrayOf("application/json", "application/zip", "text/plain", "*/*")
+                    )
                 }
-                restoreFileLauncher.launch(intent)
             }
             .setNeutralButton("Cancel", null)
             .show()

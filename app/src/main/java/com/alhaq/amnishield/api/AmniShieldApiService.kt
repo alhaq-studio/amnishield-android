@@ -97,7 +97,7 @@ class AmniShieldApiService : Service() {
 
         Log.w(
             TAG,
-            "Rejected unauthorized API caller uid=$callingUid packages=[${packages?.joinToString(",") ?: "unknown"}]"
+            "Rejected unauthorized API caller uid=$callingUid packages=[${packages?.joinToString(",") ?: "unknown"}]",
         )
         return false
     }
@@ -115,7 +115,7 @@ class AmniShieldApiService : Service() {
             "com.alhaq.amguard",
             "com.alhaq.amniguard",
             "com.alhaq.amniguard.debug",
-            "com.alhaq.amnishield.netblock"
+            "com.alhaq.amnishield.netblock",
         )
     }
 }

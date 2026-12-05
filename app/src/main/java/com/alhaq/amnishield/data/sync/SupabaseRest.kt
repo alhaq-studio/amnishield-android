@@ -115,11 +115,15 @@ class SupabaseRest(
             ?: throw IOException("could not refresh session")
     }
 
-    fun sendEmailOtp(email: String, emailRedirectTo: String = "https://app.amnishield.com/activate") {
+    fun sendEmailOtp(
+        email: String,
+        emailRedirectTo: String = "https://app.amnishield.com/activate",
+        createUser: Boolean = true
+    ) {
         val trimmedEmail = email.trim().lowercase()
         val body = JsonObject().apply {
             addProperty("email", trimmedEmail)
-            addProperty("create_user", true)
+            addProperty("create_user", createUser)
             val options = JsonObject().apply {
                 addProperty("email_redirect_to", emailRedirectTo)
             }
@@ -127,6 +131,75 @@ class SupabaseRest(
             addProperty("email_redirect_to", emailRedirectTo)
         }
         postAuth("otp", body)
+    }
+
+    /**
+     * Initiates an authenticated email change on the existing Supabase Auth user (`PUT /auth/v1/user`),
+     * triggering GoTrue's email-change OTP/confirmation flow without creating a duplicate account.
+     */
+    fun requestEmailChange(session: Session, newEmail: String) {
+        val cleanEmail = newEmail.trim().lowercase()
+        if (cleanEmail.isBlank()) {
+            throw IllegalArgumentException("Email address cannot be blank.")
+        }
+        val body = JsonObject().apply { addProperty("email", cleanEmail) }
+        val req = Request.Builder()
+            .url("$baseUrl/auth/v1/user")
+            .header("apikey", anonKey)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Content-Type", "application/json")
+            .put(body.toString().toRequestBody(jsonType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            val obj = if (text.isBlank()) JsonObject() else {
+                try {
+                    gson.fromJson(text, JsonObject::class.java)
+                } catch (_: Exception) {
+                    JsonObject()
+                }
+            }
+            if (!resp.isSuccessful) {
+                val msg = obj.get("error_description")?.takeIf { !it.isJsonNull }?.asString
+                    ?: obj.get("msg")?.takeIf { !it.isJsonNull }?.asString
+                    ?: obj.get("message")?.takeIf { !it.isJsonNull }?.asString
+                    ?: obj.get("error")?.takeIf { !it.isJsonNull }?.asString
+                    ?: "Email change request failed (${resp.code})"
+                throw AuthHttpException(resp.code, msg)
+            }
+        }
+    }
+
+    /**
+     * Verifies a Supabase Auth email-change OTP code (`type = "email_change"`, with fallback to `"email"`),
+     * returning the updated [Session] for the existing user.
+     */
+    fun verifyEmailChangeOtp(email: String, token: String): Session {
+        val cleanToken = token.replace("\\s+".toRegex(), "").trim()
+        val cleanEmail = email.trim().lowercase()
+        try {
+            val body = JsonObject().apply {
+                addProperty("email", cleanEmail)
+                addProperty("token", cleanToken)
+                addProperty("type", "email_change")
+            }
+            val session = parseSession(postAuth("verify", body))
+            if (session != null) return session
+        } catch (e: Exception) {
+            try {
+                val fallbackBody = JsonObject().apply {
+                    addProperty("email", cleanEmail)
+                    addProperty("token", cleanToken)
+                    addProperty("type", "email")
+                }
+                val session = parseSession(postAuth("verify", fallbackBody))
+                if (session != null) return session
+            } catch (_: Exception) {
+                // ignore fallback error and throw primary error
+            }
+            throw e
+        }
+        throw IOException("Invalid or expired email change verification code.")
     }
 
     fun verifyOtp(email: String, token: String, type: String = "email"): Session {
@@ -563,15 +636,71 @@ class SupabaseRest(
     }
 
     /**
-     * Immediately ties and syncs the user's Username, Daily Screen Time Goal, Avatar, and App ID (deviceId)
-     * with the backend (Supabase device registry, sync_records, and community access identity) as well as local preferences.
+     * Updates the authenticated user's recovery email in the `profiles` table (best-effort)
+     * after OTP ownership verification has succeeded.
+     */
+    fun updateProfileEmail(session: Session, newEmail: String): Boolean {
+        val cleanEmail = newEmail.trim().lowercase()
+        if (cleanEmail.isBlank()) return false
+        return try {
+            val patchObj = JsonObject().apply {
+                addProperty("email", cleanEmail)
+                addProperty("updated_at", java.time.Instant.now().toString())
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/profiles?id=eq.${session.userId}")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .header("Content-Type", "application/json")
+                .header("Prefer", "return=minimal")
+                .patch(patchObj.toString().toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { resp -> resp.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun encryptPayloadWithDekOrPlain(dekB64: String?, payloadJson: String): String {
+        val cleanKey = dekB64?.trim()
+        if (!cleanKey.isNullOrBlank()) {
+            val keyBytes = try {
+                java.util.Base64.getDecoder().decode(cleanKey)
+            } catch (_: Exception) {
+                null
+            }
+            if (keyBytes != null && keyBytes.size in setOf(16, 24, 32)) {
+                val iv = ByteArray(12)
+                java.security.SecureRandom().nextBytes(iv)
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(
+                    javax.crypto.Cipher.ENCRYPT_MODE,
+                    javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                    javax.crypto.spec.GCMParameterSpec(128, iv)
+                )
+                val ciphertext = cipher.doFinal(payloadJson.toByteArray(Charsets.UTF_8))
+                val encoder = java.util.Base64.getEncoder()
+                return "enc:${encoder.encodeToString(iv)}:${encoder.encodeToString(ciphertext)}"
+            }
+        }
+        val encoded = java.util.Base64.getEncoder()
+            .encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
+        return "plain:$encoded"
+    }
+
+    /**
+     * Immediately ties and syncs the user's Username, Daily Screen Time Goal, Bio/Motto, Email,
+     * Avatar, and App ID (deviceId) with the backend (Supabase device registry, sync_records,
+     * and community access identity) as well as local preferences.
      */
     fun syncUserIdentityWithAppId(
         context: android.content.Context,
         userName: String,
         goalMinutes: Int? = null,
         avatarId: String? = null,
-        imageUri: String? = null
+        imageUri: String? = null,
+        bio: String? = null,
+        email: String? = null
     ): Boolean {
         val loader = com.alhaq.amnishield.utils.SavedPreferencesLoader(context.applicationContext)
         val cleanName = userName.trim().ifEmpty { "Guardian" }
@@ -587,9 +716,17 @@ class SupabaseRest(
         if (imageUri != null) {
             loader.setProfileImageUri(imageUri.ifBlank { null })
         }
+        if (bio != null) {
+            loader.setProfileBio(bio)
+        }
+        if (email != null) {
+            loader.setProfileEmail(email)
+        }
 
         val resolvedGoal = goalMinutes ?: loader.getProfileGoalMinutes()
         val resolvedAvatar = avatarId ?: loader.getProfileAvatarId()
+        val resolvedBio = bio ?: loader.getProfileBio()
+        val resolvedEmail = email ?: loader.getProfileEmail()
 
         var remoteSynced = false
         try {
@@ -612,18 +749,19 @@ class SupabaseRest(
                     addProperty("app_id", appId)
                     addProperty("goal_minutes", resolvedGoal)
                     addProperty("avatar_id", resolvedAvatar)
+                    addProperty("bio", resolvedBio)
+                    if (resolvedEmail.isNotBlank()) {
+                        addProperty("email", resolvedEmail)
+                    }
                     addProperty("updated_at_ms", System.currentTimeMillis())
                 }
-                val encoded = android.util.Base64.encodeToString(
-                    payloadObj.toString().toByteArray(Charsets.UTF_8),
-                    android.util.Base64.NO_WRAP
-                )
+                val ciphertext = encryptPayloadWithDekOrPlain(keys.dekB64, payloadObj.toString())
                 upsertRecord(
                     session = session,
                     namespace = "amnishield_identity",
                     recordKey = "profile_$appId",
                     deviceId = appId,
-                    ciphertextB64 = keys.dekB64 ?: "plain:$encoded",
+                    ciphertextB64 = ciphertext,
                     version = System.currentTimeMillis(),
                     deleted = false
                 )

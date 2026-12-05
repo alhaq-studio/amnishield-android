@@ -1484,9 +1484,10 @@ open class SavedPreferencesLoader(
         editor.apply()
     }
 
-    fun getProfileGoalMinutes(default: Int = 120): Int {
+    fun getProfileGoalMinutes(default: Int = 180): Int {
         return context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
             .getInt("profile_goal_minutes", default)
+            .coerceIn(15, 720)
     }
 
     // ==================== App Launch Limit Rules ====================
@@ -2215,13 +2216,18 @@ open class SavedPreferencesLoader(
 
     fun getProfileName(): String {
         val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-        return prefs.getString("profile_name", "Guardian")?.takeIf { it.isNotBlank() } ?: "Guardian"
+        val saved = prefs.getString("profile_name", null)?.takeIf { it.isNotBlank() }
+            ?: prefs.getString("user_display_name", null)?.takeIf { it.isNotBlank() }
+        return saved ?: "Guardian"
     }
 
     fun setProfileName(name: String) {
         val cleanName = name.trim().ifEmpty { "Guardian" }
         val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-        prefs.edit().putString("profile_name", cleanName).apply()
+        prefs.edit()
+            .putString("profile_name", cleanName)
+            .putString("user_display_name", cleanName)
+            .apply()
         // Keep community access display name in sync if already set or initialized
         val caPrefs = context.getSharedPreferences("saved_preferences", Context.MODE_PRIVATE)
         if (caPrefs.getString("compassionate_access_name", "").isNullOrBlank()) {
@@ -2229,15 +2235,87 @@ open class SavedPreferencesLoader(
         }
     }
 
-    fun getProfileGoalMinutes(): Int {
+    fun getProfileEmail(): String {
         val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-        return prefs.getInt("profile_goal_minutes", 180).coerceIn(15, 720)
+        return prefs.getString("profile_email", "")?.trim().orEmpty()
+    }
+
+    fun setProfileEmail(email: String, verified: Boolean? = null) {
+        val cleanEmail = email.trim().lowercase()
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        val editor = prefs.edit().putString("profile_email", cleanEmail)
+        if (verified != null) {
+            editor.putBoolean("profile_email_verified", verified)
+            if (verified && cleanEmail.isNotBlank()) {
+                editor.putString("profile_verified_email", cleanEmail)
+            } else if (!verified) {
+                editor.remove("profile_verified_email")
+            }
+        }
+        editor.apply()
+        if (cleanEmail.isNotBlank()) {
+            getPremiumPrefs().edit().putString("user_email", cleanEmail).apply()
+        }
+    }
+
+    fun isProfileEmailVerified(email: String = getProfileEmail()): Boolean {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank()) return false
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        val verified = prefs.getBoolean("profile_email_verified", false)
+        val verifiedEmail = prefs.getString("profile_verified_email", "")?.trim()?.lowercase().orEmpty()
+        return verified && verifiedEmail == cleanEmail
+    }
+
+    fun getProfileBio(): String {
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        return prefs.getString("profile_bio", "")?.trim().orEmpty()
+    }
+
+    fun setProfileBio(bio: String) {
+        val cleanBio = bio.trim()
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        prefs.edit().putString("profile_bio", cleanBio).apply()
+    }
+
+    fun getProfileType(): String {
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        return prefs.getString("profile_type", null)?.takeIf { it.isNotBlank() }
+            ?: resolveGoalTierLabel(getProfileGoalMinutes())
+    }
+
+    fun setProfileType(type: String) {
+        val cleanType = type.trim().ifEmpty { resolveGoalTierLabel(getProfileGoalMinutes()) }
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        prefs.edit().putString("profile_type", cleanType).apply()
     }
 
     fun setProfileGoalMinutes(minutes: Int) {
         val clamped = minutes.coerceIn(15, 720)
+        val tierLabel = resolveGoalTierLabel(clamped)
         val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-        prefs.edit().putInt("profile_goal_minutes", clamped).apply()
+        prefs.edit()
+            .putInt("profile_goal_minutes", clamped)
+            .putString("profile_type", tierLabel)
+            .apply()
+    }
+
+    fun resolveGoalTierLabel(minutes: Int): String {
+        return when {
+            minutes <= 120 -> "Deep Focus Mode"
+            minutes <= 240 -> "Balanced Digital Life"
+            else -> "Gentle Awareness"
+        }
+    }
+
+    fun isSmartRecommendationsEnabled(): Boolean {
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        return prefs.getBoolean("smart_recommendations_enabled", true)
+    }
+
+    fun setSmartRecommendationsEnabled(enabled: Boolean) {
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("smart_recommendations_enabled", enabled).apply()
     }
 
     fun getProfileAvatarId(): String {

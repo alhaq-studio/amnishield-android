@@ -80,7 +80,7 @@ class PlaystoreSyncProvider(private val context: Context) : SyncProvider {
             }
 
             val rulesJson = configObj.toString()
-            val ciphertext = keys.dekB64 ?: "plain:$rulesJson"
+            val ciphertext = rest.encryptPayloadWithDekOrPlain(keys.dekB64, rulesJson)
             rest.upsertRecord(
                 session = session,
                 namespace = "amnishield_config",

@@ -221,6 +221,7 @@ class MainActivity : AppCompatActivity() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
+        adaptiveViewModel.bindPersistence(this)
         setContent {
             val state by adaptiveViewModel.state.collectAsState()
             var showAccessibilityDisclosure by remember { mutableStateOf(false) }
@@ -244,7 +245,7 @@ class MainActivity : AppCompatActivity() {
                     },
                     onStartFocusMode = { _, _, _ -> },
                     onStopFocusMode = {},
-                    onBackupRestore = {},
+                    onBackupRestore = { openProfileScreen() },
                     onShareCrashLogs = {
                         shareCrashLog(this@MainActivity)
                     },
@@ -1691,20 +1692,35 @@ class MainActivity : AppCompatActivity() {
         val signOutItem = menu.findItem(R.id.nav_sign_out)
         val premiumItem = menu.findItem(R.id.nav_premium)
         
+        val savedName = savedPreferencesLoader.getProfileName()
+        val savedEmail = savedPreferencesLoader.getProfileEmail()
+        val savedPhotoPath = savedPreferencesLoader.getProfileImageUri()
+        val customPhotoBitmap = savedPhotoPath?.let { path ->
+            runCatching {
+                val file = java.io.File(path)
+                if (file.exists()) android.graphics.BitmapFactory.decodeFile(file.absolutePath) else null
+            }.getOrNull()
+        }
+
         if (account != null) {
-            usernameView.text = account.displayName ?: account.email?.split("@")?.get(0) ?: getString(R.string.guest_user)
-            emailView.text = account.email ?: getString(R.string.not_signed_in)
-            // Could load profile photo here with Glide or similar
+            usernameView.text = savedName.ifBlank {
+                account.displayName ?: account.email?.split("@")?.get(0) ?: getString(R.string.guest_user)
+            }
+            emailView.text = savedEmail.ifBlank { account.email ?: getString(R.string.not_signed_in) }
             signInItem.isVisible = false
             signOutItem.isVisible = true
             premiumItem.title = getString(if (premiumManager.isPremium()) R.string.premium_nav_manage else R.string.premium_nav_upgrade)
-            if (profileImageView.drawable == null && brandLogoBitmap != null) {
+            if (customPhotoBitmap != null) {
+                profileImageView.setImageBitmap(customPhotoBitmap)
+            } else if (profileImageView.drawable == null && brandLogoBitmap != null) {
                 profileImageView.setImageBitmap(brandLogoBitmap)
             }
         } else {
-            usernameView.text = getString(R.string.guest_user)
-            emailView.text = getString(R.string.not_signed_in)
-            if (brandLogoBitmap != null) {
+            usernameView.text = savedName.ifBlank { getString(R.string.guest_user) }
+            emailView.text = savedEmail.ifBlank { getString(R.string.not_signed_in) }
+            if (customPhotoBitmap != null) {
+                profileImageView.setImageBitmap(customPhotoBitmap)
+            } else if (brandLogoBitmap != null) {
                 profileImageView.setImageBitmap(brandLogoBitmap)
             }
             signInItem.isVisible = true

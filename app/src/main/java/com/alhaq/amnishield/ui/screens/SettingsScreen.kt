@@ -9,7 +9,6 @@ import android.os.Build
 import android.widget.Toast
 import com.alhaq.amnishield.Constants
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
-import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -150,34 +150,74 @@ fun SettingsScreen(
                                 .padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val settingsProfileBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                                initialValue = null,
+                                state.profileImageUri
+                            ) {
+                                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    state.profileImageUri?.let { path ->
+                                        runCatching {
+                                            val file = java.io.File(path)
+                                            if (file.exists()) {
+                                                android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                                            } else null
+                                        }.getOrNull()
+                                    }
+                                }
+                            }
+                            val selectedPreset = remember(state.profileAvatarId) {
+                                PRESET_AVATARS.find { it.id == state.profileAvatarId }
+                            }
+
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = state.userName.take(2).uppercase(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
+                                val decodedBitmap = settingsProfileBitmap
+                                if (decodedBitmap != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = decodedBitmap,
+                                        contentDescription = "Profile photo",
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else if (selectedPreset != null) {
+                                    Icon(
+                                        imageVector = selectedPreset.icon,
+                                        contentDescription = selectedPreset.name,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = state.userName.take(2).uppercase().ifBlank { "G" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.width(16.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = state.userName,
+                                    text = state.userName.ifBlank { "Guardian" },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = state.userEmail,
+                                    text = state.userBio.ifBlank {
+                                        state.userEmail.ifBlank { "Tap to manage profile & identity" }
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
 

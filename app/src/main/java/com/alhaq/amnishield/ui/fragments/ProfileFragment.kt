@@ -10,7 +10,8 @@ import android.widget.Toast
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import com.alhaq.amnishield.R
@@ -32,6 +33,7 @@ class ProfileFragment : Fragment() {
 
     private lateinit var googleSignInHelper: GoogleSignInHelper
     private lateinit var viewModel: AmniShieldViewModel
+    private var isGoogleSignedInState by mutableStateOf(false)
 
     // Activity result launcher for Google Sign-In flow
     private val googleSignInLauncher = registerForActivityResult(
@@ -40,12 +42,13 @@ class ProfileFragment : Fragment() {
         if (result.resultCode == Activity.RESULT_OK) {
             val account = googleSignInHelper.handleSignInResult(result.data)
             if (account != null) {
-                // Update SharedPreferences profile info
-                val sharedPrefs = requireContext().getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-                sharedPrefs.edit().apply {
-                    putString("profile_name", account.displayName)
-                    putString("profile_email", account.email)
-                    apply()
+                val loader = com.alhaq.amnishield.utils.SavedPreferencesLoader(requireContext().applicationContext)
+                val existingName = loader.getProfileName()
+                if ((existingName.isBlank() || existingName == "Guardian") && !account.displayName.isNullOrBlank()) {
+                    loader.setProfileName(account.displayName)
+                }
+                if (!account.email.isNullOrBlank()) {
+                    loader.setProfileEmail(account.email, verified = true)
                 }
                 // Refresh ViewModel state
                 loadProfileData()
@@ -125,17 +128,12 @@ class ProfileFragment : Fragment() {
                 val activeTheme = com.alhaq.amnishield.utils.ThemeUtils.resolveAppTheme(requireContext())
                 viewModel.updateTheme(activeTheme)
                 val state by viewModel.state.collectAsState()
-                
-                // Track Google sign-in status dynamically
-                val isGoogleSignedIn = remember(state.userName, state.userEmail) {
-                    googleSignInHelper.isSignedIn()
-                }
-                
+
                 AmniShieldTheme(appTheme = activeTheme) {
                     ProfileScreen(
                         state = state,
                         viewModel = viewModel,
-                        isGoogleSignedIn = isGoogleSignedIn,
+                        isGoogleSignedIn = isGoogleSignedInState,
                         onGoogleSignIn = { signInWithGoogle() },
                         onGoogleSignOut = { signOutFromGoogle() },
                         onBack = {
@@ -161,34 +159,40 @@ class ProfileFragment : Fragment() {
 
     private fun signOutFromGoogle() {
         googleSignInHelper.signOut {
-            val sharedPrefs = requireContext().getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-            sharedPrefs.edit().apply {
-                remove("profile_name")
-                remove("profile_email")
-                apply()
-            }
+            isGoogleSignedInState = false
             loadProfileData()
             Toast.makeText(requireContext(), getString(R.string.signed_out_successfully), Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun loadProfileData() {
+        val appContext = requireContext().applicationContext
+        val loader = com.alhaq.amnishield.utils.SavedPreferencesLoader(appContext)
+        isGoogleSignedInState = googleSignInHelper.isSignedIn()
         val account = googleSignInHelper.getLastSignedInAccount()
-        val defaultName = account?.displayName ?: ""
-        val defaultEmail = account?.email ?: ""
-        
-        val sharedPrefs = requireContext().getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-        val name = sharedPrefs.getString("profile_name", defaultName) ?: defaultName
-        val email = sharedPrefs.getString("profile_email", defaultEmail) ?: defaultEmail
-        val bio = sharedPrefs.getString("profile_bio", "") ?: ""
-        val profileType = sharedPrefs.getString("profile_type", "Deep Focus") ?: "Deep Focus"
-        
-        val imageUri = sharedPrefs.getString("profile_image_uri", null)
-        val avatarId = sharedPrefs.getString("profile_avatar_id", "avatar_shield") ?: "avatar_shield"
-        val goalMinutes = sharedPrefs.getInt("profile_goal_minutes", 120)
+
+        // Backfill from Google account only if local fields have never been set
+        val prefs = appContext.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        val googleName = account?.displayName
+        val googleEmail = account?.email
+        if (prefs.getString("profile_name", null).isNullOrBlank() && !googleName.isNullOrBlank()) {
+            loader.setProfileName(googleName)
+        }
+        if (loader.getProfileEmail().isBlank() && !googleEmail.isNullOrBlank()) {
+            loader.setProfileEmail(googleEmail, verified = true)
+        }
+
+        val name = loader.getProfileName()
+        val email = loader.getProfileEmail()
+        val bio = loader.getProfileBio()
+        val profileType = loader.getProfileType()
+        val imageUri = loader.getProfileImageUri()
+        val avatarId = loader.getProfileAvatarId()
+        val goalMinutes = loader.getProfileGoalMinutes()
+        val smartRecs = loader.isSmartRecommendationsEnabled()
 
         // Compute production-ready dynamic guardian stats
-        val guardianStats = com.alhaq.amnishield.utils.GuardianStatsEngine.computeGuardianStats(requireContext().applicationContext)
+        val guardianStats = com.alhaq.amnishield.utils.GuardianStatsEngine.computeGuardianStats(appContext)
         viewModel.updateGuardianStats(
             streakDays = guardianStats.focusStreakDays,
             shieldScore = guardianStats.focusShieldScore,
@@ -208,12 +212,18 @@ class ProfileFragment : Fragment() {
         )
 
         val isAdvanced = true
-
-        // Ensure ViewModel state has the correct premium status and advanced mode as well
-        val isPremium = com.alhaq.amnishield.premium.PremiumManager.getInstance(requireContext().applicationContext).isPremium()
-        if (viewModel.state.value.isPremiumUser != isPremium || viewModel.state.value.isAdvancedMode != isAdvanced) {
-            viewModel.loadState(viewModel.state.value.copy(isPremiumUser = isPremium, isAdvancedMode = isAdvanced))
-        }
+        val premiumManager = com.alhaq.amnishield.premium.PremiumManager.getInstance(appContext)
+        val isPremium = premiumManager.isPremium()
+        val isFounder = premiumManager.isFounderPassActive()
+        viewModel.loadState(
+            viewModel.state.value.copy(
+                isPremiumUser = isPremium,
+                isFounderPassActive = isFounder,
+                founderSupporterName = loader.getFounderSupporterName(),
+                isAdvancedMode = isAdvanced,
+                smartRecommendationsEnabled = smartRecs
+            )
+        )
     }
 
     override fun onResume() {
