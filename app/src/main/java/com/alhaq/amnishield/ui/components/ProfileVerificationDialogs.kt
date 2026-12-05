@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.alhaq.amnishield.data.blockers.OverrideChallengeValidator
+import com.alhaq.amnishield.data.sync.PolicySyncManager
 import com.alhaq.amnishield.data.sync.SecureKeyStore
 import com.alhaq.amnishield.data.sync.SupabaseRest
 import com.alhaq.amnishield.security.AuthResolver
@@ -179,8 +180,7 @@ fun EmailChangeVerificationDialog(
                 runCatching {
                     val keys = SecureKeyStore(context.applicationContext)
                     if (keys.refreshToken.isNullOrBlank()) {
-                        keys.accessToken = session.accessToken
-                        keys.refreshToken = session.refreshToken
+                        keys.saveSession(session)
                     }
                 }
                 currentCodeInput = ""
@@ -212,15 +212,9 @@ fun EmailChangeVerificationDialog(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val keys = SecureKeyStore(context.applicationContext)
-                    val storedSession = keys.refreshToken?.takeIf { it.isNotBlank() }?.let { refresh ->
-                        runCatching {
-                            supabase.refresh(refresh).also { refreshed ->
-                                keys.accessToken = refreshed.accessToken
-                                keys.refreshToken = refreshed.refreshToken
-                            }
-                        }.getOrNull()
-                    }
+                    val storedSession = runCatching {
+                        PolicySyncManager.resolveActiveSession(context.applicationContext, supabase)
+                    }.getOrNull()
                     val activeSession = storedSession ?: verifiedSession
                     if (activeSession != null) {
                         verifiedSession = activeSession
@@ -267,9 +261,9 @@ fun EmailChangeVerificationDialog(
                     } else {
                         supabase.verifyOtp(candidate, cleanCode, "email")
                     }
-                    val keys = SecureKeyStore(context.applicationContext)
-                    keys.accessToken = newSession.accessToken
-                    keys.refreshToken = newSession.refreshToken
+                    runCatching {
+                        SecureKeyStore(context.applicationContext).saveSession(newSession)
+                    }
                     val profileUpdated = runCatching {
                         supabase.updateProfileEmail(newSession, candidate)
                     }.getOrDefault(false)

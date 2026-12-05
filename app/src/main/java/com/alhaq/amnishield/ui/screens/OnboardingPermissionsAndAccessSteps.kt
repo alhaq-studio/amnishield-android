@@ -943,7 +943,9 @@ fun OnboardingReadyAndSupportStep(
     appTrackerEnabled: Boolean = true,
     webTrackerEnabled: Boolean = true,
     reelsTrackerEnabled: Boolean = true,
-    isAccessibilityGranted: Boolean = true
+    isAccessibilityGranted: Boolean = true,
+    isLocalPrivateMode: Boolean = true,
+    cloudAccountEmail: String = ""
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -1106,6 +1108,18 @@ fun OnboardingReadyAndSupportStep(
                     icon = Icons.Outlined.Timer,
                     title = "Daily Goal & Trackers",
                     subtitle = "$goalFormatted - $trackersSummaryText"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                SummaryCheckRow(
+                    icon = if (isLocalPrivateMode) Icons.Outlined.CloudOff else Icons.Outlined.CloudDone,
+                    title = "Profile Mode",
+                    subtitle = if (isLocalPrivateMode) {
+                        "Local / Private (100% offline · change anytime in Settings > Profile)"
+                    } else {
+                        val accountSuffix = if (cloudAccountEmail.isNotBlank()) " ($cloudAccountEmail)" else ""
+                        "Cloud Connected$accountSuffix · change anytime in Settings > Profile"
+                    },
+                    modifier = Modifier.testTag("onboarding_summary_profile_mode")
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 Row(
@@ -1522,10 +1536,11 @@ private fun SummaryCheckRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    isWarning: Boolean = false
+    isWarning: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

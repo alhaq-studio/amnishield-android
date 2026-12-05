@@ -84,9 +84,25 @@ class AuthResolver(
         @Volatile
         private var instance: AuthResolver? = null
 
+        @Volatile
+        private var cachedAppContext: Context? = null
+
         fun getInstance(context: Context): AuthResolver {
-            return instance ?: synchronized(this) {
-                instance ?: AuthResolver(context.applicationContext).also { instance = it }
+            val appContext = context.applicationContext ?: context
+            val existing = instance
+            if (existing != null && cachedAppContext === appContext) {
+                return existing
+            }
+            return synchronized(this) {
+                val current = instance
+                if (current != null && cachedAppContext === appContext) {
+                    current
+                } else {
+                    AuthResolver(appContext).also {
+                        instance = it
+                        cachedAppContext = appContext
+                    }
+                }
             }
         }
     }

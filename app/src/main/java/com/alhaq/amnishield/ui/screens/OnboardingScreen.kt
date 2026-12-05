@@ -83,15 +83,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private const val TOTAL_ONBOARDING_STEPS = 5
+private const val TOTAL_ONBOARDING_STEPS = 6
 
 /**
- * Clean 5-Step Material 3 Jetpack Compose Onboarding Experience:
+ * Clean 6-Step Material 3 Jetpack Compose Onboarding Experience:
  * Step 1: Welcome, Hero, Theme Selector, Terms Consent & Backup Restore
  * Step 2: Focus & Trackers (Quick Shields + Display Name, Daily Goal & Usage Trackers)
  * Step 3: Rules & PIN (Optional 4-Digit Master PIN, Cooldown Delay & Settings Lock)
- * Step 4: Device Access (Essential Permissions + Play-Compliant Disclosures & Android 13+ Guide)
- * Step 5: Setup Complete (Configuration Summary, Community Access, Supporter Tiers & Launch)
+ * Step 4: Account & Sync (Local / Private Default vs Cloud Connected with Inline Sign-In / Sign-Up)
+ * Step 5: Device Access (Essential Permissions + Play-Compliant Disclosures & Android 13+ Guide)
+ * Step 6: Setup Complete (Configuration Summary, Community Access, Supporter Tiers & Launch)
  */
 @Composable
 fun OnboardingFlowHost(
@@ -204,7 +205,19 @@ fun OnboardingFlowHost(
     }
     var isPinConfigured by rememberSaveable { mutableStateOf(loader.isPinSecurityEnabled()) }
 
-    // Step 4 State: Permissions
+    // Step 4 State: Account & Privacy Mode (Local / Private default vs Cloud Connected)
+    var selectedCloudMode by rememberSaveable { mutableStateOf(!loader.isStandaloneMode()) }
+    var cloudAccountEmail by rememberSaveable {
+        mutableStateOf(
+            loader.getProfileEmail().ifBlank {
+                runCatching {
+                    com.alhaq.amnishield.data.sync.SecureKeyStore(context.applicationContext).userEmail.orEmpty()
+                }.getOrDefault("")
+            }
+        )
+    }
+
+    // Step 5 State: Permissions
     var isAccessibilityGranted by remember { mutableStateOf(permManager.isAccessibilityServiceEnabled()) }
     var isOverlayGranted by remember { mutableStateOf(permManager.isDrawOverOtherAppsEnabled()) }
     var isUsageGranted by remember { mutableStateOf(permManager.isUsageStatsPermissionGranted()) }
@@ -235,11 +248,13 @@ fun OnboardingFlowHost(
             cooldownMinutes = loader.getPinResetCooldownMinutes().coerceIn(2, 30),
             lockSettingsWithPin = if (isPinConfigured) loader.isBypassPinLockEnabled() else true
         )
+        selectedCloudMode = !loader.isStandaloneMode()
+        cloudAccountEmail = loader.getProfileEmail()
         tosAccepted = true
         appPrefs.edit().putBoolean("onboarding_tos_accepted", true).apply()
         refreshPermissions()
         triggerImmediateIdentitySync(newName = userName, newGoal = dailyGoalMinutes)
-        currentStep = 4
+        currentStep = 5
     }
 
     val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -336,6 +351,7 @@ fun OnboardingFlowHost(
                     tosAccepted = tosAccepted,
                     pinMatches = pinDraft.isMatching(),
                     alreadyHasPin = isPinConfigured,
+                    isCloudModeSelected = selectedCloudMode,
                     isAccessibilityGranted = isAccessibilityGranted,
                     onStep1Continue = {
                         appPrefs.edit().putBoolean("onboarding_tos_accepted", true).apply()
@@ -370,8 +386,24 @@ fun OnboardingFlowHost(
                         }
                         currentStep = 4
                     },
-                    onStep4Continue = { currentStep = 5 },
-                    onStep5Launch = ::completeOnboardingAndLaunch
+                    onStep4Continue = {
+                        if (selectedCloudMode) {
+                            loader.setPersonalCloudSyncEnabled(true)
+                            syncStatusText = "Saved to App ID"
+                        } else {
+                            loader.setStandaloneMode()
+                            syncStatusText = "Saved locally"
+                        }
+                        currentStep = 5
+                    },
+                    onStep4ContinueLocally = {
+                        selectedCloudMode = false
+                        loader.setStandaloneMode()
+                        syncStatusText = "Saved locally"
+                        currentStep = 5
+                    },
+                    onStep5Continue = { currentStep = 6 },
+                    onStep6Launch = ::completeOnboardingAndLaunch
                 )
             }
         ) { innerPadding ->
@@ -460,7 +492,28 @@ fun OnboardingFlowHost(
                                 alreadyHasPin = isPinConfigured,
                                 onUpdateDraft = { updater -> pinDraft = updater(pinDraft) }
                             )
-                            4 -> OnboardingPermissionsStep(
+                            4 -> OnboardingCloudAccountStep(
+                                isCloudModeSelected = selectedCloudMode,
+                                signedInEmail = cloudAccountEmail,
+                                onSelectLocalPrivate = {
+                                    selectedCloudMode = false
+                                    loader.setStandaloneMode()
+                                    syncStatusText = "Saved locally"
+                                },
+                                onSelectCloudConnected = {
+                                    selectedCloudMode = true
+                                },
+                                onCloudAuthenticated = { email ->
+                                    selectedCloudMode = true
+                                    cloudAccountEmail = email
+                                    loader.setPersonalCloudSyncEnabled(true)
+                                    syncStatusText = "Saved to App ID"
+                                },
+                                onClearSignedInAccount = {
+                                    cloudAccountEmail = ""
+                                }
+                            )
+                            5 -> OnboardingPermissionsStep(
                                 isAccessibilityGranted = isAccessibilityGranted,
                                 isOverlayGranted = isOverlayGranted,
                                 isUsageGranted = isUsageGranted,
@@ -469,7 +522,7 @@ fun OnboardingFlowHost(
                                 onRefreshPermissions = ::refreshPermissions,
                                 onRequestRestoreBackup = { launchOnboardingBackupPicker() }
                             )
-                            5 -> OnboardingReadyAndSupportStep(
+                            6 -> OnboardingReadyAndSupportStep(
                                 userName = userName,
                                 dailyGoalMinutes = dailyGoalMinutes,
                                 shortAppId = shortAppId,
@@ -480,7 +533,9 @@ fun OnboardingFlowHost(
                                 appTrackerEnabled = appTrackerEnabled,
                                 webTrackerEnabled = webTrackerEnabled,
                                 reelsTrackerEnabled = reelsTrackerEnabled,
-                                isAccessibilityGranted = isAccessibilityGranted
+                                isAccessibilityGranted = isAccessibilityGranted,
+                                isLocalPrivateMode = !selectedCloudMode,
+                                cloudAccountEmail = cloudAccountEmail
                             )
                         }
                         Spacer(modifier = Modifier.height(12.dp))
@@ -511,7 +566,8 @@ private fun OnboardingTopHeader(
                 1 -> "AmniShield"
                 2 -> "Focus & Trackers"
                 3 -> "Rules & PIN"
-                4 -> "Device Access"
+                4 -> "Account & Sync"
+                5 -> "Device Access"
                 else -> "Setup Complete"
             }
 
@@ -608,6 +664,7 @@ private fun OnboardingBottomActionBar(
     tosAccepted: Boolean,
     pinMatches: Boolean,
     alreadyHasPin: Boolean,
+    isCloudModeSelected: Boolean,
     isAccessibilityGranted: Boolean,
     onStep1Continue: () -> Unit,
     onStep1RestoreBackup: () -> Unit,
@@ -615,7 +672,9 @@ private fun OnboardingBottomActionBar(
     onStep3SavePinAndContinue: () -> Unit,
     onStep3Skip: () -> Unit,
     onStep4Continue: () -> Unit,
-    onStep5Launch: () -> Unit
+    onStep4ContinueLocally: () -> Unit,
+    onStep5Continue: () -> Unit,
+    onStep6Launch: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -741,6 +800,47 @@ private fun OnboardingBottomActionBar(
                             shape = CircleShape
                         ) {
                             Text(
+                                text = if (isCloudModeSelected) {
+                                    "Continue with Cloud Sync"
+                                } else {
+                                    "Continue Locally (Private)"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (isCloudModeSelected) {
+                            TextButton(
+                                onClick = onStep4ContinueLocally,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("onboarding_step4_local_skip"),
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = "Continue locally instead",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    5 -> {
+                        Button(
+                            onClick = onStep5Continue,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("onboarding_step5_continue"),
+                            shape = CircleShape
+                        ) {
+                            Text(
                                 text = if (isAccessibilityGranted) {
                                     "Continue & Shield Focus"
                                 } else {
@@ -759,7 +859,7 @@ private fun OnboardingBottomActionBar(
                     }
                     else -> {
                         Button(
-                            onClick = onStep5Launch,
+                            onClick = onStep6Launch,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)

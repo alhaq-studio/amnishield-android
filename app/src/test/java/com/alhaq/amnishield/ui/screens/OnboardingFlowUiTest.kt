@@ -65,7 +65,7 @@ class OnboardingFlowUiTest {
         }
 
         composeRule.onNodeWithText("Reclaim your attention.").assertIsDisplayed()
-        composeRule.onNodeWithText("Step 1 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 6").assertIsDisplayed()
         composeRule.onNodeWithText("Get started").assertIsNotEnabled()
         composeRule.onNodeWithText("Restore from backup (.zip)").assertIsDisplayed()
 
@@ -77,7 +77,7 @@ class OnboardingFlowUiTest {
         composeRule.onNodeWithTag("onboarding_tos_card").performScrollTo().performClick()
         composeRule.onNodeWithText("Get started").assertIsEnabled().performClick()
 
-        composeRule.onNodeWithText("Step 2 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 6").assertIsDisplayed()
         composeRule.onNodeWithText("Choose what to shield").assertIsDisplayed()
     }
 
@@ -113,7 +113,7 @@ class OnboardingFlowUiTest {
 
         // Continue to Step 3
         composeRule.onNodeWithText("Continue").performClick()
-        composeRule.onNodeWithText("Step 3 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 6").assertIsDisplayed()
         composeRule.onNodeWithText("Establish mindful barriers").assertIsDisplayed()
     }
 
@@ -149,15 +149,82 @@ class OnboardingFlowUiTest {
         assertTrue(loader.verifyMasterPin("4829"))
         assertEquals(15, loader.getPinResetCooldownMinutes())
 
-        composeRule.onNodeWithText("Step 4 of 5").assertIsDisplayed()
-        composeRule.onNodeWithText("Grant device access").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 6").assertIsDisplayed()
+        composeRule.onNodeWithText("Choose your privacy mode").assertIsDisplayed()
     }
 
     @Test
-    fun step4DeviceAccess_opensNonDismissibleDisclosure_andAdvancesToStep5() {
+    fun step4AccountAndSync_defaultsToLocalPrivate_persistsStandaloneMode_andShowsInStep6Summary() {
+        val loader = SavedPreferencesLoader(context)
+
         composeRule.setContent {
             OnboardingFlowHost(
                 initialStep = 4,
+                onFinishOnboarding = {}
+            )
+        }
+
+        composeRule.onNodeWithText("Step 4 of 6").assertIsDisplayed()
+        composeRule.onNodeWithText("Choose your privacy mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_mode_local").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_mode_cloud").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_cloud_auth_card").assertDoesNotExist()
+        composeRule.onNodeWithText("Continue Locally (Private)").assertIsDisplayed().performClick()
+
+        assertTrue(loader.isStandaloneMode())
+        assertFalse(loader.isPersonalCloudSyncEnabled())
+
+        // Step 5 (Device Access) -> Step 6 (Setup Complete) summary must show Local / Private + Settings > Profile
+        composeRule.onNodeWithText("Step 5 of 6").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip for now (Protection Off)").performClick()
+        composeRule.onNodeWithText("Step 6 of 6").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_summary_profile_mode").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Local / Private", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Settings > Profile", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun step4AccountAndSync_cloudConnectedMode_showsInlineAuth_andUpdatesStep6Summary() {
+        val loader = SavedPreferencesLoader(context)
+
+        composeRule.setContent {
+            OnboardingFlowHost(
+                initialStep = 4,
+                onFinishOnboarding = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("onboarding_mode_cloud").performScrollTo().performClick()
+        composeRule.onNodeWithTag("onboarding_cloud_auth_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Sign In & Connect").performScrollTo().assertIsDisplayed()
+
+        // Toggle to Create account tab
+        composeRule.onNodeWithTag("onboarding_auth_tab_signup").performScrollTo().performClick()
+        composeRule.onNodeWithText("Create Account & Connect").performScrollTo().assertIsDisplayed()
+
+        // Inline validation blocks malformed email
+        composeRule.onNodeWithTag("onboarding_cloud_email_input").performScrollTo().performTextInput("invalid-email")
+        composeRule.onNodeWithTag("onboarding_cloud_password_input").performScrollTo().performTextInput("secret123")
+        composeRule.onNodeWithTag("onboarding_cloud_auth_submit").performScrollTo().performClick()
+        composeRule.onNodeWithText("Enter a valid email address.").performScrollTo().assertIsDisplayed()
+
+        // Continue with Cloud Sync enabled -> persists non-standalone mode & appears on Step 6 summary
+        composeRule.onNodeWithText("Continue with Cloud Sync").assertIsDisplayed().performClick()
+        assertFalse(loader.isStandaloneMode())
+        assertTrue(loader.isPersonalCloudSyncEnabled())
+
+        composeRule.onNodeWithText("Step 5 of 6").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip for now (Protection Off)").performClick()
+        composeRule.onNodeWithText("Step 6 of 6").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_summary_profile_mode").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud Connected", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun step5DeviceAccess_opensNonDismissibleDisclosure_andAdvancesToStep6() {
+        composeRule.setContent {
+            OnboardingFlowHost(
+                initialStep = 5,
                 onFinishOnboarding = {}
             )
         }
@@ -167,26 +234,26 @@ class OnboardingFlowUiTest {
         composeRule.onNodeWithTag("prominent_disclosure_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Accessibility Service Disclosure").assertIsDisplayed()
 
-        // Declining closes dialog without advancing away from Step 4
+        // Declining closes dialog without advancing away from Step 5
         composeRule.onNodeWithText("Decline").performClick()
         composeRule.onNodeWithTag("prominent_disclosure_dialog").assertDoesNotExist()
         assertFalse(SavedPreferencesLoader(context).isAccessibilityDisclosureAccepted())
-        composeRule.onNodeWithText("Step 4 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 5 of 6").assertIsDisplayed()
 
-        // Continuing advances to Step 5
+        // Continuing advances to Step 6
         composeRule.onNodeWithText("Skip for now (Protection Off)").performClick()
-        composeRule.onNodeWithText("Step 5 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 6 of 6").assertIsDisplayed()
         composeRule.onNodeWithTag("onboarding_protection_summary_card").assertIsDisplayed()
     }
 
     @Test
-    fun step5SetupComplete_expandsSupporterTiers_andCompletesOnboarding() {
+    fun step6SetupComplete_expandsSupporterTiers_andCompletesOnboarding() {
         var finished = false
         val appPrefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
 
         composeRule.setContent {
             OnboardingFlowHost(
-                initialStep = 5,
+                initialStep = 6,
                 onFinishOnboarding = { finished = true }
             )
         }
@@ -225,15 +292,15 @@ class OnboardingFlowUiTest {
 
         composeRule.onNodeWithTag("onboarding_tos_card").performScrollTo().performClick()
         composeRule.onNodeWithText("Get started").performClick()
-        composeRule.onNodeWithText("Step 2 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 6").assertIsDisplayed()
 
         // Simulate activity recreation / state restoration
         restorationTester.emulateSavedInstanceStateRestore()
-        composeRule.onNodeWithText("Step 2 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 6").assertIsDisplayed()
 
         // Navigate back via header back icon
         composeRule.onNodeWithContentDescription("Go back").performClick()
-        composeRule.onNodeWithText("Step 1 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 6").assertIsDisplayed()
         // TOS acceptance remains restored
         composeRule.onNodeWithText("Get started").assertIsEnabled()
     }
@@ -278,7 +345,7 @@ class OnboardingFlowUiTest {
         composeRule.onNodeWithText("Establish mindful barriers").assertIsDisplayed()
         composeRule.onNodeWithText("Bypass cooldown delay").assertIsDisplayed()
         composeRule.onNodeWithText("Skip for now").performClick()
-        composeRule.onNodeWithText("Step 4 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 6").assertIsDisplayed()
         assertFalse(context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE).getBoolean("isFirstLaunchComplete", false))
     }
 
@@ -305,10 +372,10 @@ class OnboardingFlowUiTest {
         composeRule.onNodeWithTag("onboarding_pin_input").performTextInput("4829")
         composeRule.onNodeWithTag("onboarding_pin_confirm_input").performTextInput("4829")
         composeRule.onNodeWithText("Set PIN & Continue").assertIsEnabled().performClick()
-        composeRule.onNodeWithText("Step 4 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 6").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Go back").performClick()
-        composeRule.onNodeWithText("Step 3 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 6").assertIsDisplayed()
         composeRule.onNodeWithText("Update PIN & Continue").assertIsNotEnabled()
     }
 

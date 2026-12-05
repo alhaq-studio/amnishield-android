@@ -62,6 +62,27 @@ class PremiumManager internal constructor(
     }
 
     /**
+     * Returns true when the account holds an active paid subscription/plan (recurring Play Billing
+     * or verified paid Pro license). Free users, Compassionate/Community Access grants, and free
+     * 3-month Founder Passes are NOT treated as active paid subscriptions unless a paid plan is also active.
+     *
+     * Used to prevent accidental account deletion while recurring billing is still active.
+     */
+    fun hasActivePaidSubscription(): Boolean {
+        val key = preferencesLoader.getLicenseKey()
+        if (!key.isNullOrBlank()) {
+            val payload = LicenseValidator.verifyLicense(key)
+            if (payload != null && payload.expires > System.currentTimeMillis()) {
+                val tier = payload.type.trim().lowercase()
+                if (tier !in setOf("compassionate", "community", "founder", "free")) {
+                    return true
+                }
+            }
+        }
+        return preferencesLoader.isPremiumUser()
+    }
+
+    /**
      * Get the current user type
      */
     fun getUserType(): UserType {
@@ -142,9 +163,25 @@ class PremiumManager internal constructor(
         @Volatile
         private var instance: PremiumManager? = null
 
+        @Volatile
+        private var cachedAppContext: Context? = null
+
         fun getInstance(context: Context): PremiumManager {
-            return instance ?: synchronized(this) {
-                instance ?: PremiumManager(context).also { instance = it }
+            val appContext = context.applicationContext ?: context
+            val existing = instance
+            if (existing != null && cachedAppContext === appContext) {
+                return existing
+            }
+            return synchronized(this) {
+                val current = instance
+                if (current != null && cachedAppContext === appContext) {
+                    current
+                } else {
+                    PremiumManager(appContext).also {
+                        instance = it
+                        cachedAppContext = appContext
+                    }
+                }
             }
         }
     }

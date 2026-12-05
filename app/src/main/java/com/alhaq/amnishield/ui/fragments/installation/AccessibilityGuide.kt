@@ -26,7 +26,7 @@ class AccessibilityGuide : Fragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 OnboardingFlowHost(
-                    initialStep = 4,
+                    initialStep = 5,
                     onFinishOnboarding = {
                         val ctx = context ?: return@OnboardingFlowHost
                         ctx.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
