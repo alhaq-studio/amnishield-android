@@ -36,7 +36,7 @@ object GuardianStatsEngine {
         val streakDays = computeFocusStreak(blockingStatsManager, reelsStatsManager)
 
         // 3. Calculate Dynamic Shield Score (0-100%)
-        val targetMinutes = savedPreferencesLoader.getProfileGoalMinutes(default = 120)
+        val targetMinutes = savedPreferencesLoader.getProfileGoalMinutes()
         val shieldScore = computeShieldScore(
             todayFocusMinutes = todayStats.totalFocusMinutes,
             targetGoalMinutes = targetMinutes,

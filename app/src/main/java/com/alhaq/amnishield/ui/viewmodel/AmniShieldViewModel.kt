@@ -49,6 +49,18 @@ class AmniShieldViewModel : ViewModel() {
         val webFilter = loader.isWebsiteBlockerFeatureEnabled(true)
         val usageLimit = loader.isAppUsageLimitEnabled()
 
+        val profileName = loader.getProfileName()
+        val profileEmail = loader.getProfileEmail()
+        val profileBio = loader.getProfileBio()
+        val profileGoalMinutes = loader.getProfileGoalMinutes()
+        val profileType = loader.getProfileType()
+        val profileAvatarId = loader.getProfileAvatarId()
+        val profileImageUri = loader.getProfileImageUri()
+        val smartRecommendations = loader.isSmartRecommendationsEnabled()
+        val guardianStats = runCatching {
+            com.alhaq.amnishield.utils.GuardianStatsEngine.computeGuardianStats(context.applicationContext)
+        }.getOrNull()
+
         _state.update { current ->
             current.copy(
                 keywords = if (keywords.isNotEmpty()) keywords else current.keywords,
@@ -58,7 +70,51 @@ class AmniShieldViewModel : ViewModel() {
                 isReelsBlockerEnabled = reelsBlocker,
                 isKeywordBlockerEnabled = keywordBlocker,
                 isWebFilterEnabled = webFilter,
-                isUsageLimitEnabled = usageLimit
+                isUsageLimitEnabled = usageLimit,
+                userName = profileName,
+                userEmail = profileEmail,
+                userBio = profileBio,
+                userGoalMinutes = profileGoalMinutes,
+                focusProfileType = profileType,
+                profileAvatarId = profileAvatarId,
+                profileImageUri = profileImageUri,
+                smartRecommendationsEnabled = smartRecommendations,
+                focusStreakDays = guardianStats?.focusStreakDays ?: current.focusStreakDays,
+                focusShieldScore = guardianStats?.focusShieldScore ?: current.focusShieldScore,
+                totalThreatsBlocked = guardianStats?.totalThreatsBlocked ?: current.totalThreatsBlocked
+            )
+        }
+    }
+
+    fun refreshProfileFromStorage(context: Context) {
+        val appContext = context.applicationContext ?: context
+        val loader = boundLoader ?: SavedPreferencesLoader(appContext)
+        val guardianStats = runCatching {
+            com.alhaq.amnishield.utils.GuardianStatsEngine.computeGuardianStats(appContext)
+        }.getOrNull()
+        val isPremium = runCatching {
+            com.alhaq.amnishield.premium.PremiumManager.getInstance(appContext).isPremium()
+        }.getOrDefault(_state.value.isPremiumUser)
+        val isFounder = runCatching {
+            com.alhaq.amnishield.premium.PremiumManager.getInstance(appContext).isFounderPassActive()
+        }.getOrDefault(_state.value.isFounderPassActive)
+
+        _state.update { current ->
+            current.copy(
+                userName = loader.getProfileName(),
+                userEmail = loader.getProfileEmail(),
+                userBio = loader.getProfileBio(),
+                userGoalMinutes = loader.getProfileGoalMinutes(),
+                focusProfileType = loader.getProfileType(),
+                profileAvatarId = loader.getProfileAvatarId(),
+                profileImageUri = loader.getProfileImageUri(),
+                smartRecommendationsEnabled = loader.isSmartRecommendationsEnabled(),
+                isPremiumUser = isPremium,
+                isFounderPassActive = isFounder,
+                founderSupporterName = loader.getFounderSupporterName(),
+                focusStreakDays = guardianStats?.focusStreakDays ?: current.focusStreakDays,
+                focusShieldScore = guardianStats?.focusShieldScore ?: current.focusShieldScore,
+                totalThreatsBlocked = guardianStats?.totalThreatsBlocked ?: current.totalThreatsBlocked
             )
         }
     }
@@ -80,15 +136,7 @@ class AmniShieldViewModel : ViewModel() {
     }
 
     fun loadState(newState: AmniShieldState) {
-        _state.update { current ->
-            newState.copy(
-                userName = if (newState.userName == "Alhaq DST") current.userName else newState.userName,
-                userEmail = if (newState.userEmail == "alhaq.dst@gmail.com") current.userEmail else newState.userEmail,
-                userBio = if (newState.userBio == "Digital Wellbeing Guardian • Staying mindful & focused.") current.userBio else newState.userBio,
-                userGoalMinutes = if (newState.userGoalMinutes == 120) current.userGoalMinutes else newState.userGoalMinutes,
-                focusProfileType = if (newState.focusProfileType == "Deep Focus") current.focusProfileType else newState.focusProfileType
-            )
-        }
+        _state.update { newState }
     }
 
     fun updatePinSettings(appLock: Boolean, bypassLock: Boolean) {
@@ -366,7 +414,9 @@ class AmniShieldViewModel : ViewModel() {
     }
 
     fun toggleSmartRecommendations() {
-        _state.update { it.copy(smartRecommendationsEnabled = !it.smartRecommendationsEnabled) }
+        val next = !_state.value.smartRecommendationsEnabled
+        _state.update { it.copy(smartRecommendationsEnabled = next) }
+        boundLoader?.setSmartRecommendationsEnabled(next)
     }
 
     fun updateGuardianStats(streakDays: Int, shieldScore: Int, threatsBlocked: Int) {

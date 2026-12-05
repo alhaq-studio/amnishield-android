@@ -77,6 +77,11 @@ import com.alhaq.amnishield.utils.ZipUtils
 import com.alhaq.amnishield.utils.BillingClientWrapper
 import com.alhaq.amnishield.premium.PremiumManager
 import com.alhaq.amnishield.permissions.PermissionsManager
+import com.alhaq.amnishield.security.AccountEmailLinkPolicy
+import com.alhaq.amnishield.security.BypassProtectionChallenge
+import com.alhaq.amnishield.security.RestoreBypassProtectionResolver
+import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
+import com.alhaq.amnishield.utils.ProfileBackupManager
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Calendar
@@ -114,17 +119,50 @@ class MainActivity : AppCompatActivity() {
     private var drawerBannerDrawable: Drawable? = null
     
     private val isGoogleSignedInState = mutableStateOf(false)
+    private var pendingRestoreChallenges by mutableStateOf<List<BypassProtectionChallenge>?>(null)
+
+    private val backupExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ProfileBackupManager.exportBackupToUri(applicationContext, uri)
+            }
+            if (result.isSuccess) {
+                Toast.makeText(this@MainActivity, "Backup exported successfully.", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Backup failed: ${result.exceptionOrNull()?.message ?: "Unknown error"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     private val restoreFileLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        result.data?.data?.let { uri ->
-            try {
-                ZipUtils.unzipSharedPreferencesFromUri(this, uri)
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ProfileBackupManager.importBackupFromUri(applicationContext, uri)
+            }
+            if (result.success) {
+                adaptiveViewModel.refreshProfileFromStorage(applicationContext)
                 syncAdaptiveProfileState()
-                Toast.makeText(this, "Restore complete! Restart app to apply changes.", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "Restore failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@MainActivity,
+                    "Restored ${result.restoredRuleCount} block rules and profile settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                Toast.makeText(
+                    this@MainActivity,
+                    result.errorMessage ?: "Restore failed.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -135,13 +173,30 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == RESULT_OK) {
             val account = googleSignInHelper.handleSignInResult(result.data)
             if (account != null) {
-                val prefs = getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-                prefs.edit().apply {
-                    putString("profile_name", account.displayName)
-                    putString("profile_email", account.email)
-                    putBoolean("is_google_signed_in", true)
-                    apply()
+                val linkDecision = AccountEmailLinkPolicy.evaluateGoogleLinkForContext(
+                    this,
+                    account.email
+                )
+                if (linkDecision is AccountEmailLinkPolicy.GoogleLinkDecision.MismatchBlocked) {
+                    googleSignInHelper.signOut {}
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Account Email Mismatch")
+                        .setMessage(linkDecision.guidanceMessage)
+                        .setPositiveButton("OK", null)
+                        .show()
+                    return@registerForActivityResult
                 }
+
+                val existingName = savedPreferencesLoader.getProfileName()
+                if ((existingName.isBlank() || existingName == "Guardian") && !account.displayName.isNullOrBlank()) {
+                    savedPreferencesLoader.setProfileName(account.displayName)
+                }
+                if (!account.email.isNullOrBlank()) {
+                    savedPreferencesLoader.setProfileEmail(account.email, verified = true)
+                }
+                getSharedPreferences("AppPreferences", Context.MODE_PRIVATE).edit()
+                    .putBoolean("is_google_signed_in", true)
+                    .apply()
                 isGoogleSignedInState.value = true
                 syncAdaptiveProfileState()
                 if (::binding.isInitialized) {
@@ -261,23 +316,29 @@ class MainActivity : AppCompatActivity() {
         val account = if (::googleSignInHelper.isInitialized) {
             runCatching { googleSignInHelper.getLastSignedInAccount() }.getOrNull()
         } else null
-        val defaultName = account?.displayName ?: ""
-        val defaultEmail = account?.email ?: ""
         val prefs = getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-        val name = prefs.getString("profile_name", defaultName) ?: defaultName
-        val email = prefs.getString("profile_email", defaultEmail) ?: defaultEmail
-        val bio = prefs.getString("profile_bio", "") ?: ""
-        val profileType = prefs.getString("profile_type", "Deep Focus") ?: "Deep Focus"
-        val imageUri = prefs.getString("profile_image_uri", null)
-        val avatarId = prefs.getString("profile_avatar_id", "avatar_shield") ?: "avatar_shield"
-        val goalMinutes = prefs.getInt("profile_goal_minutes", 120)
+        val googleDisplayName = account?.displayName
+        val googleEmail = account?.email
+        if (prefs.getString("profile_name", null).isNullOrBlank() && !googleDisplayName.isNullOrBlank()) {
+            savedPreferencesLoader.setProfileName(googleDisplayName)
+        }
+        if (savedPreferencesLoader.getProfileEmail().isBlank() && !googleEmail.isNullOrBlank()) {
+            savedPreferencesLoader.setProfileEmail(googleEmail, verified = true)
+        }
+        val name = savedPreferencesLoader.getProfileName()
+        val email = savedPreferencesLoader.getProfileEmail()
+        val bio = savedPreferencesLoader.getProfileBio()
+        val profileType = savedPreferencesLoader.getProfileType()
+        val imageUri = savedPreferencesLoader.getProfileImageUri()
+        val avatarId = savedPreferencesLoader.getProfileAvatarId()
+        val goalMinutes = savedPreferencesLoader.getProfileGoalMinutes()
+        val smartRecs = savedPreferencesLoader.isSmartRecommendationsEnabled()
         val pinEnabled = prefs.getBoolean("profile_pin_enabled", savedPreferencesLoader.isPinSecurityEnabled())
         val pin = prefs.getString("profile_pin", savedPreferencesLoader.getPinCode()) ?: ""
 
         isGoogleSignedInState.value =
             (::googleSignInHelper.isInitialized && runCatching { googleSignInHelper.isSignedIn() }.getOrDefault(false)) ||
-            prefs.getBoolean("is_google_signed_in", false) ||
-            account != null
+            prefs.getBoolean("is_google_signed_in", false)
 
         adaptiveViewModel.bindPersistence(this@MainActivity, savedPreferencesLoader)
         val guardianStats = runCatching {
@@ -304,6 +365,7 @@ class MainActivity : AppCompatActivity() {
         val focusData = savedPreferencesLoader.getFocusModeData()
         val isServiceOn = PermissionsManager(this).isAccessibilityServiceEnabled()
         val isPremium = premiumManager.isPremium()
+        val isFounder = premiumManager.isFounderPassActive()
         adaptiveViewModel.loadState(
             adaptiveViewModel.state.value.copy(
                 isMainServiceEnabled = isServiceOn,
@@ -316,6 +378,9 @@ class MainActivity : AppCompatActivity() {
                 pinResetCooldownMinutes = savedPreferencesLoader.getPinResetCooldownMinutes(),
                 emergencyAccessCooldownMinutes = savedPreferencesLoader.getEmergencyAccessCooldownMinutes(),
                 isPremiumUser = isPremium,
+                isFounderPassActive = isFounder,
+                founderSupporterName = savedPreferencesLoader.getFounderSupporterName(),
+                smartRecommendationsEnabled = smartRecs,
                 isAdvancedMode = true
             )
         )
@@ -373,18 +438,19 @@ class MainActivity : AppCompatActivity() {
     private fun showBackupRestoreDialog() {
         MaterialAlertDialogBuilder(this)
             .setTitle("Backup & Restore")
-            .setMessage("Choose an action:")
-            .setPositiveButton("Backup") { _, _ ->
-                if (::directoryPicker.isInitialized) {
-                    ZipUtils.showDirectoryPicker(directoryPicker)
-                }
+            .setMessage("Export a JSON backup of your profile and rules, or import an existing backup.")
+            .setPositiveButton("Export Backup") { _, _ ->
+                backupExportLauncher.launch(ProfileBackupManager.createBackupFileName())
             }
-            .setNegativeButton("Restore") { _, _ ->
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
+            .setNegativeButton("Import Backup") { _, _ ->
+                val requiredChallenges = RestoreBypassProtectionResolver.resolveRequiredChallenges(this)
+                if (requiredChallenges.isNotEmpty()) {
+                    pendingRestoreChallenges = requiredChallenges
+                } else {
+                    restoreFileLauncher.launch(
+                        arrayOf("application/json", "application/zip", "text/plain", "*/*")
+                    )
                 }
-                restoreFileLauncher.launch(intent)
             }
             .setNeutralButton("Cancel", null)
             .show()
@@ -448,6 +514,18 @@ class MainActivity : AppCompatActivity() {
                         },
                         onDecline = {
                             showAccessibilityDisclosure = false
+                        }
+                    )
+                }
+                pendingRestoreChallenges?.let { activeChallenges ->
+                    RestoreBypassChallengeDialog(
+                        challenges = activeChallenges,
+                        onDismiss = { pendingRestoreChallenges = null },
+                        onAllChallengesPassed = {
+                            pendingRestoreChallenges = null
+                            restoreFileLauncher.launch(
+                                arrayOf("application/json", "application/zip", "text/plain", "*/*")
+                            )
                         }
                     )
                 }
@@ -1971,20 +2049,35 @@ class MainActivity : AppCompatActivity() {
         val signOutItem = menu.findItem(R.id.nav_sign_out)
         val premiumItem = menu.findItem(R.id.nav_premium)
         
+        val savedName = savedPreferencesLoader.getProfileName()
+        val savedEmail = savedPreferencesLoader.getProfileEmail()
+        val savedPhotoPath = savedPreferencesLoader.getProfileImageUri()
+        val customPhotoBitmap = savedPhotoPath?.let { path ->
+            runCatching {
+                val file = java.io.File(path)
+                if (file.exists()) android.graphics.BitmapFactory.decodeFile(file.absolutePath) else null
+            }.getOrNull()
+        }
+
         if (account != null) {
-            usernameView.text = account.displayName ?: account.email?.split("@")?.get(0) ?: getString(R.string.guest_user)
-            emailView.text = account.email ?: getString(R.string.not_signed_in)
-            // Could load profile photo here with Glide or similar
+            usernameView.text = savedName.ifBlank {
+                account.displayName ?: account.email?.split("@")?.get(0) ?: getString(R.string.guest_user)
+            }
+            emailView.text = savedEmail.ifBlank { account.email ?: getString(R.string.not_signed_in) }
             signInItem.isVisible = false
             signOutItem.isVisible = true
             premiumItem.title = getString(if (premiumManager.isPremium()) R.string.premium_nav_manage else R.string.premium_nav_upgrade)
-            if (profileImageView.drawable == null && brandLogoBitmap != null) {
+            if (customPhotoBitmap != null) {
+                profileImageView.setImageBitmap(customPhotoBitmap)
+            } else if (profileImageView.drawable == null && brandLogoBitmap != null) {
                 profileImageView.setImageBitmap(brandLogoBitmap)
             }
         } else {
-            usernameView.text = getString(R.string.guest_user)
-            emailView.text = getString(R.string.not_signed_in)
-            if (brandLogoBitmap != null) {
+            usernameView.text = savedName.ifBlank { getString(R.string.guest_user) }
+            emailView.text = savedEmail.ifBlank { getString(R.string.not_signed_in) }
+            if (customPhotoBitmap != null) {
+                profileImageView.setImageBitmap(customPhotoBitmap)
+            } else if (brandLogoBitmap != null) {
                 profileImageView.setImageBitmap(brandLogoBitmap)
             }
             signInItem.isVisible = true
@@ -2147,6 +2240,9 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(getString(R.string.sign_out)) { _, _ ->
                 googleSignInHelper.signOut {
                     com.alhaq.amnishield.data.sync.PolicySyncManager.clearSessionOnSignOut(this@MainActivity)
+                    getSharedPreferences("AppPreferences", Context.MODE_PRIVATE).edit()
+                        .putBoolean("is_google_signed_in", false)
+                        .apply()
                     isGoogleSignedInState.value = false
                     syncAdaptiveProfileState()
                     if (::binding.isInitialized) {

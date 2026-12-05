@@ -14,7 +14,6 @@ import android.os.Process
 import android.util.Log
 import com.alhaq.amnishield.BuildConfig
 import com.alhaq.amnishield.api.ApiAuthStore
-import com.alhaq.amnishield.blockers.FocusModeBlocker
 import com.alhaq.amnishield.contract.GuardianContract
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.utils.BlockingStatsManager
@@ -25,7 +24,7 @@ import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import java.time.LocalDate
 
 open class GuardianContentProvider(
-    private val injectedContext: Context? = null
+    private val injectedContext: Context? = null,
 ) : ContentProvider() {
 
     private val effectiveContext: Context?
@@ -46,35 +45,36 @@ open class GuardianContentProvider(
                 val minutes = extras?.getInt(GuardianContract.ARG_MINUTES, 0)?.takeIf { it > 0 }
                     ?: arg?.toIntOrNull()?.takeIf { it > 0 }
                     ?: 25
-                val result = startFocusSession(ctx, minutes)
+                val (isActive, remainingMinutes) = startFocusSession(ctx, minutes)
                 Bundle().apply {
-                    putBoolean(GuardianContract.KEY_FOCUS_ACTIVE, result.isActive)
-                    putInt(GuardianContract.KEY_FOCUS_REMAINING_MINUTES, result.remainingMinutes)
+                    putBoolean(GuardianContract.KEY_FOCUS_ACTIVE, isActive)
+                    putInt(GuardianContract.KEY_FOCUS_REMAINING_MINUTES, remainingMinutes)
                 }
             }
 
             GuardianContract.METHOD_STOP_FOCUS -> {
-                val result = stopFocusSession(ctx)
+                val (isActive, remainingMinutes) = stopFocusSession(ctx)
                 Bundle().apply {
-                    putBoolean(GuardianContract.KEY_FOCUS_ACTIVE, result.isActive)
-                    putInt(GuardianContract.KEY_FOCUS_REMAINING_MINUTES, result.remainingMinutes)
+                    putBoolean(GuardianContract.KEY_FOCUS_ACTIVE, isActive)
+                    putInt(GuardianContract.KEY_FOCUS_REMAINING_MINUTES, remainingMinutes)
                 }
             }
 
             GuardianContract.METHOD_GET_SNAPSHOT -> {
-                val snapshot = computeSnapshot(ctx)
-                Bundle().apply {
-                    putInt(GuardianContract.KEY_API_VERSION, snapshot.apiVersion)
-                    putBoolean(GuardianContract.KEY_FOCUS_ACTIVE, snapshot.isFocusActive)
-                    putInt(GuardianContract.KEY_FOCUS_REMAINING_MINUTES, snapshot.focusRemainingMinutes)
-                    putInt(GuardianContract.KEY_FOCUS_TODAY_MINUTES, snapshot.focusTodayMinutes)
-                    putInt(GuardianContract.KEY_FOCUS_SESSIONS_COUNT, snapshot.focusSessionsCount)
-                    putInt(GuardianContract.KEY_REELS_SCROLLED_TODAY, snapshot.reelsScrolledToday)
-                    putLong(GuardianContract.KEY_REELS_WATCH_SECONDS_TODAY, snapshot.reelsWatchSecondsToday)
-                    putInt(GuardianContract.KEY_STREAK_DAYS, snapshot.streakDays)
-                    putInt(GuardianContract.KEY_SHIELD_SCORE, snapshot.shieldScore)
-                    putInt(GuardianContract.KEY_TOTAL_THREATS_BLOCKED, snapshot.totalThreatsBlocked)
-                    putInt(GuardianContract.KEY_TODAY_THREATS_BLOCKED, snapshot.todayThreatsBlocked)
+                with(computeSnapshot(ctx)) {
+                    Bundle().apply {
+                        putInt(GuardianContract.KEY_API_VERSION, apiVersion)
+                        putBoolean(GuardianContract.KEY_FOCUS_ACTIVE, isFocusActive)
+                        putInt(GuardianContract.KEY_FOCUS_REMAINING_MINUTES, focusRemainingMinutes)
+                        putInt(GuardianContract.KEY_FOCUS_TODAY_MINUTES, focusTodayMinutes)
+                        putInt(GuardianContract.KEY_FOCUS_SESSIONS_COUNT, focusSessionsCount)
+                        putInt(GuardianContract.KEY_REELS_SCROLLED_TODAY, reelsScrolledToday)
+                        putLong(GuardianContract.KEY_REELS_WATCH_SECONDS_TODAY, reelsWatchSecondsToday)
+                        putInt(GuardianContract.KEY_STREAK_DAYS, streakDays)
+                        putInt(GuardianContract.KEY_SHIELD_SCORE, shieldScore)
+                        putInt(GuardianContract.KEY_TOTAL_THREATS_BLOCKED, totalThreatsBlocked)
+                        putInt(GuardianContract.KEY_TODAY_THREATS_BLOCKED, todayThreatsBlocked)
+                    }
                 }
             }
 
@@ -96,7 +96,7 @@ open class GuardianContentProvider(
         projection: Array<out String>?,
         selection: String?,
         selectionArgs: Array<out String>?,
-        sortOrder: String?
+        sortOrder: String?,
     ): Cursor? = null
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
@@ -115,7 +115,7 @@ open class GuardianContentProvider(
         ctx: Context,
         callingUid: Int,
         isDebugBuild: Boolean = BuildConfig.DEBUG,
-        signatureCheck: (Int, Int) -> Int = { uid1, uid2 -> ctx.packageManager.checkSignatures(uid1, uid2) }
+        signatureCheck: (Int, Int) -> Int = { uid1, uid2 -> ctx.packageManager.checkSignatures(uid1, uid2) },
     ): Boolean {
         if (callingUid == Process.myUid()) return true
 
@@ -125,17 +125,13 @@ open class GuardianContentProvider(
         }
 
         val packages = pm.getPackagesForUid(callingUid)
-        if (ApiAuthStore.isAnyGranted(ctx, packages)) {
-            return true
-        }
-
-        return isDebugBuild && isKnownDebugCompanion(pm, packages)
+        return ApiAuthStore.isAnyGranted(ctx, packages) ||
+            (isDebugBuild && isKnownDebugCompanion(pm, packages))
     }
 
     private fun isKnownDebugCompanion(pm: PackageManager, packages: Array<String>?): Boolean {
-        if (packages.isNullOrEmpty()) return false
-        return packages.any { pkg ->
-            if (pkg !in DEBUG_COMPANION_PACKAGES) return false
+        return !packages.isNullOrEmpty() && packages.any { pkg ->
+            if (pkg !in DEBUG_COMPANION_PACKAGES) return@any false
             try {
                 val appInfo = pm.getApplicationInfo(pkg, 0)
                 (appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -154,7 +150,7 @@ open class GuardianContentProvider(
         } ?: "unknown"
         Log.w(
             TAG,
-            "Rejected unauthorized IPC call '$method' from uid=$callingUid packages=[$callerPackages] (signature mismatch and not granted in ApiAuthStore)"
+            "Rejected unauthorized IPC call '$method' from uid=$callingUid packages=[$callerPackages] (signature mismatch and not granted in ApiAuthStore)",
         )
     }
 
@@ -167,7 +163,7 @@ open class GuardianContentProvider(
             "com.alhaq.amnishield.guardian",
             "com.alhaq.amnishield.guardian.debug",
             "com.alhaq.amniguard",
-            "com.alhaq.amniguard.debug"
+            "com.alhaq.amniguard.debug",
         )
         fun startFocusSession(ctx: Context, minutes: Int): FocusResult {
             val loader = SavedPreferencesLoader(ctx)
@@ -175,15 +171,12 @@ open class GuardianContentProvider(
             val startTime = System.currentTimeMillis()
             val endTime = startTime + durationMillis
 
-            loader.setFocusModeFeatureEnabled(true)
-            val currentData = loader.getFocusModeData()
+            loader.setFocusModeFeatureEnabled(enabled = true)
             loader.saveFocusModeData(
-                FocusModeBlocker.FocusModeData(
+                loader.getFocusModeData().copy(
                     isTurnedOn = true,
                     endTime = endTime,
-                    modeType = currentData.modeType,
-                    selectedApps = currentData.selectedApps
-                )
+                ),
             )
             loader.saveFocusSessionStartTime(startTime, endTime)
 
@@ -194,12 +187,12 @@ open class GuardianContentProvider(
 
             try {
                 NotificationTimerManager(ctx).startTimer(durationMillis)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
 
             try {
                 ctx.contentResolver.notifyChange(GuardianContract.URI_FOCUS, null)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
 
             return FocusResult(isActive = true, remainingMinutes = minutes)
@@ -216,12 +209,12 @@ open class GuardianContentProvider(
 
             try {
                 NotificationTimerManager(ctx).stopTimer()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
 
             try {
                 ctx.contentResolver.notifyChange(GuardianContract.URI_FOCUS, null)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
 
             return FocusResult(isActive = false, remainingMinutes = 0)
@@ -229,32 +222,41 @@ open class GuardianContentProvider(
 
         fun computeSnapshot(ctx: Context): GuardianSnapshot {
             val loader = SavedPreferencesLoader(ctx)
-            val focusData = loader.getFocusModeData()
-            val isFocusActive = focusData.isTurnedOn && (focusData.endTime <= 0L || System.currentTimeMillis() < focusData.endTime)
-            val remainingMinutes = if (isFocusActive && focusData.endTime > System.currentTimeMillis()) {
-                ((focusData.endTime - System.currentTimeMillis()) / 60000L).toInt().coerceAtLeast(1)
+            val (isTurnedOn, endTime) = loader.getFocusModeData()
+            val now = System.currentTimeMillis()
+            val hasTimeRemaining = endTime > now
+            val isFocusActive = isTurnedOn && ((endTime <= 0L) || hasTimeRemaining)
+            val remainingMinutes = if (isFocusActive && hasTimeRemaining) {
+                ((endTime - now) / 60000L).toInt().coerceAtLeast(1)
             } else {
                 0
             }
 
-            val guardianStats = GuardianStatsEngine.computeGuardianStats(ctx)
-            val blockingStats = BlockingStatsManager.getInstance(ctx)
-            val todaySummary = blockingStats.getStatsSummaryForDate(LocalDate.now())
-            val reelsStats = ReelsStatsManager.getInstance(ctx)
-            val todayReels = reelsStats.loadDailyRecord(LocalDate.now().toString())
+            val (
+                focusStreakDays,
+                focusShieldScore,
+                totalThreatsBlocked,
+                todayFocusMinutes,
+                todayThreatsBlocked,
+            ) = GuardianStatsEngine.computeGuardianStats(ctx)
+            val focusSessionsCount = BlockingStatsManager.getInstance(ctx)
+                .getStatsSummaryForDate(LocalDate.now())
+                .focusSessionsCount
+            val (_, _, reelsScrolledToday, reelsWatchSecondsToday) = ReelsStatsManager.getInstance(ctx)
+                .loadDailyRecord(LocalDate.now().toString())
 
             return GuardianSnapshot(
                 apiVersion = 1,
                 isFocusActive = isFocusActive,
                 focusRemainingMinutes = remainingMinutes,
-                focusTodayMinutes = guardianStats.todayFocusMinutes.toInt(),
-                focusSessionsCount = todaySummary.focusSessionsCount,
-                reelsScrolledToday = todayReels.totalScrolled,
-                reelsWatchSecondsToday = todayReels.totalWatchTimeSeconds,
-                streakDays = guardianStats.focusStreakDays,
-                shieldScore = guardianStats.focusShieldScore,
-                totalThreatsBlocked = guardianStats.totalThreatsBlocked,
-                todayThreatsBlocked = guardianStats.todayThreatsBlocked
+                focusTodayMinutes = todayFocusMinutes.toInt(),
+                focusSessionsCount = focusSessionsCount,
+                reelsScrolledToday = reelsScrolledToday,
+                reelsWatchSecondsToday = reelsWatchSecondsToday,
+                streakDays = focusStreakDays,
+                shieldScore = focusShieldScore,
+                totalThreatsBlocked = totalThreatsBlocked,
+                todayThreatsBlocked = todayThreatsBlocked,
             )
         }
     }
@@ -262,7 +264,7 @@ open class GuardianContentProvider(
 
 data class FocusResult(
     val isActive: Boolean,
-    val remainingMinutes: Int
+    val remainingMinutes: Int,
 )
 
 data class GuardianSnapshot(
@@ -276,5 +278,5 @@ data class GuardianSnapshot(
     val streakDays: Int = 0,
     val shieldScore: Int = 0,
     val totalThreatsBlocked: Int = 0,
-    val todayThreatsBlocked: Int = 0
+    val todayThreatsBlocked: Int = 0,
 )

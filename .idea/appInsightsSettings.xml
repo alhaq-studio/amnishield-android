@@ -23,8 +23,8 @@
             <InsightsFilterSettings>
               <option name="connection">
                 <ConnectionSetting>
-                  <option name="appId" value="com.alhaq.deenshield.debug" />
-                  <option name="mobileSdkAppId" value="1:789500018505:android:3904230887b5395718a498" />
+                  <option name="appId" value="com.alhaq.deenshield" />
+                  <option name="mobileSdkAppId" value="1:789500018505:android:09e878be015be75818a498" />
                   <option name="projectId" value="deenshield-ca883" />
                   <option name="projectNumber" value="789500018505" />
                 </ConnectionSetting>

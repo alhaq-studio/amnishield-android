@@ -71,9 +71,9 @@ import com.alhaq.amnishield.ui.theme.AmniShieldTheme
 import com.alhaq.amnishield.ui.theme.CosmicPrimary
 import com.alhaq.amnishield.ui.theme.EmeraldPrimary
 import com.alhaq.amnishield.ui.theme.SunsetPrimary
+import com.alhaq.amnishield.utils.ProfileBackupManager
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.alhaq.amnishield.utils.ThemeUtils
-import com.alhaq.amnishield.utils.ZipUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -242,8 +242,8 @@ fun OnboardingFlowHost(
         currentStep = 4
     }
 
-    val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.data?.let { uri ->
+    val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
             try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -251,10 +251,10 @@ fun OnboardingFlowHost(
                 )
             } catch (_: Exception) {}
             scope.launch {
-                val restored = withContext(Dispatchers.IO) {
-                    ZipUtils.unzipSharedPreferencesFromUri(context, uri)
+                val result = withContext(Dispatchers.IO) {
+                    ProfileBackupManager.importBackupFromUri(context, uri)
                 }
-                if (restored) {
+                if (result.success) {
                     Toast.makeText(
                         context,
                         "Backup restored. Review permissions to complete setup.",
@@ -264,12 +264,16 @@ fun OnboardingFlowHost(
                 } else {
                     Toast.makeText(
                         context,
-                        "Selected file is not a valid AmniShield backup (.zip).",
+                        result.errorMessage ?: "Selected file is not a valid AmniShield backup.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }
         }
+    }
+
+    fun launchOnboardingBackupPicker() {
+        restoreBackupLauncher.launch(arrayOf("application/json", "application/zip", "text/plain", "*/*"))
     }
 
     fun completeOnboardingAndLaunch() {
@@ -337,7 +341,7 @@ fun OnboardingFlowHost(
                         appPrefs.edit().putBoolean("onboarding_tos_accepted", true).apply()
                         currentStep = 2
                     },
-                    onStep1RestoreBackup = { ZipUtils.showRestorePicker(restoreBackupLauncher) },
+                    onStep1RestoreBackup = { launchOnboardingBackupPicker() },
                     onStep2Continue = {
                         triggerImmediateIdentitySync()
                         currentStep = 3
@@ -463,7 +467,7 @@ fun OnboardingFlowHost(
                                 isBatteryGranted = isBatteryGranted,
                                 isNotifGranted = isNotifGranted,
                                 onRefreshPermissions = ::refreshPermissions,
-                                onRequestRestoreBackup = { ZipUtils.showRestorePicker(restoreBackupLauncher) }
+                                onRequestRestoreBackup = { launchOnboardingBackupPicker() }
                             )
                             5 -> OnboardingReadyAndSupportStep(
                                 userName = userName,

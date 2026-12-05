@@ -47,8 +47,8 @@ android {
         applicationId = "com.alhaq.deenshield"
         minSdk = 26
         targetSdk = 36
-        versionCode = 146
-        versionName = "0.4.0 (2026.11.25)"
+        versionCode = 147
+        versionName = "0.4.1 (2026.11.25)"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Fix for 16 KB page size devices (Android 15+)
@@ -66,21 +66,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-DEBUG"
-            isDebuggable = true
-            isMinifyEnabled = false
-            resValue("string", "app_package_id", "com.alhaq.deenshield.debug")
-        }
-
-        create("staging") {
-            initWith(getByName("debug"))
-            applicationIdSuffix = ".staging"
-            versionNameSuffix = "-STAGING"
-            matchingFallbacks.add("debug")
-            resValue("string", "app_package_id", "com.alhaq.deenshield.staging")
-        }
 
         release {
             applicationIdSuffix = ""
@@ -94,10 +79,11 @@ android {
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            resValue("string", "app_package_id", "com.alhaq.deenshield")
             ndk {
                 debugSymbolLevel = "FULL"
             }
+        }
+        getByName("debug") {
         }
     }
 
@@ -141,6 +127,15 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.resValues.put(
+            variant.makeResValueKey("string", "app_package_id"),
+            com.android.build.api.variant.ResValue(variant.applicationId.get())
+        )
     }
 }
 

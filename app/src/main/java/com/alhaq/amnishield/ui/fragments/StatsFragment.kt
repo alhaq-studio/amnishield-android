@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,8 @@ class StatsFragment : Fragment() {
     private val activeWebDomainsCountState = mutableStateOf(0)
     private val webDomainProportionsState = mutableStateListOf<Pair<String, Float>>()
     private val topAppsState = mutableStateListOf<AppUsageItem>()
+    private val userNameState = mutableStateOf("Guardian")
+    private val userGoalMinutesState = mutableIntStateOf(180)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,8 +97,8 @@ class StatsFragment : Fragment() {
                         activeWebDomainsCount = activeWebDomainsCountState.value,
                         webDomainProportions = webDomainProportionsState,
                         isWebsiteUsageTrackingEnabled = isWebsiteUsageTrackingState.value,
-                        userName = savedPreferencesLoader.getProfileName(),
-                        userGoalMinutes = savedPreferencesLoader.getProfileGoalMinutes(),
+                        userName = userNameState.value,
+                        userGoalMinutes = userGoalMinutesState.intValue,
                         onEnableAppUsageTracking = {
                             savedPreferencesLoader.setAppUsageTrackingEnabled(true)
                             isAppUsageTrackingState.value = true
@@ -179,6 +182,8 @@ class StatsFragment : Fragment() {
     }
 
     private fun loadStats() {
+        userNameState.value = savedPreferencesLoader.getProfileName()
+        userGoalMinutesState.intValue = savedPreferencesLoader.getProfileGoalMinutes()
         isAppUsageTrackingState.value = savedPreferencesLoader.isAppUsageTrackingEnabled(true)
         lifecycleScope.launch {
             context?.let { ctx ->

@@ -49,7 +49,7 @@ class GuardianContentProviderVerificationTest {
         packageName: String,
         uid: Int,
         debuggable: Boolean,
-        signature: Signature = otherSignature
+        signature: Signature = otherSignature,
     ) {
         val appInfo = ApplicationInfo().apply {
             this.packageName = packageName
