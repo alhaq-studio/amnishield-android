@@ -1,6 +1,6 @@
 Categories:
-  - Time Tracker
   - App Manager
+  - Digital Wellbeing
 License: GPL-3.0-only
 AuthorName: Habib Mukhlis
 SourceCode: https://github.com/alhaq-studio/amnishield-android
@@ -8,46 +8,24 @@ IssueTracker: https://github.com/alhaq-studio/amnishield-android/issues
 Changelog: https://github.com/alhaq-studio/amnishield-android/blob/HEAD/CHANGELOG.md
 Donate: https://alhaq-initiative.org/donate
 
+AutoName: AmniShield
+
 RepoType: git
 Repo: https://github.com/alhaq-studio/amnishield-android.git
 
 Builds:
-  - versionName: '0.2.0 (2026.09.03)'
-    versionCode: 142
-    commit: v0.2.0
+  - versionName: 0.4.1 (2026.11.25)
+    versionCode: 147
+    commit: v0.4.1
     subdir: app
-    gradle:
-      - fdroid
-
-  - versionName: '0.2.1 (2026.09.03)'
-    versionCode: 143
-    commit: v0.2.1
-    subdir: app
-    gradle:
-      - fdroid
-
-  - versionName: '0.3.0 (2026.09.29)'
-    versionCode: 144
-    commit: v0.3.0
-    subdir: app
-    gradle:
-      - fdroid
-
-  - versionName: '0.3.1 (2026.10.05)'
-    versionCode: 145
-    commit: v0.3.1
-    subdir: app
-    gradle:
-      - fdroid
-
-  - versionName: '0.4.0 (2026.11.25)'
-    versionCode: 146
-    commit: v0.4.0
-    subdir: app
+    rm:
+      - app/playstore-dependencies.gradle.kts
+      - app/src/playstore
+      - app/src/universal
     gradle:
       - fdroid
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: '0.4.0 (2026.11.25)'
-CurrentVersionCode: 146
+CurrentVersion: 0.4.1 (2026.11.25)
+CurrentVersionCode: 147

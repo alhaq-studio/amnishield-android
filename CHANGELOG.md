@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.1] - 2026-12-06 (versionCode 147)
+
+### Added
+- **Profile Redesign & Encrypted Backup Restore**:
+  - Redesigned `ProfileScreen` with local JSON profile export/import (`ProfileBackupManager`), photo restoration, and `RestoreBypassProtection` challenge verification before importing backups.
+  - Added verified recovery-email updates and DEK-encrypted identity/configuration sync payloads.
+- **Onboarding & IPC Hardening**:
+  - Refactored onboarding flow (`OnboardingScreen`, `OnboardingPermissionsAndAccessSteps`), hardened `GuardianContentProvider` / `AmniShieldApiService` IPC verification, and added Robolectric UI (`OnboardingFlowUiTest`) and security test suites.
+
+### Changed
+- **F-Droid FOSS Build Isolation**:
+  - Removed the Foojay toolchain resolver plugin from `settings.gradle.kts` and `gradle/gradle-daemon-jvm.properties` for offline reproducible F-Droid builds.
+  - Isolated Play Store, Google Auth, Play Billing, and Firebase Messaging dependencies into `app/playstore-dependencies.gradle.kts` (conditionally excluded from F-Droid builds).
+
+---
+
 ## [0.4.0] - 2026-11-25 (versionCode 146)
 
 ### Added

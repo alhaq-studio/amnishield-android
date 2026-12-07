@@ -1,0 +1,3 @@
+- Redesigned Profile screen with local JSON backup export/import and restore bypass protection.
+- Refactored onboarding flow and hardened IPC verification for content provider and API service.
+- Isolated Play Store Google/Firebase dependencies and removed Foojay toolchain lock for clean F-Droid FOSS builds.
