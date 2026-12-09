@@ -166,7 +166,7 @@ class AmniShieldRuleDatabase private constructor(context: Context) : SQLiteOpenH
                 null,
                 null,
                 "createdAt ASC"
-            ) ?: return@runCatching null
+            )
             cursor.use { c ->
                 val list = mutableListOf<AppBlockRule>()
                 while (c.moveToNext()) {
@@ -377,7 +377,7 @@ class AmniShieldRuleDatabase private constructor(context: Context) : SQLiteOpenH
                 null,
                 null,
                 "createdAt ASC"
-            ) ?: return@runCatching null
+            )
             cursor.use { c ->
                 val list = mutableListOf<ScreenTimeLimitRule>()
                 while (c.moveToNext()) {

@@ -59,6 +59,8 @@ class BlockScheduleAdapter(
                 binding.scheduleGroupBadge.text = rule.groupTitle?.takeIf { it.isNotBlank() } ?: "Batch schedule"
             }
 
+            // Defensive Elvis guard kept because Gson reflection can leave non-null fields null on legacy JSON
+            @Suppress("USELESS_ELVIS")
             val recurrence = rule.recurrence ?: AppBlockScheduleRule.Recurrence.DAILY
             val timeWindow = when (recurrence) {
                 AppBlockScheduleRule.Recurrence.ALWAYS -> "Always active"
@@ -90,7 +92,9 @@ class BlockScheduleAdapter(
                         1 to "Sun", 2 to "Mon", 3 to "Tue", 4 to "Wed",
                         5 to "Thu", 6 to "Fri", 7 to "Sat"
                     )
-                    val selectedDayNames = (rule.selectedDays ?: emptySet())
+                    @Suppress("USELESS_ELVIS")
+                    val selectedDays = rule.selectedDays ?: emptySet()
+                    val selectedDayNames = selectedDays
                         .map { days[it] ?: "" }
                         .filter { it.isNotEmpty() }
                         .joinToString(", ")

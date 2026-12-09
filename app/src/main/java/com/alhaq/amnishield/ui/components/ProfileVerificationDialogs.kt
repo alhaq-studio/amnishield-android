@@ -1,6 +1,7 @@
 package com.alhaq.amnishield.ui.components
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.nfc.NfcAdapter
 import android.os.Bundle
@@ -26,10 +27,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -614,7 +615,8 @@ fun RestoreBypassChallengeDialog(
     onAllChallengesPassed: () -> Unit
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     val authResolver = remember { AuthResolver.getInstance(context) }
 
     LaunchedEffect(challenges) {
@@ -996,7 +998,9 @@ fun RestoreBypassChallengeDialog(
                                     typedInput = next
                                     errorMessage = null
                                 } else {
-                                    clipboardManager.setText(AnnotatedString(""))
+                                    coroutineScope.launch {
+                                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("", "")))
+                                    }
                                     errorMessage = "Pasting is disabled. Type the passage character by character."
                                 }
                             },

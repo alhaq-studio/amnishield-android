@@ -3,7 +3,35 @@ package com.alhaq.amnishield.utils
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+
+/**
+ * Recycles an [AccessibilityNodeInfo] on API < 33 where platform node pooling was active.
+ * On API 33+, [AccessibilityNodeInfo.recycle] is a deprecated no-op managed by the GC.
+ */
+fun AccessibilityNodeInfo.recycleCompat() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        try {
+            @Suppress("DEPRECATION")
+            recycle()
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/**
+ * Returns a copy of this [AccessibilityNodeInfo], using the copy constructor on API 30+
+ * and the legacy [AccessibilityNodeInfo.obtain] factory on API 26-29.
+ */
+fun AccessibilityNodeInfo.obtainCopyCompat(): AccessibilityNodeInfo {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        AccessibilityNodeInfo(this)
+    } else {
+        @Suppress("DEPRECATION")
+        AccessibilityNodeInfo.obtain(this)
+    }
+}
 
 /**
  * Shared accessibility node search and traversal utilities.
@@ -23,8 +51,7 @@ object AccessibilityUtils {
                 null
             } else {
                 for (i in 1 until matches.size) {
-                    @Suppress("DEPRECATION")
-                    matches[i].recycle()
+                    matches[i].recycleCompat()
                 }
                 matches[0]
             }

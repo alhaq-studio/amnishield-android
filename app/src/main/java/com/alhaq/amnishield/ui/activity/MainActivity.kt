@@ -1734,7 +1734,7 @@ class MainActivity : AppCompatActivity() {
         profileImageView: android.widget.ImageView,
         account: AmniShieldAccount?
     ) {
-        drawerBannerDrawable?.let { ViewCompat.setBackground(headerView, it) }
+        drawerBannerDrawable?.let { headerView.background = it }
         if (account == null && brandLogoBitmap != null) {
             profileImageView.setImageBitmap(brandLogoBitmap)
         }
@@ -1752,7 +1752,7 @@ class MainActivity : AppCompatActivity() {
             withContext(Dispatchers.Main) {
                 banner?.let {
                     drawerBannerDrawable = it
-                    ViewCompat.setBackground(headerView, it)
+                    headerView.background = it
                 }
                 if (logo != null && brandLogoBitmap == null) {
                     brandLogoBitmap = logo

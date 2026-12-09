@@ -190,6 +190,8 @@ class AppBlocker : BaseBlocker() {
         var latestEnd: Long? = null
 
         rules.forEach { rule ->
+            // Defensive Elvis guards kept because Gson reflection can leave non-null fields null on legacy JSON
+            @Suppress("USELESS_ELVIS")
             val recurrence = rule.recurrence ?: AppBlockScheduleRule.Recurrence.DAILY
             val candidateEnd = when (recurrence) {
                 AppBlockScheduleRule.Recurrence.ALWAYS -> nowMillis + (24L * 60L * 60L * 1000L)
@@ -200,7 +202,9 @@ class AppBlocker : BaseBlocker() {
                     ScheduleUtils.getDailyWindowEndTime(rule.startMinute, rule.endMinute, nowMillis)
                 }
                 AppBlockScheduleRule.Recurrence.WEEKLY -> {
-                    ScheduleUtils.getWeeklyWindowEndTime(rule.startMinute, rule.endMinute, rule.selectedDays ?: emptySet(), nowMillis)
+                    @Suppress("USELESS_ELVIS")
+                    val selectedDays = rule.selectedDays ?: emptySet()
+                    ScheduleUtils.getWeeklyWindowEndTime(rule.startMinute, rule.endMinute, selectedDays, nowMillis)
                 }
             }
 

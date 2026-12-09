@@ -3,6 +3,7 @@ package com.alhaq.amnishield.ui.screens
 import android.Manifest
 import android.app.Activity
 import android.app.AppOpsManager
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -32,10 +33,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,6 +58,7 @@ import com.alhaq.amnishield.utils.NotificationHelper
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class BlocksPrimaryTab {
     CUSTOM_RULES,
@@ -1276,7 +1278,8 @@ internal fun PauseFrictionChallengeDialog(
     onActionVerified: () -> Unit
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     val config = rule.pauseOption
 
     val delayDurationSeconds = if (config.type == PauseOptionType.DELAY) {
@@ -1470,7 +1473,9 @@ internal fun PauseFrictionChallengeDialog(
                                     typedInput = next
                                     statusError = null
                                 } else {
-                                    clipboardManager.setText(AnnotatedString(""))
+                                    coroutineScope.launch {
+                                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("", "")))
+                                }
                                     statusError = "Pasting is disabled. Please type the passage character by character."
                                 }
                             },
@@ -1690,7 +1695,7 @@ private fun RulePinChallengeDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (isLockedOut) {
-                    val secs = (((authTarget as AuthTarget.LockedOut).remainingMillis + 999L) / 1000L).coerceAtLeast(1L)
+                    val secs = ((authTarget.remainingMillis + 999L) / 1000L).coerceAtLeast(1L)
                     Text(
                         text = "Too many failed PIN attempts. Try again in ${secs}s.",
                         style = MaterialTheme.typography.bodyMedium,
