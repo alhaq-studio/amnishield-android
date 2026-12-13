@@ -208,7 +208,8 @@ fun SyncHubSectionRow(
     appliedPolicyVersion: Long = 0L,
     maxDevicesLimit: Int = PolicySyncManager.MAX_PAIRED_DEVICES,
     deviceDisplayName: String = pairedDeviceId?.take(12) ?: "Not paired",
-    adminPortalEnabled: Boolean = FeatureGates.isAdminPortalEnabled()
+    adminPortalEnabled: Boolean = FeatureGates.isAdminPortalEnabled(),
+    onExportBackup: () -> Unit = {}
 ) {
     if (isLocalPrivateMode) {
         Row(
@@ -431,48 +432,10 @@ fun SyncHubSectionRow(
                     }
                 }
 
-                // Direct AmniShield Sync Hub Web Link (Developer-gated until Web Admin Console GA)
-                if (adminPortalEnabled) {
-                    Surface(
-                        onClick = onOpenSyncHubWeb,
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_sync_hub_web_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "AmniShield Sync Hub",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (signedInEmail.isNotBlank()) {
-                                        "Sign in at app.amnishield.com with $signedInEmail to manage devices and cloud rules."
-                                    } else {
-                                        "Sign in at app.amnishield.com with the same email to manage devices and cloud rules."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
+                // Direct AmniShield Sync Hub Web Link removed from Profile UI per user directive
+                // (underlying FeatureGates, URL, and onOpenSyncHubWeb scaffolding stay intact).
+                @Suppress("UNUSED_VARIABLE")
+                val portalGateReserved = adminPortalEnabled && signedInEmail.isNotEmpty() && onOpenSyncHubWeb.hashCode() != 0
 
                 // E2EE Vault Unlock / Update
                 OutlinedButton(
@@ -498,7 +461,7 @@ fun SyncHubSectionRow(
                     )
                 }
 
-                // Pair / Unlink controls
+                // Primary Sync / Pair / Unlink controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -541,6 +504,48 @@ fun SyncHubSectionRow(
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
+                    } else if (hasCloudSession) {
+                        FilledTonalButton(
+                            onClick = onSyncNow,
+                            enabled = !isSyncActionInProgress,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 42.dp)
+                                .testTag("sync_now_btn")
+                        ) {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Sync now", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (hasPreSyncBackup) {
+                            OutlinedButton(
+                                onClick = onRestorePreSyncSnapshot,
+                                enabled = !isSyncActionInProgress,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 42.dp)
+                                    .testTag("restore_presync_snapshot_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.Restore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Restore",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     } else {
                         FilledTonalButton(
                             onClick = onScanQr,
@@ -572,7 +577,7 @@ fun SyncHubSectionRow(
                     }
                 }
 
-                // Remote Rules Pull / Push / Snapshot Restore (anti-bypass protected)
+                // Remote Rules Pull / Push / Snapshot Restore
                 if (hasCloudSession) {
                     Button(
                         onClick = onOpenPullRules,
@@ -630,6 +635,25 @@ fun SyncHubSectionRow(
                     )
                 }
 
+                OutlinedButton(
+                    onClick = onExportBackup,
+                    enabled = !isSyncActionInProgress,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 42.dp)
+                        .testTag("sync_hub_export_backup_btn")
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Backup (All / Rules / Stats)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
                 if (!hasCloudSession) {
                     Text(
                         text = "Sign in above to unlock the E2EE Sync Vault, pair devices, or sync cloud rules.",
@@ -638,7 +662,7 @@ fun SyncHubSectionRow(
                     )
                 }
 
-                if (hasPreSyncBackup) {
+                if (hasPreSyncBackup && (isPairedWithConsole || !hasCloudSession)) {
                     OutlinedButton(
                         onClick = onRestorePreSyncSnapshot,
                         enabled = !isSyncActionInProgress,
@@ -693,62 +717,6 @@ private fun SyncSummaryLine(label: String, value: String, valueColor: Color) {
 }
 
 /**
- * Personal Cloud Sync switch row inside `SyncAndPassSection`.
- * Strictly OFF and grayed out whenever Local / Private mode is active.
- */
-@Composable
-fun PersonalCloudSyncRow(
-    isLocalPrivateMode: Boolean,
-    personalCloudSyncEnabled: Boolean,
-    onTogglePersonalCloudSync: (Boolean) -> Unit
-) {
-    val active = !isLocalPrivateMode
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (!active) {
-                    Modifier.background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f))
-                } else {
-                    Modifier.clickable { onTogglePersonalCloudSync(!personalCloudSyncEnabled) }
-                }
-            )
-            .padding(16.dp)
-            .testTag("personal_cloud_sync_row"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp)
-        ) {
-            Text(
-                text = "Personal cloud sync",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = when {
-                    !active -> "Disabled in Local / Private mode"
-                    personalCloudSyncEnabled -> "Syncing schedules, blocklists, and limits"
-                    else -> "Paused · Toggle on to sync with your cloud account"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = active && personalCloudSyncEnabled,
-            onCheckedChange = { if (active) onTogglePersonalCloudSync(it) },
-            enabled = active,
-            modifier = Modifier.testTag("personal_cloud_sync_switch")
-        )
-    }
-}
-
-/**
  * Reusable mandatory user confirmation modal disclosing Force Apply (Overwrite Local)
  * vs Merge with Local Rules before applying remote cloud policies.
  */
@@ -777,7 +745,10 @@ fun PullRemoteRulesWarningDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Pulling remote rules fetches the latest schedules, blocked apps, websites, keywords, and launch limits from your Cloud Account or Sync Hub.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1251,7 +1222,10 @@ fun AccountDeletionGuardDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),

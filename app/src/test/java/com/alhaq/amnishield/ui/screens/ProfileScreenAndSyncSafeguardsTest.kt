@@ -27,9 +27,14 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.alhaq.amnishield.data.blockers.BlockRuleStatus
+import com.alhaq.amnishield.data.blockers.PauseOptionConfig
+import com.alhaq.amnishield.data.blockers.PauseOptionType
+import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
 import com.alhaq.amnishield.data.sync.PolicySyncManager
 import com.alhaq.amnishield.data.sync.SupabaseRest
 import com.alhaq.amnishield.data.sync.SyncCryptoEngine
+import com.alhaq.amnishield.ui.components.BackupScopeSelectionDialog
 import com.alhaq.amnishield.ui.components.CloudAccountSignInDialog
 import com.alhaq.amnishield.ui.components.SyncHubSectionRow
 import com.alhaq.amnishield.ui.components.VaultPassphraseDialog
@@ -42,6 +47,7 @@ import com.alhaq.amnishield.ui.state.AppTheme
 import com.alhaq.amnishield.ui.theme.AmniShieldTheme
 import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 import com.alhaq.amnishield.utils.PasswordHasher
+import com.alhaq.amnishield.utils.ProfileBackupManager.BackupScope
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpServer
@@ -129,6 +135,40 @@ class ProfileScreenAndSyncSafeguardsTest {
     }
 
     @Test
+    fun accountEmailLinkPolicy_doesNotLeakPerRulePauseDelayIntoGlobalSyncChallenges() {
+        val delayRule = UnifiedBlockRule(
+            id = "rule_delay_leak_check",
+            name = "Video Delay",
+            status = BlockRuleStatus.ACTIVE,
+            pauseOption = PauseOptionConfig(
+                type = PauseOptionType.DELAY,
+                delaySeconds = 90
+            )
+        )
+        loader.saveUnifiedBlockRules(listOf(delayRule), syncToEngines = false)
+
+        val challenges = AccountEmailLinkPolicy.resolveGlobalSyncChallenges(context)
+        assertTrue(
+            "Per-rule PauseOptionType.DELAY must not leak into global sync challenges",
+            challenges.none { it is BypassProtectionChallenge.Delay }
+        )
+    }
+
+    @Test
+    fun accountEmailLinkPolicy_decouplesAppLockFromGlobalBypassProtection() {
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(false)
+        loader.setBypassPinLockEnabled(false)
+        loader.setAppLockEnabled(true)
+
+        val challenges = AccountEmailLinkPolicy.resolveGlobalSyncChallenges(context)
+        assertTrue(
+            "Enabling App Lock alone must not inject GlobalPin challenge into Global Anti-Bypass",
+            challenges.none { it is BypassProtectionChallenge.GlobalPin }
+        )
+    }
+
+    @Test
     fun premiumManager_hasActivePaidSubscription_distinguishesPaidFromFreeAndFounder() {
         val pm = PremiumManager.getInstance(context)
         assertFalse(pm.hasActivePaidSubscription())
@@ -180,14 +220,11 @@ class ProfileScreenAndSyncSafeguardsTest {
         composeRule.onNodeWithTag("sync_hub_row_active").assertDoesNotExist()
         composeRule.onNodeWithText("Coming soon", substring = true, ignoreCase = true).assertDoesNotExist()
 
-        // Personal cloud sync switch must be OFF and disabled in Local / Private mode
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("personal_cloud_sync_switch"))
-        composeRule.onNodeWithTag("personal_cloud_sync_switch")
-            .assertIsDisplayed()
-            .assertIsOff()
-            .assertIsNotEnabled()
+        // Legacy Personal cloud sync switch must be completely removed from ProfileScreen
+        composeRule.onNodeWithTag("personal_cloud_sync_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("personal_cloud_sync_switch").assertDoesNotExist()
 
-        // Switch Profile Mode to Cloud Connected -> Sync Hub & Personal Cloud Sync unlock
+        // Switch Profile Mode to Cloud Connected -> Sync Hub unlocks
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("profile_mode_cloud_btn"))
         composeRule.onNodeWithTag("profile_mode_cloud_btn").performClick()
 
@@ -206,8 +243,8 @@ class ProfileScreenAndSyncSafeguardsTest {
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("push_local_rules_btn"))
         composeRule.onNodeWithTag("push_local_rules_btn").assertIsDisplayed()
 
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("personal_cloud_sync_switch"))
-        composeRule.onNodeWithTag("personal_cloud_sync_switch").assertIsEnabled()
+        composeRule.onNodeWithTag("personal_cloud_sync_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("personal_cloud_sync_switch").assertDoesNotExist()
     }
 
     @Test
@@ -251,6 +288,99 @@ class ProfileScreenAndSyncSafeguardsTest {
         composeRule.onAllNodesWithText("Global Anti-Bypass PIN", substring = true)
             .onFirst()
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun profileScreen_additiveMergeAndNonDestructivePush_areFrictionlessWithoutGlobalAntiBypassPrompt() {
+        loader.setPersonalCloudSyncEnabled(true)
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(true)
+        loader.setBypassPinLockEnabled(true)
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                ProfileScreen(
+                    state = AmniShieldState(userName = "Guardian", userEmail = "guardian@example.com"),
+                    viewModel = viewModel,
+                    isGoogleSignedIn = true,
+                    onGoogleSignIn = {},
+                    onGoogleSignOut = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("sync_hub_row_active"))
+        composeRule.onNodeWithTag("sync_hub_row_active").performClick()
+
+        // Non-destructive Push triggers push without Global Anti-Bypass PIN dialog
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("push_local_rules_btn"))
+        composeRule.onNodeWithTag("push_local_rules_btn").performClick()
+        composeRule.onNodeWithTag("push_target_shared_btn").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("pull_remote_rules_btn").assertIsEnabled()
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onAllNodesWithText("Global Anti-Bypass PIN", substring = true)
+            .fetchSemanticsNodes()
+            .let { assertTrue("Push must not trigger Global Anti-Bypass PIN dialog", it.isEmpty()) }
+
+        // Additive Merge triggers merge without Global Anti-Bypass PIN dialog
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("pull_remote_rules_btn"))
+        composeRule.onNodeWithTag("pull_remote_rules_btn").assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("confirm_merge_remote_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("push_local_rules_btn").assertIsEnabled()
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onAllNodesWithText("Global Anti-Bypass PIN", substring = true)
+            .fetchSemanticsNodes()
+            .let { assertTrue("Additive Merge must not trigger Global Anti-Bypass PIN dialog", it.isEmpty()) }
+    }
+
+    @Test
+    fun syncHubSectionRow_selfManagedSessionWithPreSyncBackup_showsSyncNowAndRestoreWithoutPairing() {
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SyncHubSectionRow(
+                        isLocalPrivateMode = false,
+                        isExpanded = true,
+                        onToggleExpanded = {},
+                        operationModeLabel = "Cloud Sync Only",
+                        isPairedWithConsole = false,
+                        pairedDeviceId = null,
+                        isVaultUnlocked = true,
+                        formattedLastSynced = "Just now",
+                        hasPreSyncBackup = true,
+                        formattedPreSyncBackupTime = "21:45",
+                        signedInEmail = "guardian@example.com",
+                        isSyncActionInProgress = false,
+                        onOpenSyncHubWeb = {},
+                        onOpenVaultDialog = {},
+                        onScanQr = {},
+                        onEnterPin = {},
+                        onSyncNow = {},
+                        onUnlinkDevice = {},
+                        onOpenPullRules = {},
+                        onPushLocalRules = {},
+                        onRestorePreSyncSnapshot = {},
+                        hasCloudSession = true,
+                        onOpenCloudSignInDialog = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("sync_now_btn").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("restore_presync_snapshot_btn").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("scan_qr_pair_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("enter_pin_pair_btn").assertDoesNotExist()
     }
 
     @Test
@@ -327,12 +457,12 @@ class ProfileScreenAndSyncSafeguardsTest {
     }
 
     // -------------------------------------------------------------------------
-    // SettingsScreen Direct Profile Mode Link & Local/Private Lockdown Tests
+    // SettingsScreen Streamlined Controls & Profile Link Tests
     // -------------------------------------------------------------------------
 
     @Test
-    fun settingsScreen_hasDirectProfileModeLink_andDisablesCloudRowsInLocalPrivateMode() {
-        loader.setStandaloneMode()
+    fun settingsScreen_removesRedundantSyncAndWebFilterControls_andProfileHeaderLinksToProfile() {
+        loader.setPersonalCloudSyncEnabled(true)
         var navigatedToProfile = false
         val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
 
@@ -349,28 +479,65 @@ class ProfileScreenAndSyncSafeguardsTest {
                     onAbout = {},
                     onLanguage = {},
                     onSignOut = {},
-                    onToggleWebFilter = {},
                     onToggleUsageLimit = {}
                 )
             }
         }
 
-        // Direct Profile Mode & Cloud Sync row navigates straight to Profile
-        composeRule.onNodeWithTag("settings_profile_mode_row").assertIsDisplayed().performClick()
-        assertTrue(navigatedToProfile)
+        // Redundant duplicated sync rows & Settings Web Filter toggle are removed
+        composeRule.onNodeWithTag("settings_profile_mode_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_pull_remote_rules_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_push_local_rules_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_restore_presync_row").assertDoesNotExist()
+        composeRule.onNodeWithText("Web Filter & Protection").assertDoesNotExist()
 
-        // Cloud Pull & Push rows must be disabled and grayed out in Local / Private mode
-        composeRule.onNodeWithTag("settings_pull_remote_rules_row")
-            .assertIsDisplayed()
-            .assertIsNotEnabled()
-        composeRule.onNodeWithTag("settings_push_local_rules_row")
-            .assertIsDisplayed()
-            .assertIsNotEnabled()
+        // Top Profile header card navigates directly to Profile
+        composeRule.onNodeWithText("Guardian").assertIsDisplayed().performClick()
+        assertTrue(navigatedToProfile)
     }
 
     @Test
-    fun settingsScreen_inCloudMode_enablesPullAndPush_andOpensMandatoryWarningModal() {
-        loader.setPersonalCloudSyncEnabled(true)
+    fun backupScopeSelectionDialog_presentsAllRulesAndStatsOptions() {
+        val selectedScopes = mutableListOf<BackupScope>()
+        var importClicked = false
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                BackupScopeSelectionDialog(
+                    onDismiss = {},
+                    onSelectExportScope = { selectedScopes.add(it) },
+                    onSelectImport = { importClicked = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_scope_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("backup_scope_all_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("backup_scope_rules_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("backup_scope_stats_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("backup_scope_import_btn").performScrollTo().assertIsDisplayed().performClick()
+
+        assertEquals(listOf(BackupScope.ALL, BackupScope.RULES_AND_SCHEDULES, BackupScope.STATS_ONLY), selectedScopes)
+        assertTrue(importClicked)
+    }
+
+    @Test
+    fun viewModelBindPersistence_hydratesAppTheme_soDrawerMatchesApp() {
+        com.alhaq.amnishield.utils.ThemeUtils.setAppTheme(context, com.alhaq.amnishield.utils.ThemeUtils.THEME_PURPLE)
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+        assertEquals(AppTheme.COSMIC_NIGHT, viewModel.state.value.currentTheme)
+
+        com.alhaq.amnishield.utils.ThemeUtils.setAppTheme(context, com.alhaq.amnishield.utils.ThemeUtils.THEME_SUNSET)
+        viewModel.refreshProfileFromStorage(context)
+        assertEquals(AppTheme.SUNSET_GLOW, viewModel.state.value.currentTheme)
+    }
+
+    @Test
+    fun settingsScreen_signOut_enforcesGlobalAntiBypassProtection() {
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(true)
+        loader.setBypassPinLockEnabled(true)
+        var signedOutCalled = false
         val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
 
         composeRule.setContent {
@@ -385,21 +552,22 @@ class ProfileScreenAndSyncSafeguardsTest {
                     onHelpFAQ = {},
                     onAbout = {},
                     onLanguage = {},
-                    onSignOut = {},
-                    onToggleWebFilter = {},
+                    onSignOut = { signedOutCalled = true },
                     onToggleUsageLimit = {}
                 )
             }
         }
 
-        composeRule.onNodeWithTag("settings_pull_remote_rules_row")
+        composeRule.onNodeWithText("Sign Out").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Global Anti-Bypass PIN", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onAllNodesWithText("Global Anti-Bypass PIN", substring = true)
+            .onFirst()
             .assertIsDisplayed()
-            .assertIsEnabled()
-            .performClick()
-
-        composeRule.onNodeWithText("Pull & Apply Remote Rules?").assertIsDisplayed()
-        composeRule.onNodeWithTag("confirm_force_apply_remote_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("confirm_merge_remote_btn").assertIsDisplayed()
+        assertFalse("onSignOut must not execute before passing Global Anti-Bypass challenge", signedOutCalled)
     }
 
     @Test
@@ -612,7 +780,8 @@ class ProfileScreenAndSyncSafeguardsTest {
     }
 
     @Test
-    fun syncHubSectionRow_whenAdminPortalEnabled_displaysWebHubLink() {
+    fun syncHubSectionRow_hidesAmniShieldWebHubLink_andExposesUnifiedBackupButton() {
+        var exportBackupTapped = false
         composeRule.setContent {
             AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -645,14 +814,17 @@ class ProfileScreenAndSyncSafeguardsTest {
                         appliedPolicyVersion = 42L,
                         maxDevicesLimit = 10,
                         deviceDisplayName = "Pixel 9",
-                        adminPortalEnabled = true
+                        adminPortalEnabled = true,
+                        onExportBackup = { exportBackupTapped = true }
                     )
                 }
             }
         }
 
-        composeRule.onNodeWithTag("open_sync_hub_web_btn").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("AmniShield Sync Hub").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_sync_hub_web_btn").assertDoesNotExist()
+        composeRule.onNodeWithText("AmniShield Sync Hub").assertDoesNotExist()
+        composeRule.onNodeWithTag("sync_hub_export_backup_btn").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(exportBackupTapped)
     }
 
     @Test

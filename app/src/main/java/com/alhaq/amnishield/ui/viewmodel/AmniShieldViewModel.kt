@@ -57,6 +57,7 @@ class AmniShieldViewModel : ViewModel() {
         val profileAvatarId = loader.getProfileAvatarId()
         val profileImageUri = loader.getProfileImageUri()
         val smartRecommendations = loader.isSmartRecommendationsEnabled()
+        val activeTheme = com.alhaq.amnishield.utils.ThemeUtils.resolveAppTheme(context.applicationContext ?: context)
         val guardianStats = runCatching {
             com.alhaq.amnishield.utils.GuardianStatsEngine.computeGuardianStats(context.applicationContext)
         }.getOrNull()
@@ -79,6 +80,7 @@ class AmniShieldViewModel : ViewModel() {
                 profileAvatarId = profileAvatarId,
                 profileImageUri = profileImageUri,
                 smartRecommendationsEnabled = smartRecommendations,
+                currentTheme = activeTheme,
                 focusStreakDays = guardianStats?.focusStreakDays ?: current.focusStreakDays,
                 focusShieldScore = guardianStats?.focusShieldScore ?: current.focusShieldScore,
                 totalThreatsBlocked = guardianStats?.totalThreatsBlocked ?: current.totalThreatsBlocked
@@ -98,6 +100,7 @@ class AmniShieldViewModel : ViewModel() {
         val isFounder = runCatching {
             com.alhaq.amnishield.premium.PremiumManager.getInstance(appContext).isFounderPassActive()
         }.getOrDefault(_state.value.isFounderPassActive)
+        val activeTheme = com.alhaq.amnishield.utils.ThemeUtils.resolveAppTheme(appContext)
 
         _state.update { current ->
             current.copy(
@@ -109,6 +112,7 @@ class AmniShieldViewModel : ViewModel() {
                 profileAvatarId = loader.getProfileAvatarId(),
                 profileImageUri = loader.getProfileImageUri(),
                 smartRecommendationsEnabled = loader.isSmartRecommendationsEnabled(),
+                currentTheme = activeTheme,
                 isPremiumUser = isPremium,
                 isFounderPassActive = isFounder,
                 founderSupporterName = loader.getFounderSupporterName(),
@@ -195,13 +199,6 @@ class AmniShieldViewModel : ViewModel() {
         _state.update { it.copy(isKeywordBlockerEnabled = newEnabled) }
         boundLoader?.setKeywordBlockerFeatureEnabled(newEnabled)
         sendRefreshBroadcast(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_BLOCKED_KEYWORD_LIST)
-    }
-
-    fun toggleWebFilter() {
-        val newEnabled = !_state.value.isWebFilterEnabled
-        _state.update { it.copy(isWebFilterEnabled = newEnabled) }
-        boundLoader?.setWebsiteBlockerFeatureEnabled(newEnabled)
-        sendRefreshBroadcast(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_WEBSITE_BLOCKER)
     }
 
     fun toggleSchedule() {

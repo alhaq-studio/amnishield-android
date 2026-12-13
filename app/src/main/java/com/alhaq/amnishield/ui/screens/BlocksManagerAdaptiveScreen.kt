@@ -3,6 +3,9 @@ package com.alhaq.amnishield.ui.screens
 import android.content.Intent
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alhaq.amnishield.data.blockers.AppInterceptionLevel
 import com.alhaq.amnishield.data.blockers.BlockRuleStatus
 import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
@@ -64,6 +67,17 @@ fun BlocksManagerAdaptiveScreen(
         alwaysOnConfig = loader.loadAlwaysOnShieldsConfig()
         reelsScrolledToday = loader.getReelsScrolledToday()
         hasGlobalPin = authResolver.hasGlobalPin()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                reloadUnifiedState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     when (currentSubScreen) {

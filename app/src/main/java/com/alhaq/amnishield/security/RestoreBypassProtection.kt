@@ -62,7 +62,10 @@ sealed class BypassProtectionChallenge {
  */
 object RestoreBypassProtectionResolver {
 
-    fun resolveRequiredChallenges(context: Context): List<BypassProtectionChallenge> {
+    fun resolveRequiredChallenges(
+        context: Context,
+        includePerRuleDelays: Boolean = true
+    ): List<BypassProtectionChallenge> {
         val appContext = context.applicationContext ?: context
         val authResolver = AuthResolver.getInstance(appContext)
         val loader = SavedPreferencesLoader(appContext)
@@ -86,7 +89,8 @@ object RestoreBypassProtectionResolver {
             alwaysOnConfig = alwaysOnConfig,
             unifiedRules = unifiedRules,
             nowElapsedRealtime = nowElapsed,
-            nowWallClockMillis = nowWall
+            nowWallClockMillis = nowWall,
+            includePerRuleDelays = includePerRuleDelays
         )
     }
 
@@ -99,7 +103,8 @@ object RestoreBypassProtectionResolver {
         alwaysOnConfig: AlwaysOnShieldsConfig,
         unifiedRules: List<UnifiedBlockRule>,
         nowElapsedRealtime: Long = 0L,
-        nowWallClockMillis: Long = System.currentTimeMillis()
+        nowWallClockMillis: Long = System.currentTimeMillis(),
+        includePerRuleDelays: Boolean = true
     ): List<BypassProtectionChallenge> {
         val challenges = mutableListOf<BypassProtectionChallenge>()
         var requiresGlobalPin = false
@@ -168,10 +173,12 @@ object RestoreBypassProtectionResolver {
                     }
                 }
                 ShieldLockMode.PAUSE_DELAY -> {
-                    val secs = cleanLock.delaySeconds.coerceIn(5, 300)
-                    if (secs > maxDelaySeconds) {
-                        maxDelaySeconds = secs
-                        maxDelaySource = "${type.pillLabel} Pause Delay"
+                    if (includePerRuleDelays) {
+                        val secs = cleanLock.delaySeconds.coerceIn(5, 300)
+                        if (secs > maxDelaySeconds) {
+                            maxDelaySeconds = secs
+                            maxDelaySource = "${type.pillLabel} Pause Delay"
+                        }
                     }
                 }
             }
@@ -268,10 +275,12 @@ object RestoreBypassProtectionResolver {
                     }
                 }
                 PauseOptionType.DELAY -> {
-                    val secs = pause.delaySeconds.coerceIn(3, 3600)
-                    if (secs > maxDelaySeconds) {
-                        maxDelaySeconds = secs
-                        maxDelaySource = "${rule.name} Delay"
+                    if (includePerRuleDelays) {
+                        val secs = pause.delaySeconds.coerceIn(3, 3600)
+                        if (secs > maxDelaySeconds) {
+                            maxDelaySeconds = secs
+                            maxDelaySource = "${rule.name} Delay"
+                        }
                     }
                 }
             }

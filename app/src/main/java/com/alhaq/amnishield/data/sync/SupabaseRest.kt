@@ -16,8 +16,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class SupabaseRest(
-    private val baseUrl: String = BASE_URL,
-    private val anonKey: String = ANON_KEY,
+    internal val baseUrl: String = BASE_URL,
+    internal val anonKey: String = ANON_KEY,
 ) {
     private val client = OkHttpClient()
     private val gson = Gson()
@@ -554,8 +554,9 @@ class SupabaseRest(
             session,
             "devices?or=(user_id.eq.$encodedUserId,owner_id.eq.$encodedUserId)&select=$selectCols&order=last_heartbeat.desc.nullslast"
         )
-        return gson.fromJson(text, JsonArray::class.java).map { el ->
-            val o = el.asJsonObject
+        val arr = parseJsonArrayOrNull(text) ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             val labelVal = o.get("label")?.takeIf { !it.isJsonNull }?.asString
                 ?: o.get("device_name")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
             val devNameVal = o.get("device_name")?.takeIf { !it.isJsonNull }?.asString ?: labelVal
@@ -732,7 +733,7 @@ class SupabaseRest(
             val cols = "id,platform,label,device_name,owner_id,user_id,is_managed,policy_scope,profile_id," +
                 "pin_scope,guardian_pin_hash,applied_policy_version,applied_summary,app_version,last_seen,last_heartbeat,is_online,sync_enabled"
             val text = authedGet(session, "devices?id=eq.$encodedId&select=$cols&limit=1")
-            val arr = gson.fromJson(text, JsonArray::class.java) ?: return null
+            val arr = parseJsonArrayOrNull(text) ?: return null
             if (arr.size() == 0) return null
             val o = arr[0].asJsonObject
             val labelVal = o.get("label")?.takeIf { !it.isJsonNull }?.asString
@@ -828,6 +829,13 @@ class SupabaseRest(
         }
     }
 
+    sealed class CloudPolicyFetchResult {
+        data class Found(val payload: JsonObject) : CloudPolicyFetchResult()
+        data object Empty : CloudPolicyFetchResult()
+        data object Locked : CloudPolicyFetchResult()
+        data class Error(val message: String) : CloudPolicyFetchResult()
+    }
+
     fun fetchUserCloudPolicy(
         session: Session,
         preferredDeviceId: String? = null,
@@ -835,9 +843,30 @@ class SupabaseRest(
         policyScope: String = "global",
         profileId: String? = null
     ): JsonObject? {
+        return when (
+            val res = fetchUserCloudPolicyWithStatus(
+                session = session,
+                preferredDeviceId = preferredDeviceId,
+                dekBytes = dekBytes,
+                policyScope = policyScope,
+                profileId = profileId
+            )
+        ) {
+            is CloudPolicyFetchResult.Found -> res.payload
+            else -> null
+        }
+    }
+
+    fun fetchUserCloudPolicyWithStatus(
+        session: Session,
+        preferredDeviceId: String? = null,
+        dekBytes: ByteArray? = null,
+        policyScope: String = "global",
+        profileId: String? = null
+    ): CloudPolicyFetchResult {
         // Strict Zero-Knowledge E2EE: only read encrypted `sync_records` (`policy_v2` / `amnishield_config`).
         if (dekBytes == null || dekBytes.size != 32) {
-            return null
+            return CloudPolicyFetchResult.Locked
         }
         val candidateKeys = when {
             policyScope == "custom" && !preferredDeviceId.isNullOrBlank() ->
@@ -853,8 +882,10 @@ class SupabaseRest(
             val path = "sync_records?user_id=eq.$encodedUid&namespace=in.(policy_v2,amnishield_config)" +
                 "&record_key=in.($inList)&deleted=eq.false&order=updated_at.desc&limit=8&select=namespace,record_key,ciphertext,version,updated_at"
             val text = authedGet(session, path)
-            val arr = gson.fromJson(text, JsonArray::class.java) ?: return null
+            val arr = parseJsonArrayOrNull(text)
+                ?: return CloudPolicyFetchResult.Error("Malformed sync_records response")
             val rows = arr.mapNotNull { it.takeIf { el -> el.isJsonObject }?.asJsonObject }
+            var hadDecryptFailure = false
             for (targetKey in candidateKeys) {
                 val matchingRows = rows.filter {
                     it.get("record_key")?.takeIf { rk -> !rk.isJsonNull }?.asString == targetKey
@@ -874,17 +905,23 @@ class SupabaseRest(
                             row.get("version")?.takeIf { !it.isJsonNull }?.asLong?.let { ver ->
                                 parsed.addProperty("_sync_record_version", ver)
                             }
-                            return parsed
+                            return CloudPolicyFetchResult.Found(parsed)
                         }
                     } catch (decErr: Exception) {
+                        hadDecryptFailure = true
                         Log.e(TAG, "Failed to decrypt sync_records entry ($targetKey)", decErr)
                     }
                 }
             }
+            return if (hadDecryptFailure) {
+                CloudPolicyFetchResult.Error("Failed to decrypt existing encrypted sync record.")
+            } else {
+                CloudPolicyFetchResult.Empty
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to query encrypted sync_records", e)
+            return CloudPolicyFetchResult.Error(e.message ?: "Failed to query sync_records")
         }
-        return null
     }
 
     fun pushUserCloudPolicy(

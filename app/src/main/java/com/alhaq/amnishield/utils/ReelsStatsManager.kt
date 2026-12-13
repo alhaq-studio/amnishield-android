@@ -270,5 +270,12 @@ class ReelsStatsManager private constructor(private val context: Context) {
                 instance ?: ReelsStatsManager(context).also { instance = it }
             }
         }
+
+        @androidx.annotation.VisibleForTesting
+        internal fun clearInstance() {
+            synchronized(this) {
+                instance = null
+            }
+        }
     }
 }

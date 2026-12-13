@@ -17,7 +17,9 @@ object ThemeUtils {
     const val THEME_FOUNDER = "founder"
 
     fun isSystemInDarkMode(context: Context): Boolean {
-        val nightModeFlags = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val resources = runCatching { context.resources }.getOrNull() ?: return false
+        val configuration = resources.configuration ?: return false
+        val nightModeFlags = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         return nightModeFlags == Configuration.UI_MODE_NIGHT_YES
     }
 

@@ -31,6 +31,7 @@ import com.alhaq.amnishield.ui.activity.MainActivity
 import com.alhaq.amnishield.ui.activity.FragmentActivity
 import com.alhaq.amnishield.ui.activity.RemindersActivity
 import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
+import com.alhaq.amnishield.ui.components.showUnifiedBackupDialog
 import com.alhaq.amnishield.ui.navigation.FragmentDestination
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.premium.PremiumManager
@@ -52,16 +53,18 @@ class SettingsFragment : Fragment() {
     private val savedPreferencesLoader by lazy { SavedPreferencesLoader(requireContext().applicationContext) }
     private lateinit var googleSignInHelper: GoogleSignInHelper
     private var pendingRestoreChallenges by mutableStateOf<List<BypassProtectionChallenge>?>(null)
+    private var pendingExportScope: ProfileBackupManager.BackupScope = ProfileBackupManager.BackupScope.ALL
 
-    // Backup launcher (JSON v3 export via ProfileBackupManager on Dispatchers.IO)
+    // Backup launcher (JSON v4 export via ProfileBackupManager on Dispatchers.IO)
     private val backupExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@registerForActivityResult
         val ctx = context?.applicationContext ?: return@registerForActivityResult
+        val scopeToExport = pendingExportScope
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                ProfileBackupManager.exportBackupToUri(ctx, uri)
+                ProfileBackupManager.exportBackupToUri(ctx, uri, scopeToExport)
             }
             if (!isAdded) return@launch
             if (result.isSuccess) {
@@ -163,11 +166,6 @@ class SettingsFragment : Fragment() {
                         onAbout = { showAboutDialog() },
                         onLanguage = { showLanguageDialog() },
                         onSignOut = { showSignOutDialog() },
-                        onToggleWebFilter = { enabled ->
-                            savedPreferencesLoader.setWebsiteBlockerEnabled(enabled)
-                            sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_WEBSITE_BLOCKER)
-                            viewModel.loadState(viewModel.state.value.copy(isWebFilterEnabled = enabled))
-                        },
                         onToggleUsageLimit = { enabled ->
                             savedPreferencesLoader.setUsageTrackerFeatureEnabled(enabled)
                             savedPreferencesLoader.setAppUsageTrackingEnabled(enabled)
@@ -285,13 +283,14 @@ class SettingsFragment : Fragment() {
 
     private fun showBackupRestoreDialog() {
         val ctx = requireContext()
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle("Backup & Restore")
-            .setMessage("Export a JSON backup of your profile and rules, or import an existing backup.")
-            .setPositiveButton("Export Backup") { _, _ ->
-                backupExportLauncher.launch(ProfileBackupManager.createBackupFileName())
-            }
-            .setNegativeButton("Import Backup") { _, _ ->
+        showUnifiedBackupDialog(
+            activity = requireActivity(),
+            includeImportOption = true,
+            onSelectExportScope = { scope ->
+                pendingExportScope = scope
+                backupExportLauncher.launch(ProfileBackupManager.createBackupFileName(scope))
+            },
+            onSelectImport = {
                 val requiredChallenges = RestoreBypassProtectionResolver.resolveRequiredChallenges(ctx)
                 if (requiredChallenges.isNotEmpty()) {
                     pendingRestoreChallenges = requiredChallenges
@@ -301,8 +300,7 @@ class SettingsFragment : Fragment() {
                     )
                 }
             }
-            .setNeutralButton("Cancel", null)
-            .show()
+        )
     }
 
     private fun shareCrashLogs() {

@@ -243,4 +243,47 @@ class RestoreBypassProtectionTest {
         assertTrue(challenges[0] is BypassProtectionChallenge.GlobalPin)
         assertTrue(challenges[1] is BypassProtectionChallenge.QrCode)
     }
+
+    @Test
+    fun resolveFromSnapshot_excludesPerRuleDelaysWhenFlagIsFalse() {
+        val config = AlwaysOnShieldsConfig(
+            reels = ReelsGuardConfig(
+                enabled = true,
+                lockConfig = ShieldLockConfig(
+                    mode = ShieldLockMode.PAUSE_DELAY,
+                    delaySeconds = 60
+                )
+            )
+        )
+        val delayRule = UnifiedBlockRule(
+            id = "rule_delay",
+            name = "News Delay",
+            status = BlockRuleStatus.ACTIVE,
+            pauseOption = PauseOptionConfig(
+                type = PauseOptionType.DELAY,
+                delaySeconds = 120
+            )
+        )
+        val qrRule = UnifiedBlockRule(
+            id = "rule_qr",
+            name = "Social QR",
+            status = BlockRuleStatus.ACTIVE,
+            pauseOption = PauseOptionConfig(
+                type = PauseOptionType.SCAN_QR_OR_BARCODE,
+                registeredCodeValue = "QR-SYNC-GUARD"
+            )
+        )
+
+        val challenges = RestoreBypassProtectionResolver.resolveFromSnapshot(
+            globalPinHash = "masterHash",
+            isGlobalPinEnforcementEnabled = true,
+            alwaysOnConfig = config,
+            unifiedRules = listOf(delayRule, qrRule),
+            includePerRuleDelays = false
+        )
+
+        assertTrue(challenges.any { it is BypassProtectionChallenge.GlobalPin })
+        assertTrue(challenges.any { it is BypassProtectionChallenge.QrCode })
+        assertTrue(challenges.none { it is BypassProtectionChallenge.Delay })
+    }
 }

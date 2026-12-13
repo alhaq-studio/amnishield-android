@@ -41,6 +41,7 @@ fun AmniShieldAdaptiveApp(
     isGoogleSignedIn: Boolean = false,
     onGoogleSignIn: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
+    onVerifiedSignOut: () -> Unit = onGoogleSignOut,
     onOpenAccessibilitySettings: () -> Unit = {},
     onStartFocusMode: (Int, Int, Set<String>) -> Unit = { _, _, _ -> },
     onStopFocusMode: () -> Unit = {},
@@ -294,8 +295,7 @@ fun AmniShieldAdaptiveApp(
                     onHelpFAQ = onHelpFAQ,
                     onAbout = onAbout,
                     onLanguage = onLanguage,
-                    onSignOut = onGoogleSignOut,
-                    onToggleWebFilter = { viewModel.toggleWebFilter() },
+                    onSignOut = onVerifiedSignOut,
                     onToggleUsageLimit = { viewModel.toggleUsageLimit() },
                     onToggleAppUsageTracking = { enabled ->
                         loader.setAppUsageTrackingEnabled(enabled)
@@ -329,7 +329,7 @@ fun AmniShieldAdaptiveApp(
                     viewModel = viewModel,
                     isGoogleSignedIn = isGoogleSignedIn,
                     onGoogleSignIn = onGoogleSignIn,
-                    onGoogleSignOut = onGoogleSignOut,
+                    onGoogleSignOut = onVerifiedSignOut,
                     onBack = { navController.popBackStack() }
                 )
             }

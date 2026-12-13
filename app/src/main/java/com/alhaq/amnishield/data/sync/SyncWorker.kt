@@ -25,7 +25,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return try {
             // Single deduplicated sync cycle: resolves/refreshes session once via PolicySyncManager mutex
             val pullSummary = PolicySyncManager.syncNow(applicationContext, PolicySyncManager.ApplyMode.MERGE)
-            val pushed = PolicySyncManager.pushLocalPolicyToCloud(applicationContext)
+            val pushed = PolicySyncManager.pushLocalPolicyToCloud(
+                context = applicationContext,
+                mergeRemoteBeforePush = false
+            )
             if (pullSummary.success || pushed) {
                 Result.success()
             } else {

@@ -822,10 +822,23 @@ class PolicySyncManagerTest {
     @Test
     fun testPairedPersonalSyncSetsModePersonalSync() {
         savedPrefs.setPairedPersonalSync("dev-123", "owner-456")
-        assertEquals(SavedPreferencesLoader.MODE_PERSONAL_SYNC, savedPrefs.getDeviceOperationMode())
+        assertEquals(SavedPreferencesLoader.MODE_CLOUD_SYNC, savedPrefs.getDeviceOperationMode())
         assertEquals("dev-123", savedPrefs.getPairedDeviceId())
         assertEquals("owner-456", savedPrefs.getPairedOwnerId())
         assertTrue(savedPrefs.isPersonalSyncEnabled())
+    }
+
+    @Test
+    fun testLegacyPersonalSyncChoiceMigratesToCloudConnectedUnsupervised() {
+        context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE).edit()
+            .putBoolean("personal_cloud_sync_enabled", true)
+            .putString("account_setup_choice", "PERSONAL_SYNC")
+            .putBoolean("is_console_managed", false)
+            .commit()
+
+        assertEquals(SavedPreferencesLoader.MODE_CLOUD_SYNC, savedPrefs.getDeviceOperationMode())
+        assertFalse(savedPrefs.isStandaloneMode())
+        assertFalse(savedPrefs.isConsoleManaged())
     }
 
     @Test

@@ -1300,7 +1300,9 @@ open class SavedPreferencesLoader(
         const val OVERLAY_MODE_BOTH = 2
 
         const val MODE_STANDALONE = 0
-        const val MODE_PERSONAL_SYNC = 1
+        const val MODE_CLOUD_SYNC = 1
+        @Deprecated("Use MODE_CLOUD_SYNC")
+        const val MODE_PERSONAL_SYNC = MODE_CLOUD_SYNC
         const val MODE_CONSOLE_ENFORCED = 2
 
         val DEFAULT_REELS_OVERLAY_APPS = setOf(
@@ -1884,13 +1886,32 @@ open class SavedPreferencesLoader(
     }
 
     fun getAppLockCustomPin(): String {
-        return context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-            .getString("app_lock_custom_pin", "") ?: ""
+        val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        val raw = prefs.getString("app_lock_custom_pin", "")?.trim() ?: ""
+        if (raw.isEmpty()) return ""
+        if (PasswordHasher.isPlainText(raw)) {
+            val hashed = PasswordHasher.hash(raw)
+            prefs.edit().putString("app_lock_custom_pin", hashed).apply()
+            return hashed
+        }
+        return raw
     }
 
     fun setAppLockCustomPin(pin: String) {
+        val clean = pin.trim()
+        val stored = when {
+            clean.isEmpty() -> ""
+            clean.startsWith("v3$") || clean.startsWith("v2$") -> clean
+            else -> PasswordHasher.hash(clean)
+        }
         context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-            .edit().putString("app_lock_custom_pin", pin.trim()).apply()
+            .edit().putString("app_lock_custom_pin", stored).apply()
+    }
+
+    fun verifyAppLockCustomPin(input: String): Boolean {
+        val stored = getAppLockCustomPin()
+        if (stored.isEmpty()) return false
+        return PasswordHasher.verify(input.trim(), stored)
     }
 
     fun isAppLockEnabled(): Boolean {
@@ -2128,15 +2149,16 @@ open class SavedPreferencesLoader(
         val isExplicitManaged = prefs.getBoolean("is_console_managed", false)
         val isLegacyPaired = prefs.getBoolean("is_paired_with_console", false)
         val personalSync = prefs.getBoolean("personal_cloud_sync_enabled", false)
+        val setupChoice = prefs.getString("account_setup_choice", null)
         val pairedDeviceId = prefs.getString("paired_device_id", null)
 
-        if ((isExplicitManaged || (isLegacyPaired && !personalSync)) && !pairedDeviceId.isNullOrBlank()) {
+        if ((isExplicitManaged || (isLegacyPaired && !personalSync && setupChoice != "PERSONAL_SYNC" && setupChoice != "CLOUD_SYNC")) && !pairedDeviceId.isNullOrBlank()) {
             return MODE_CONSOLE_ENFORCED
         }
 
         val licenseKey = prefs.getString("license_key", null)
-        if (personalSync || (!licenseKey.isNullOrBlank() && personalSync)) {
-            return MODE_PERSONAL_SYNC
+        if (personalSync || setupChoice == "PERSONAL_SYNC" || setupChoice == "CLOUD_SYNC" || (!licenseKey.isNullOrBlank() && personalSync)) {
+            return MODE_CLOUD_SYNC
         }
 
         return MODE_STANDALONE
@@ -2206,7 +2228,7 @@ open class SavedPreferencesLoader(
         }
     }
 
-    fun setPairedPersonalSync(deviceId: String?, ownerId: String?) {
+    fun setCloudConnectedUnsupervised(deviceId: String?, ownerId: String?) {
         val prefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE).edit()
         prefs.putBoolean("is_console_managed", false)
         prefs.putBoolean("is_paired_with_console", true)
@@ -2214,9 +2236,13 @@ open class SavedPreferencesLoader(
         if (deviceId != null) prefs.putString("paired_device_id", deviceId)
         if (ownerId != null) prefs.putString("paired_owner_id", ownerId)
         prefs.putBoolean("account_mode_chosen", true)
-        prefs.putString("account_setup_choice", "PERSONAL_SYNC")
+        prefs.putString("account_setup_choice", "CLOUD_SYNC")
         prefs.apply()
         runCatching { com.alhaq.amnishield.data.sync.SyncWorker.schedule(context) }
+    }
+
+    fun setPairedPersonalSync(deviceId: String?, ownerId: String?) {
+        setCloudConnectedUnsupervised(deviceId, ownerId)
     }
 
     fun isPersonalSyncEnabled(): Boolean {
@@ -2393,11 +2419,9 @@ open class SavedPreferencesLoader(
 
             saveAppBlockerScheduleRules(snapshot.scheduleRules.map { it.sanitize() }.toMutableList())
             saveAppLaunchLimitRules(snapshot.launchLimitRules.map { it.sanitize() })
-            if (snapshot.screenTimeLimitRules.isNotEmpty()) {
-                runCatching {
-                    AmniShieldRuleDatabase.getInstance(context)
-                        .upsertScreenTimeLimitRules(snapshot.screenTimeLimitRules)
-                }
+            runCatching {
+                AmniShieldRuleDatabase.getInstance(context)
+                    .syncScreenTimeLimitRules(snapshot.screenTimeLimitRules)
             }
 
             setAppBlockerFeatureEnabled(snapshot.appBlockerEnabled)

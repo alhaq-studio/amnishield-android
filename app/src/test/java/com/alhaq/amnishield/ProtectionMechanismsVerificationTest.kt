@@ -247,7 +247,20 @@ class ProtectionMechanismsVerificationTest {
         loader.setAppLockCustomPin("2580")
         loader.setAppLockMode(SavedPreferencesLoader.APP_LOCK_MODE_APP_PIN)
         assertEquals(SavedPreferencesLoader.APP_LOCK_MODE_APP_PIN, loader.getAppLockMode())
-        assertEquals("2580", loader.getAppLockCustomPin())
+        assertTrue(loader.getAppLockCustomPin().startsWith("v3$"))
+        assertTrue(loader.verifyAppLockCustomPin("2580"))
+        assertFalse(loader.verifyAppLockCustomPin("0000"))
+
+        // Transparent migration of legacy plaintext app_lock_custom_pin to PBKDF2 v3
+        ctx.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+            .edit().putString("app_lock_custom_pin", "1357").commit()
+        val migratedHash = loader.getAppLockCustomPin()
+        assertTrue(migratedHash.startsWith("v3$"))
+        assertEquals(
+            migratedHash,
+            ctx.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE).getString("app_lock_custom_pin", "")
+        )
+        assertTrue(loader.verifyAppLockCustomPin("1357"))
 
         loader.setAppLockMode(SavedPreferencesLoader.APP_LOCK_MODE_GLOBAL_PIN)
         assertEquals(SavedPreferencesLoader.APP_LOCK_MODE_GLOBAL_PIN, loader.getAppLockMode())

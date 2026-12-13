@@ -6,6 +6,7 @@ import android.util.Log
 import com.alhaq.amnishield.data.blockers.AlwaysOnShieldsConfig
 import com.alhaq.amnishield.data.blockers.AppBlockScheduleRule
 import com.alhaq.amnishield.data.blockers.AppLaunchLimitRule
+import com.alhaq.amnishield.data.blockers.BlockRuleStatus
 import com.alhaq.amnishield.data.blockers.BlockerType
 import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
 import com.alhaq.amnishield.data.db.AmniShieldRuleDatabase
@@ -90,19 +91,21 @@ object PolicySyncManager {
         fun toSummaryText(): String {
             if (!success) return message.ifBlank { "Policy sync failed." }
             return message.ifBlank {
-                "Synced $schedulesCount schedules, $appsCount apps, $websitesCount domains, $keywordsCount keywords, $launchLimitsCount launch limits (${mode.name})."
+                "Synced $unifiedRulesCount all-in-one, $schedulesCount schedules, $appsCount apps, $websitesCount domains, $keywordsCount keywords, $launchLimitsCount launch limits (${mode.name})."
             }
         }
     }
 
     suspend fun forcePullAndApply(
         context: Context,
-        mode: ApplyMode = ApplyMode.FORCE_REPLACE
-    ): SyncSummary = syncNow(context, mode)
+        mode: ApplyMode = ApplyMode.FORCE_REPLACE,
+        rest: SupabaseRest = SupabaseRest()
+    ): SyncSummary = syncNow(context, mode, rest)
 
     suspend fun syncNow(
         context: Context,
-        mode: ApplyMode = ApplyMode.MERGE
+        mode: ApplyMode = ApplyMode.MERGE,
+        rest: SupabaseRest = SupabaseRest()
     ): SyncSummary = withContext(Dispatchers.IO) {
         val savedPrefs = SavedPreferencesLoader(context)
         if (savedPrefs.isStandaloneMode()) {
@@ -154,7 +157,6 @@ object PolicySyncManager {
             }
         }
 
-        val rest = SupabaseRest()
         val session = resolveActiveSession(context, rest)
         val fallbackOwnerId = pairedOwnerId
             ?.takeIf { it.isNotEmpty() }
@@ -255,7 +257,7 @@ object PolicySyncManager {
                     return@withContext summary
                 }
 
-                sendHeartbeat(context, effectiveDeviceId, session.accessToken)
+                sendHeartbeat(context, effectiveDeviceId, session.accessToken, rest.baseUrl)
             }
 
             // Offline resilience fallback: ONLY allowed in MERGE mode when unauthenticated/offline.
@@ -300,10 +302,8 @@ object PolicySyncManager {
     ): SyncSummary = synchronized(applyPolicyLock) {
         val savedPrefs = SavedPreferencesLoader(context)
 
-        // Save pre-sync recovery snapshot before overwriting local rules in FORCE_REPLACE mode
-        if (mode == ApplyMode.FORCE_REPLACE) {
-            savedPrefs.savePreSyncRuleSnapshot()
-        }
+        // Save pre-sync recovery snapshot before applying remote rules (MERGE or FORCE_REPLACE)
+        savedPrefs.savePreSyncRuleSnapshot()
 
         // Always cache the raw policy payload and update last_policy_sync_timestamp
         savedPrefs.saveCachedPolicyPayload(payload.toString())
@@ -700,16 +700,29 @@ object PolicySyncManager {
                 merged.values.toList()
             }
             savedPrefs.saveUnifiedBlockRules(finalUnified, syncToEngines = false)
-            if (finalUnified.any { it.status == com.alhaq.amnishield.data.blockers.BlockRuleStatus.ACTIVE && it.appTargets.isNotEmpty() }) {
+            if (finalUnified.any { it.status == BlockRuleStatus.ACTIVE && it.appTargets.isNotEmpty() }) {
                 savedPrefs.setAppBlockerFeatureEnabled(true)
             }
-            if (finalUnified.any { it.status == com.alhaq.amnishield.data.blockers.BlockRuleStatus.ACTIVE && it.blockedDomains.isNotEmpty() }) {
+            if (finalUnified.any { it.status == BlockRuleStatus.ACTIVE && it.blockedDomains.isNotEmpty() }) {
                 savedPrefs.setWebsiteBlockerEnabled(true)
             }
-            if (finalUnified.any { it.status == com.alhaq.amnishield.data.blockers.BlockRuleStatus.ACTIVE && it.blockedKeywords.isNotEmpty() }) {
+            if (finalUnified.any { it.status == BlockRuleStatus.ACTIVE && it.blockedKeywords.isNotEmpty() }) {
                 savedPrefs.setKeywordBlockerEnabled(true)
             }
+            if (finalUnified.any {
+                    it.status == BlockRuleStatus.ACTIVE && (
+                        it.includeInBrowserShortform ||
+                            it.appTargets.values.any { lvl -> lvl == com.alhaq.amnishield.data.blockers.AppInterceptionLevel.BLOCK_SHORTFORM_ONLY }
+                        )
+                }
+            ) {
+                savedPrefs.setReelBlockerEnabled(true)
+                savedPrefs.setReelsBlockerFeatureEnabled(true)
+                sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_REEL_BLOCKER)
+            }
             sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER)
+            sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS)
+            sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_BLOCKED_KEYWORD_LIST)
         }
 
         // K. PolicyPayload v2.1: AlwaysOnShieldsConfig (Reels / Website / Keyword Guards)
@@ -914,24 +927,306 @@ object PolicySyncManager {
                 add("masterPinHash", com.google.gson.JsonNull.INSTANCE)
                 add("master_pin_hash", com.google.gson.JsonNull.INSTANCE)
             }
+
+            add("extension_web_package", buildExtensionWebPackage(context))
+        }
+    }
+
+    /**
+     * Builds an extension-only Layer 1 web & keyword package so Browser Extensions can enforce
+     * always-on domains/keywords and WEBSITE/KEYWORD schedules (including isolated domain/keyword
+     * targets extracted from Android UnifiedBlockRules) without applying Android app rules or
+     * losing Android's original UnifiedBlockRule/schedule logic.
+     */
+    internal fun buildExtensionWebPackage(context: Context): JsonObject {
+        val savedPrefs = SavedPreferencesLoader(context)
+        val alwaysOnDomains = linkedSetOf<String>()
+        savedPrefs.loadBlockedWebsites()
+            .map { normalizeDomain(it) }
+            .filter { it.isNotEmpty() }
+            .forEach { alwaysOnDomains.add(it) }
+
+        val alwaysOnKeywords = linkedSetOf<String>()
+        savedPrefs.loadBlockedKeywords()
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .forEach { alwaysOnKeywords.add(it) }
+
+        val alwaysOnShields = savedPrefs.loadAlwaysOnShieldsConfig().sanitize()
+        if (alwaysOnShields.website.enabled) {
+            alwaysOnShields.website.customDomains
+                .map { normalizeDomain(it) }
+                .filter { it.isNotEmpty() }
+                .forEach { alwaysOnDomains.add(it) }
+        }
+        if (alwaysOnShields.keyword.enabled) {
+            alwaysOnShields.keyword.customKeywords
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .forEach { alwaysOnKeywords.add(it) }
+        }
+
+        val schedulesArr = JsonArray()
+        savedPrefs.loadAppBlockerScheduleRules()
+            .filter { it.blockerType == BlockerType.WEBSITE || it.blockerType == BlockerType.KEYWORD }
+            .forEach { rule ->
+                schedulesArr.add(serializeScheduleRuleToJson(rule))
+            }
+
+        val unifiedWebRulesArr = JsonArray()
+        val unifiedRules = savedPrefs.loadUnifiedBlockRules().map { it.sanitize() }
+        for (rule in unifiedRules) {
+            if (rule.status == BlockRuleStatus.ARCHIVED) continue
+            val cleanDomains = rule.blockedDomains
+                .map { normalizeDomain(it) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            val cleanKeywords = rule.blockedKeywords
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (cleanDomains.isEmpty() && cleanKeywords.isEmpty()) continue
+
+            val isRuleActive = rule.status == BlockRuleStatus.ACTIVE
+            if (isRuleActive) {
+                if (rule.weeklySchedules.isEmpty()) {
+                    alwaysOnDomains.addAll(cleanDomains)
+                    alwaysOnKeywords.addAll(cleanKeywords)
+                } else {
+                    rule.weeklySchedules.forEachIndexed { idx, trig ->
+                        val days = trig.sanitizedDays().sorted()
+                        val recurrence = if (days.size == 7) "DAILY" else "WEEKLY"
+                        if (cleanDomains.isNotEmpty()) {
+                            schedulesArr.add(JsonObject().apply {
+                                addProperty("id", "unified_web_${rule.id}_$idx")
+                                addProperty("groupId", rule.id)
+                                addProperty("groupTitle", rule.name)
+                                addProperty("title", "${rule.name} (Web)")
+                                addProperty("packageName", "all")
+                                addProperty("blockerType", BlockerType.WEBSITE.name)
+                                add("targets", JsonArray().apply { cleanDomains.forEach { add(it) } })
+                                add("targetWebsites", JsonArray().apply { cleanDomains.forEach { add(it) } })
+                                add("targetKeywords", JsonArray())
+                                addProperty("type", AppBlockScheduleRule.RuleType.BLOCK.name)
+                                addProperty("recurrence", recurrence)
+                                addProperty("startMinute", trig.startTimeMinutes)
+                                addProperty("endMinute", trig.endTimeMinutes)
+                                add("selectedDays", JsonArray().apply { days.forEach { add(it) } })
+                                addProperty("isEnabled", true)
+                            })
+                        }
+                        if (cleanKeywords.isNotEmpty()) {
+                            schedulesArr.add(JsonObject().apply {
+                                addProperty("id", "unified_kw_${rule.id}_$idx")
+                                addProperty("groupId", rule.id)
+                                addProperty("groupTitle", rule.name)
+                                addProperty("title", "${rule.name} (Keywords)")
+                                addProperty("packageName", "all")
+                                addProperty("blockerType", BlockerType.KEYWORD.name)
+                                add("targets", JsonArray().apply { cleanKeywords.forEach { add(it) } })
+                                add("targetWebsites", JsonArray())
+                                add("targetKeywords", JsonArray().apply { cleanKeywords.forEach { add(it) } })
+                                addProperty("type", AppBlockScheduleRule.RuleType.BLOCK.name)
+                                addProperty("recurrence", recurrence)
+                                addProperty("startMinute", trig.startTimeMinutes)
+                                addProperty("endMinute", trig.endTimeMinutes)
+                                add("selectedDays", JsonArray().apply { days.forEach { add(it) } })
+                                addProperty("isEnabled", true)
+                            })
+                        }
+                    }
+                }
+            }
+
+            unifiedWebRulesArr.add(JsonObject().apply {
+                addProperty("id", rule.id)
+                addProperty("name", rule.name)
+                addProperty("enabled", isRuleActive)
+                add("blocked_domains", JsonArray().apply { cleanDomains.forEach { add(it) } })
+                add("blocked_keywords", JsonArray().apply { cleanKeywords.forEach { add(it) } })
+                add("weekly_schedules", JsonArray().apply {
+                    rule.weeklySchedules.forEach { trig ->
+                        add(JsonObject().apply {
+                            addProperty("id", trig.id)
+                            add("daysOfWeek", JsonArray().apply { trig.sanitizedDays().sorted().forEach { add(it) } })
+                            addProperty("startTimeMinutes", trig.startTimeMinutes)
+                            addProperty("endTimeMinutes", trig.endTimeMinutes)
+                        })
+                    }
+                })
+            })
+        }
+
+        return JsonObject().apply {
+            add("always_on_domains", JsonArray().apply { alwaysOnDomains.sorted().forEach { add(it) } })
+            add("always_on_keywords", JsonArray().apply { alwaysOnKeywords.sorted().forEach { add(it) } })
+            add("schedules", schedulesArr)
+            add("unified_web_rules", unifiedWebRulesArr)
+        }
+    }
+
+    suspend fun syncBidirectional(
+        context: Context,
+        target: PushTarget = PushTarget.SHARED_GLOBAL,
+        rest: SupabaseRest = SupabaseRest()
+    ): SyncSummary = withContext(Dispatchers.IO) {
+        val savedPrefs = SavedPreferencesLoader(context)
+        if (savedPrefs.isStandaloneMode()) {
+            return@withContext SyncSummary(
+                success = false,
+                mode = ApplyMode.MERGE,
+                message = "Offline Standalone Mode is active. Enable Cloud Sync or pair a device first."
+            )
+        }
+        if (remotePolicyFetcherForTesting != null) {
+            return@withContext syncNow(context, ApplyMode.MERGE, rest)
+        }
+
+        val session = resolveActiveSession(context, rest)
+            ?: return@withContext SyncSummary(
+                success = false,
+                mode = ApplyMode.MERGE,
+                message = "Sign in to Cloud Sync before syncing across devices."
+            )
+        val dekBytes = getCachedDekBytes(context)
+        if (dekBytes == null || dekBytes.size != 32) {
+            return@withContext SyncSummary(
+                success = false,
+                mode = ApplyMode.MERGE,
+                message = "Sync Vault Passphrase is locked. Unlock it to decrypt cloud rules."
+            )
+        }
+
+        val appPrefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        val pairedDeviceId = appPrefs.getString("paired_device_id", null)?.trim()
+        val effectiveDeviceId = pairedDeviceId?.takeIf { it.isNotEmpty() }
+            ?: runCatching { resolveKeyStore(context).deviceId }.getOrDefault(savedPrefs.getDeviceId())
+        val deviceMeta = runCatching { rest.fetchDeviceMetadata(session, effectiveDeviceId) }.getOrNull()
+        val userProfile = runCatching { rest.fetchProfile(session) }.getOrNull()
+        if (userProfile != null) {
+            savedPrefs.setDeveloperAdmin(userProfile.isDeveloperAdmin)
+        }
+
+        val effectiveScope = when {
+            target == PushTarget.DEVICE_CUSTOM && effectiveDeviceId.isNotBlank() -> "custom"
+            deviceMeta?.policyScope != null -> deviceMeta.policyScope
+            else -> "global"
+        }
+
+        return@withContext when (
+            val fetchRes = rest.fetchUserCloudPolicyWithStatus(
+                session = session,
+                preferredDeviceId = effectiveDeviceId,
+                dekBytes = dekBytes,
+                policyScope = effectiveScope,
+                profileId = deviceMeta?.profileId
+            )
+        ) {
+            is SupabaseRest.CloudPolicyFetchResult.Locked -> SyncSummary(
+                success = false,
+                mode = ApplyMode.MERGE,
+                message = "Sync Vault Passphrase is locked. Unlock it to decrypt cloud rules."
+            )
+            is SupabaseRest.CloudPolicyFetchResult.Error -> SyncSummary(
+                success = false,
+                mode = ApplyMode.MERGE,
+                message = fetchRes.message.ifBlank { "Unable to reach Cloud Sync. Local rules unchanged." }
+            )
+            is SupabaseRest.CloudPolicyFetchResult.Found -> {
+                val remotePayload = fetchRes.payload
+                val resolvedPinHash = resolveEffectivePinHash(
+                    pinScope = deviceMeta?.pinScope,
+                    profileMasterPinHash = userProfile?.guardianMasterPinHash,
+                    devicePinHash = deviceMeta?.guardianPinHash,
+                    payload = remotePayload
+                )
+                if (!resolvedPinHash.isNullOrBlank()) {
+                    remotePayload.addProperty("masterPinEnabled", true)
+                    remotePayload.addProperty("master_pin_enabled", true)
+                    remotePayload.addProperty("masterPinHash", resolvedPinHash)
+                    remotePayload.addProperty("master_pin_hash", resolvedPinHash)
+                }
+                val syncRecordVersion = remotePayload.get("_sync_record_version")?.takeIf { !it.isJsonNull }?.asLong
+                    ?: System.currentTimeMillis()
+                remotePayload.remove("_sync_record_version")
+
+                val mergeSummary = applyPolicyPayload(context, remotePayload, ApplyMode.MERGE)
+                appPrefs.edit().putLong("cloud_applied_policy_version", syncRecordVersion).apply()
+
+                val pushed = pushLocalPolicyToCloud(
+                    context = context,
+                    target = target,
+                    mergeRemoteBeforePush = false,
+                    rest = rest
+                )
+                val convergedPayload = exportLocalPolicyPayload(context)
+                val appsCount = convergedPayload.getAsJsonArray("blocked_apps")?.size() ?: mergeSummary.appsCount
+                val domainsCount = convergedPayload.getAsJsonArray("blocked_domains")?.size() ?: mergeSummary.websitesCount
+                val keywordsCount = convergedPayload.getAsJsonArray("blocked_keywords")?.size() ?: mergeSummary.keywordsCount
+                val schedulesCount = convergedPayload.getAsJsonArray("schedules")?.size() ?: mergeSummary.schedulesCount
+                val unifiedCount = convergedPayload.getAsJsonArray("unified_rules")?.size() ?: mergeSummary.unifiedRulesCount
+                val convergedMsg = buildString {
+                    append("Synced $unifiedCount all-in-one, $schedulesCount schedules, $appsCount apps, $domainsCount domains, $keywordsCount keywords.")
+                    if (pushed) append(" Synced to Cloud.")
+                }
+                mergeSummary.copy(
+                    appsCount = appsCount,
+                    websitesCount = domainsCount,
+                    keywordsCount = keywordsCount,
+                    schedulesCount = schedulesCount,
+                    unifiedRulesCount = unifiedCount,
+                    message = convergedMsg
+                )
+            }
+            is SupabaseRest.CloudPolicyFetchResult.Empty -> {
+                val pushed = pushLocalPolicyToCloud(
+                    context = context,
+                    target = target,
+                    mergeRemoteBeforePush = false,
+                    rest = rest
+                )
+                val localPayload = exportLocalPolicyPayload(context)
+                val appsCount = localPayload.getAsJsonArray("blocked_apps")?.size() ?: 0
+                val domainsCount = localPayload.getAsJsonArray("blocked_domains")?.size() ?: 0
+                val keywordsCount = localPayload.getAsJsonArray("blocked_keywords")?.size() ?: 0
+                val schedulesCount = localPayload.getAsJsonArray("schedules")?.size() ?: 0
+                val unifiedCount = localPayload.getAsJsonArray("unified_rules")?.size() ?: 0
+                if (pushed) {
+                    SyncSummary(
+                        success = true,
+                        appsCount = appsCount,
+                        websitesCount = domainsCount,
+                        keywordsCount = keywordsCount,
+                        schedulesCount = schedulesCount,
+                        unifiedRulesCount = unifiedCount,
+                        mode = ApplyMode.MERGE,
+                        timestamp = System.currentTimeMillis(),
+                        message = "Uploaded encrypted rules to Cloud Sync ($unifiedCount all-in-one, $schedulesCount schedules, $appsCount apps, $domainsCount domains, $keywordsCount keywords)."
+                    )
+                } else {
+                    SyncSummary(
+                        success = false,
+                        mode = ApplyMode.MERGE,
+                        message = "Failed to upload initial rules to Cloud Sync."
+                    )
+                }
+            }
         }
     }
 
     suspend fun pushLocalPolicyToCloud(
         context: Context,
-        target: PushTarget = PushTarget.SHARED_GLOBAL
+        target: PushTarget = PushTarget.SHARED_GLOBAL,
+        mergeRemoteBeforePush: Boolean = true,
+        rest: SupabaseRest = SupabaseRest()
     ): Boolean = withContext(Dispatchers.IO) {
         val savedPrefs = SavedPreferencesLoader(context)
         if (savedPrefs.isStandaloneMode()) {
             return@withContext false
         }
         val appPrefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
-        val payload = exportLocalPolicyPayload(context)
-        savedPrefs.saveCachedPolicyPayload(payload.toString())
-
         val pairedDeviceId = appPrefs.getString("paired_device_id", null)?.trim()
         val deviceLabel = runCatching { savedPrefs.getDeviceLabel() }.getOrDefault("Android")
-        val rest = SupabaseRest()
         val session = resolveActiveSession(context, rest)
         if (session == null) {
             Log.w(TAG, "Cannot push policy to cloud without an authenticated Supabase session.")
@@ -952,6 +1247,31 @@ object PolicySyncManager {
             "global"
         }
         val nextScope = if (isCustomTarget) "custom" else "global"
+
+        if (mergeRemoteBeforePush) {
+            when (
+                val existingRemote = rest.fetchUserCloudPolicyWithStatus(
+                    session = session,
+                    preferredDeviceId = targetDeviceId,
+                    dekBytes = dekBytes,
+                    policyScope = nextScope
+                )
+            ) {
+                is SupabaseRest.CloudPolicyFetchResult.Found -> {
+                    existingRemote.payload.remove("_sync_record_version")
+                    applyPolicyPayload(context, existingRemote.payload, ApplyMode.MERGE)
+                }
+                is SupabaseRest.CloudPolicyFetchResult.Empty -> Unit
+                is SupabaseRest.CloudPolicyFetchResult.Locked,
+                is SupabaseRest.CloudPolicyFetchResult.Error -> {
+                    Log.w(TAG, "Aborting push because existing remote policy could not be verified before merge.")
+                    return@withContext false
+                }
+            }
+        }
+
+        val payload = exportLocalPolicyPayload(context)
+        savedPrefs.saveCachedPolicyPayload(payload.toString())
         val appliedSummary = buildAppliedSummary(payload, savedPrefs.isPinSecurityEnabled())
 
         return@withContext try {
@@ -973,7 +1293,7 @@ object PolicySyncManager {
                             appliedSummary = appliedSummary,
                             appVersion = resolveAppVersionName(context),
                             policyScope = nextScope,
-                            clearProfileId = true
+                            clearProfileId = false
                         )
                     }
                     appPrefs.edit()
@@ -1707,7 +2027,7 @@ object PolicySyncManager {
 
             if (!needsRefresh && storedUserId.isNotBlank()) {
                 return@withLock SupabaseRest.Session(
-                    accessToken = accessToken!!,
+                    accessToken = accessToken,
                     refreshToken = refreshToken.orEmpty(),
                     userId = storedUserId,
                     email = storedEmail,
@@ -1765,7 +2085,12 @@ object PolicySyncManager {
         }
     }
 
-    private fun sendHeartbeat(context: Context, deviceId: String, accessToken: String? = null) {
+    private fun sendHeartbeat(
+        context: Context,
+        deviceId: String,
+        accessToken: String? = null,
+        baseUrl: String = SupabaseRest.BASE_URL
+    ) {
         val bearer = accessToken?.takeIf { it.isNotBlank() } ?: return
         if (deviceId.isBlank()) return
         try {
@@ -1779,7 +2104,7 @@ object PolicySyncManager {
 
             val encodedId = URLEncoder.encode(deviceId, "UTF-8")
             val patchReq = Request.Builder()
-                .url("${SupabaseRest.BASE_URL}/rest/v1/devices?id=eq.$encodedId")
+                .url("$baseUrl/rest/v1/devices?id=eq.$encodedId")
                 .header("apikey", SupabaseRest.ANON_KEY)
                 .header("Authorization", "Bearer $bearer")
                 .header("Content-Type", "application/json")

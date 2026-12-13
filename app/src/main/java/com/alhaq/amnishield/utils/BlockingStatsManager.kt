@@ -117,31 +117,35 @@ class BlockingStatsManager private constructor(private val context: Context) {
     }
 
     private fun maybeTriggerBlockingAlert(blockedType: String, itemName: String) {
-        val today = getTodayStats()
-        val totalToday = today.appBlocksCount + today.keywordBlocksCount + today.viewBlocksCount
-        val lastAlertTime = prefs.getLong("last_blocking_alert_time", 0L)
-        val now = System.currentTimeMillis()
-        // Trigger on the 1st block of the day or every 5th block, throttled to at least 15 minutes apart
-        if ((totalToday == 1 || totalToday % 5 == 0) && (now - lastAlertTime >= 15 * 60 * 1000L)) {
-            prefs.edit().putLong("last_blocking_alert_time", now).apply()
-            NotificationHelper.getInstance(context).showBlockingAlert(
-                blockedType = blockedType,
-                itemName = itemName,
-                totalBlockedToday = totalToday
-            )
+        runCatching {
+            val today = getTodayStats()
+            val totalToday = today.appBlocksCount + today.keywordBlocksCount + today.viewBlocksCount
+            val lastAlertTime = prefs.getLong("last_blocking_alert_time", 0L)
+            val now = System.currentTimeMillis()
+            // Trigger on the 1st block of the day or every 5th block, throttled to at least 15 minutes apart
+            if ((totalToday == 1 || totalToday % 5 == 0) && (now - lastAlertTime >= 15 * 60 * 1000L)) {
+                prefs.edit().putLong("last_blocking_alert_time", now).apply()
+                NotificationHelper.getInstance(context).showBlockingAlert(
+                    blockedType = blockedType,
+                    itemName = itemName,
+                    totalBlockedToday = totalToday
+                )
+            }
         }
     }
-    
+
     /**
      * Check current stats and notify achievements if enabled
      */
     private fun checkAndNotifyAchievements() {
-        val reminderPrefs = context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
-        val achievementsEnabled = reminderPrefs.getBoolean("achievement_enabled", true)
-        
-        if (achievementsEnabled) {
-            val notificationHelper = NotificationHelper.getInstance(context)
-            notificationHelper.checkAndNotifyAchievements()
+        runCatching {
+            val reminderPrefs = context.getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
+            val achievementsEnabled = reminderPrefs.getBoolean("achievement_enabled", true)
+
+            if (achievementsEnabled) {
+                val notificationHelper = NotificationHelper.getInstance(context)
+                notificationHelper.checkAndNotifyAchievements()
+            }
         }
     }
 
@@ -393,6 +397,13 @@ class BlockingStatsManager private constructor(private val context: Context) {
         fun getInstance(context: Context): BlockingStatsManager {
             return instance ?: synchronized(this) {
                 instance ?: BlockingStatsManager(context).also { instance = it }
+            }
+        }
+
+        @androidx.annotation.VisibleForTesting
+        internal fun clearInstance() {
+            synchronized(this) {
+                instance = null
             }
         }
     }

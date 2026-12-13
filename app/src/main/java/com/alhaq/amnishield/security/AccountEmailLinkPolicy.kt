@@ -81,26 +81,31 @@ object AccountEmailLinkPolicy {
     }
 
     /**
-     * Resolves Global Anti-Bypass Protection challenges (Global Master PIN, App Lock PIN,
-     * Anti-Uninstall PIN, Always-On Shield locks, and active Unified Rule locks) required
-     * before executing destructive or override-capable cloud sync actions (Pull / Force Apply,
-     * Push, Restore Pre-Sync Snapshot, Unlink, Mode downgrade, or Account Deletion).
+     * Resolves Global Anti-Bypass Protection challenges (Global Master PIN, Anti-Uninstall PIN,
+     * Always-On Shield locks, and active Unified Rule locks) required before executing
+     * destructive or override-capable cloud sync actions (Pull / Force Apply, Push, Restore
+     * Pre-Sync Snapshot, Unlink, Mode downgrade, or Account Deletion).
+     *
+     * App Lock is intentionally decoupled so enabling app launch lock does not trigger
+     * Global Anti-Bypass sync/vault challenges on its own.
      */
     fun resolveGlobalSyncChallenges(context: Context): List<BypassProtectionChallenge> {
         val appContext = context.applicationContext ?: context
-        val baseChallenges = RestoreBypassProtectionResolver.resolveRequiredChallenges(appContext)
+        val baseChallenges = RestoreBypassProtectionResolver.resolveRequiredChallenges(
+            context = appContext,
+            includePerRuleDelays = false
+        )
         if (baseChallenges.any { it is BypassProtectionChallenge.GlobalPin }) {
             return baseChallenges
         }
 
-        // Also enforce Global PIN when App Lock or PIN Security has a configured Master PIN
+        // Also enforce Global PIN when PIN Security or Bypass PIN Lock has a configured Master PIN
         val loader = SavedPreferencesLoader(appContext)
         val authResolver = AuthResolver.getInstance(appContext)
         val globalPinHash = authResolver.getGlobalPinHash()
         val hasAnyGlobalPinLock = !globalPinHash.isNullOrBlank() && (
             loader.isPinSecurityEnabled() ||
-                loader.isBypassPinLockEnabled() ||
-                loader.isAppLockEnabled()
+                loader.isBypassPinLockEnabled()
             )
         if (!hasAnyGlobalPinLock) {
             return baseChallenges

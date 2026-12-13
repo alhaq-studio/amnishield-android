@@ -77,10 +77,10 @@ import com.alhaq.amnishield.security.RestoreBypassProtectionResolver
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.ui.components.AMNISHIELD_SYNC_HUB_URL
 import com.alhaq.amnishield.ui.components.AccountDeletionGuardDialog
+import com.alhaq.amnishield.ui.components.BackupScopeSelectionDialog
 import com.alhaq.amnishield.ui.components.CloudAccountSignInDialog
 import com.alhaq.amnishield.ui.components.EmailChangeVerificationDialog
 import com.alhaq.amnishield.ui.components.PairingPinDialog
-import com.alhaq.amnishield.ui.components.PersonalCloudSyncRow
 import com.alhaq.amnishield.ui.components.ProfileModeSelectorRow
 import com.alhaq.amnishield.ui.components.PullRemoteRulesWarningDialog
 import com.alhaq.amnishield.ui.components.PushLocalRulesTargetDialog
@@ -187,7 +187,6 @@ fun ProfileScreen(
 
     // Cloud Sync V2 & Profile Mode State
     var isLocalPrivateMode by remember { mutableStateOf(preferencesLoader.isStandaloneMode()) }
-    var personalCloudSyncEnabled by remember { mutableStateOf(preferencesLoader.isPersonalCloudSyncEnabled()) }
     var isPairedWithConsole by remember {
         mutableStateOf(
             preferencesLoader.isConsoleManaged() ||
@@ -242,12 +241,13 @@ fun ProfileScreen(
     // Sheets & Dialogs
     var showAvatarPickerSheet by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showBackupScopeDialog by remember { mutableStateOf(false) }
+    var pendingExportScope by remember { mutableStateOf(ProfileBackupManager.BackupScope.ALL) }
     var isBackupBusy by remember { mutableStateOf(false) }
     var pendingGuardedAction by remember { mutableStateOf<PendingGuardedAction?>(null) }
 
     fun refreshCloudSyncState() {
         isLocalPrivateMode = preferencesLoader.isStandaloneMode()
-        personalCloudSyncEnabled = preferencesLoader.isPersonalCloudSyncEnabled()
         isConsoleManaged = preferencesLoader.isConsoleManaged()
         isDeveloperAdmin = preferencesLoader.isDeveloperAdmin()
         pairedDeviceId = preferencesLoader.getPairedDeviceId()
@@ -292,13 +292,12 @@ fun ProfileScreen(
         }
     }
 
-    val operationModeLabel = remember(isLocalPrivateMode, isConsoleManaged, isPairedWithConsole, personalCloudSyncEnabled) {
+    val operationModeLabel = remember(isLocalPrivateMode, isConsoleManaged, isPairedWithConsole) {
         when {
             isLocalPrivateMode -> "Local / Private"
             isConsoleManaged -> "Console Managed"
-            isPairedWithConsole -> "Paired"
-            personalCloudSyncEnabled -> "Cloud Sync"
-            else -> "Cloud Ready"
+            isPairedWithConsole -> "Cloud Sync"
+            else -> "Cloud Sync Only"
         }
     }
 
@@ -674,9 +673,10 @@ fun ProfileScreen(
     ) { uri ->
         if (uri != null) {
             isBackupBusy = true
+            val scopeToExport = pendingExportScope
             coroutineScope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    ProfileBackupManager.exportBackupToUri(context, uri)
+                    ProfileBackupManager.exportBackupToUri(context, uri, scopeToExport)
                 }
                 isBackupBusy = false
                 result.onSuccess {
@@ -900,7 +900,16 @@ fun ProfileScreen(
                         isGoogleSignedIn = isGoogleSignedIn,
                         googleEmail = if (isGoogleSignedIn) savedVerifiedEmail.ifBlank { state.userEmail } else "",
                         onGoogleAction = {
-                            if (isGoogleSignedIn) onGoogleSignOut() else onGoogleSignIn()
+                            if (isGoogleSignedIn) {
+                                runWithGlobalAntiBypass(
+                                    actionTitle = "Verify Before Signing Out",
+                                    actionSubtitle = "Verify active protections before signing out of your cloud account."
+                                ) {
+                                    onGoogleSignOut()
+                                }
+                            } else {
+                                onGoogleSignIn()
+                            }
                         },
                         isLocalPrivateMode = isLocalPrivateMode,
                         isConsoleManaged = isConsoleManaged,
@@ -946,8 +955,18 @@ fun ProfileScreen(
                         isSyncActionInProgress = isSyncActionInProgress,
                         onOpenSyncHubWeb = { openUrl(context, AMNISHIELD_SYNC_HUB_URL) },
                         onOpenVaultDialog = {
-                            vaultErrorMsg = null
-                            showVaultPassphraseDialog = true
+                            if (isVaultUnlocked) {
+                                runWithGlobalAntiBypass(
+                                    actionTitle = "Verify Before Updating Vault Passphrase",
+                                    actionSubtitle = "Verify active protections before changing your Sync Vault Passphrase."
+                                ) {
+                                    vaultErrorMsg = null
+                                    showVaultPassphraseDialog = true
+                                }
+                            } else {
+                                vaultErrorMsg = null
+                                showVaultPassphraseDialog = true
+                            }
                         },
                         hasCloudSession = hasCloudSession,
                         onOpenCloudSignInDialog = { showCloudSignInDialog = true },
@@ -965,24 +984,22 @@ fun ProfileScreen(
                             showPairingDialog = true
                         },
                         onSyncNow = {
-                            runWithGlobalAntiBypass(
-                                actionTitle = "Verify Before Syncing Rules",
-                                actionSubtitle = "Verify your Global Anti-Bypass Protection before syncing remote policies."
-                            ) {
-                                isSyncActionInProgress = true
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    val summary = PolicySyncManager.syncNow(context, PolicySyncManager.ApplyMode.MERGE)
-                                    withContext(Dispatchers.Main) {
-                                        isSyncActionInProgress = false
-                                        refreshCloudSyncState()
-                                        viewModel.bindPersistence(context.applicationContext, preferencesLoader)
-                                        val msg = if (summary.success) {
-                                            "Synced ${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains"
-                                        } else {
-                                            summary.message.ifBlank { "Sync offline. Cached policy active." }
+                            isSyncActionInProgress = true
+                            coroutineScope.launch(Dispatchers.IO) {
+                                val summary = PolicySyncManager.syncBidirectional(context)
+                                withContext(Dispatchers.Main) {
+                                    isSyncActionInProgress = false
+                                    refreshCloudSyncState()
+                                    viewModel.bindPersistence(context.applicationContext, preferencesLoader)
+                                    val totalUnified = maxOf(summary.unifiedRulesCount, preferencesLoader.loadUnifiedBlockRules().size)
+                                    val msg = if (summary.success) {
+                                        summary.message.ifBlank {
+                                            "Synced $totalUnified all-in-one, ${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains, ${summary.keywordsCount} keywords"
                                         }
-                                        snackbarHostState.showSnackbar(msg)
+                                    } else {
+                                        summary.message.ifBlank { "Sync offline. Cached policy active." }
                                     }
+                                    snackbarHostState.showSnackbar(msg)
                                 }
                             }
                         },
@@ -1020,26 +1037,7 @@ fun ProfileScreen(
                                 }
                             }
                         },
-                        personalCloudSyncEnabled = personalCloudSyncEnabled,
-                        onTogglePersonalCloudSync = { enabled ->
-                            if (!enabled) {
-                                runWithGlobalAntiBypass(
-                                    actionTitle = "Verify Before Pausing Cloud Sync",
-                                    actionSubtitle = "Verify active protections before disabling Personal Cloud Sync."
-                                ) {
-                                    preferencesLoader.setPersonalCloudSyncEnabled(false)
-                                    runCatching { SyncWorker.cancel(context) }
-                                    RealtimeClient.disconnectAll()
-                                    if (state.syncRulesEnabled) viewModel.toggleSyncRules()
-                                    refreshCloudSyncState()
-                                }
-                            } else {
-                                preferencesLoader.setPersonalCloudSyncEnabled(true)
-                                runCatching { SyncWorker.schedule(context) }
-                                if (!state.syncRulesEnabled) viewModel.toggleSyncRules()
-                                refreshCloudSyncState()
-                            }
-                        },
+                        onExportBackup = { showBackupScopeDialog = true },
                         smartInsightsEnabled = state.smartRecommendationsEnabled,
                         onToggleSmartInsights = {
                             val next = !state.smartRecommendationsEnabled
@@ -1053,9 +1051,7 @@ fun ProfileScreen(
                 item {
                     DataAndPrivacySection(
                         isBusy = isBackupBusy,
-                        onExportData = {
-                            exportBackupLauncher.launch(ProfileBackupManager.createBackupFileName())
-                        },
+                        onExportData = { showBackupScopeDialog = true },
                         onImportData = { startImportFlow() },
                         onPrivacyPolicy = { openUrl(context, Constants.PRIVACY_POLICY_URL) },
                         onDeleteAccount = {
@@ -1172,6 +1168,17 @@ fun ProfileScreen(
                 val callback = guarded.onAuthorized
                 pendingGuardedAction = null
                 callback()
+            }
+        )
+    }
+
+    if (showBackupScopeDialog) {
+        BackupScopeSelectionDialog(
+            onDismiss = { showBackupScopeDialog = false },
+            onSelectExportScope = { scope ->
+                showBackupScopeDialog = false
+                pendingExportScope = scope
+                exportBackupLauncher.launch(ProfileBackupManager.createBackupFileName(scope))
             }
         )
     }
@@ -1468,28 +1475,24 @@ fun ProfileScreen(
     if (showPushTargetDialog) {
         fun executePushWithTarget(target: PolicySyncManager.PushTarget) {
             showPushTargetDialog = false
-            runWithGlobalAntiBypass(
-                actionTitle = "Verify Before Pushing Rules",
-                actionSubtitle = "Verify your Global Anti-Bypass Protection before uploading encrypted rules to Sync Vault."
-            ) {
-                isSyncActionInProgress = true
-                coroutineScope.launch(Dispatchers.IO) {
-                    val ok = PolicySyncManager.pushLocalPolicyToCloud(context, target)
-                    withContext(Dispatchers.Main) {
-                        isSyncActionInProgress = false
-                        refreshCloudSyncState()
-                        snackbarHostState.showSnackbar(
-                            if (ok) {
-                                if (target == PolicySyncManager.PushTarget.DEVICE_CUSTOM) {
-                                    "Saved custom rules for this phone to Cloud Sync Hub"
-                                } else {
-                                    "Pushed rules to Shared Policy on Cloud Sync Hub"
-                                }
+            isSyncActionInProgress = true
+            coroutineScope.launch(Dispatchers.IO) {
+                val ok = PolicySyncManager.pushLocalPolicyToCloud(context, target)
+                withContext(Dispatchers.Main) {
+                    isSyncActionInProgress = false
+                    refreshCloudSyncState()
+                    viewModel.bindPersistence(context.applicationContext, preferencesLoader)
+                    snackbarHostState.showSnackbar(
+                        if (ok) {
+                            if (target == PolicySyncManager.PushTarget.DEVICE_CUSTOM) {
+                                "Saved custom rules for this phone to Cloud Sync Hub"
                             } else {
-                                "Unable to push rules. Sign in or unlock Sync Vault Passphrase first."
+                                "Pushed rules to Shared Policy on Cloud Sync Hub"
                             }
-                        )
-                    }
+                        } else {
+                            "Unable to push rules. Sign in or unlock Sync Vault Passphrase first."
+                        }
+                    )
                 }
             }
         }
@@ -1596,24 +1599,20 @@ fun ProfileScreen(
             },
             onMergeApply = {
                 showPullRemoteRulesDialog = false
-                runWithGlobalAntiBypass(
-                    actionTitle = "Verify Before Merging Remote Rules",
-                    actionSubtitle = "Verify your Global Anti-Bypass Protection before merging remote cloud rules."
-                ) {
-                    isSyncActionInProgress = true
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val summary = PolicySyncManager.syncNow(context, PolicySyncManager.ApplyMode.MERGE)
-                        withContext(Dispatchers.Main) {
-                            isSyncActionInProgress = false
-                            refreshCloudSyncState()
-                            viewModel.bindPersistence(context.applicationContext, preferencesLoader)
-                            val msg = if (summary.success) {
-                                "Merged remote rules (${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains)."
-                            } else {
-                                summary.message.ifBlank { "Unable to merge remote rules. Sign in or pair first." }
-                            }
-                            snackbarHostState.showSnackbar(msg)
+                isSyncActionInProgress = true
+                coroutineScope.launch(Dispatchers.IO) {
+                    val summary = PolicySyncManager.syncNow(context, PolicySyncManager.ApplyMode.MERGE)
+                    withContext(Dispatchers.Main) {
+                        isSyncActionInProgress = false
+                        refreshCloudSyncState()
+                        viewModel.bindPersistence(context.applicationContext, preferencesLoader)
+                        val totalUnified = maxOf(summary.unifiedRulesCount, preferencesLoader.loadUnifiedBlockRules().size)
+                        val msg = if (summary.success) {
+                            "Merged remote rules ($totalUnified all-in-one, ${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains, ${summary.keywordsCount} keywords)."
+                        } else {
+                            summary.message.ifBlank { "Unable to merge remote rules. Sign in or pair first." }
                         }
+                        snackbarHostState.showSnackbar(msg)
                     }
                 }
             }
@@ -2448,8 +2447,7 @@ private fun SyncAndPassSection(
     maxDevicesLimit: Int = PolicySyncManager.MAX_PAIRED_DEVICES,
     deviceDisplayName: String = "This Phone",
     adminPortalEnabled: Boolean = FeatureGates.isAdminPortalEnabled(),
-    personalCloudSyncEnabled: Boolean,
-    onTogglePersonalCloudSync: (Boolean) -> Unit,
+    onExportBackup: () -> Unit = {},
     smartInsightsEnabled: Boolean,
     onToggleSmartInsights: () -> Unit
 ) {
@@ -2713,6 +2711,7 @@ private fun SyncAndPassSection(
                     policyScopeLabel = policyScopeLabel,
                     pinScopeLabel = pinScopeLabel,
                     appliedPolicyVersion = appliedPolicyVersion,
+                    onExportBackup = onExportBackup,
                     maxDevicesLimit = maxDevicesLimit,
                     deviceDisplayName = deviceDisplayName,
                     adminPortalEnabled = adminPortalEnabled
@@ -2720,16 +2719,7 @@ private fun SyncAndPassSection(
 
                 SectionCardDivider()
 
-                // 5. Personal Cloud Sync (Disabled & OFF in Local / Private mode; Active Switch in Cloud Connected mode)
-                PersonalCloudSyncRow(
-                    isLocalPrivateMode = isLocalPrivateMode,
-                    personalCloudSyncEnabled = personalCloudSyncEnabled,
-                    onTogglePersonalCloudSync = onTogglePersonalCloudSync
-                )
-
-                SectionCardDivider()
-
-                // 6. Smart Focus Insights (Active On-Device Switch)
+                // 5. Smart Focus Insights (Active On-Device Switch)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3034,8 +3024,6 @@ private fun ProfileScreenDarkPreview() {
                     onOpenPullRules = {},
                     onPushLocalRules = {},
                     onRestorePreSyncSnapshot = {},
-                    personalCloudSyncEnabled = true,
-                    onTogglePersonalCloudSync = {},
                     smartInsightsEnabled = true,
                     onToggleSmartInsights = {}
                 )

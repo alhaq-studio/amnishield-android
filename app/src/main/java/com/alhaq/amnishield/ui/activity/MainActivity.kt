@@ -76,7 +76,6 @@ import com.alhaq.amnishield.utils.PermissionGuideHelper
 import com.alhaq.amnishield.utils.GoogleSignInHelper
 import com.alhaq.amnishield.utils.ThemeUtils
 import com.alhaq.amnishield.utils.UserFeedback
-import com.alhaq.amnishield.utils.ZipUtils
 import com.alhaq.amnishield.utils.BillingClientWrapper
 import com.alhaq.amnishield.premium.PremiumManager
 import com.alhaq.amnishield.permissions.PermissionsManager
@@ -84,6 +83,7 @@ import com.alhaq.amnishield.security.AccountEmailLinkPolicy
 import com.alhaq.amnishield.security.BypassProtectionChallenge
 import com.alhaq.amnishield.security.RestoreBypassProtectionResolver
 import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
+import com.alhaq.amnishield.ui.components.showUnifiedBackupDialog
 import com.alhaq.amnishield.utils.ProfileBackupManager
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -121,15 +121,18 @@ class MainActivity : AppCompatActivity() {
     private val drawerUiState = mutableStateOf(DrawerDraftUiState())
 
     private val isGoogleSignedInState = mutableStateOf(false)
-    private var pendingRestoreChallenges by mutableStateOf<List<BypassProtectionChallenge>?>(null)
+    private var appliedXmlThemeResId: Int = 0
+    private var appliedAppTheme: AppTheme? = null
+    private var pendingExportScope: ProfileBackupManager.BackupScope = ProfileBackupManager.BackupScope.ALL
 
     private val backupExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@registerForActivityResult
+        val scopeToExport = pendingExportScope
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                ProfileBackupManager.exportBackupToUri(applicationContext, uri)
+                ProfileBackupManager.exportBackupToUri(applicationContext, uri, scopeToExport)
             }
             if (result.isSuccess) {
                 Toast.makeText(this@MainActivity, "Backup exported successfully.", Toast.LENGTH_LONG).show()
@@ -315,8 +318,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var addAutoFocusHoursActivity: ActivityResultLauncher<Intent>
 
-    private lateinit var directoryPicker: ActivityResultLauncher<Intent>
-
     private lateinit var deviceCredentialLauncher: ActivityResultLauncher<Intent>
 
 
@@ -467,24 +468,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBackupRestoreDialog() {
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Backup & Restore")
-            .setMessage("Export a JSON backup of your profile and rules, or import an existing backup.")
-            .setPositiveButton("Export Backup") { _, _ ->
-                backupExportLauncher.launch(ProfileBackupManager.createBackupFileName())
-            }
-            .setNegativeButton("Import Backup") { _, _ ->
+        showUnifiedBackupDialog(
+            activity = this,
+            includeImportOption = true,
+            onSelectExportScope = { scope ->
+                pendingExportScope = scope
+                backupExportLauncher.launch(ProfileBackupManager.createBackupFileName(scope))
+            },
+            onSelectImport = {
                 val requiredChallenges = RestoreBypassProtectionResolver.resolveRequiredChallenges(this)
-                if (requiredChallenges.isNotEmpty()) {
-                    pendingRestoreChallenges = requiredChallenges
-                } else {
+                runWithGlobalAntiBypass(
+                    actionTitle = "Verify Before Restoring Backup",
+                    actionSubtitle = "Verify your active bypass protections before restoring backup data.",
+                    explicitChallenges = requiredChallenges
+                ) {
                     restoreFileLauncher.launch(
                         arrayOf("application/json", "application/zip", "text/plain", "*/*")
                     )
                 }
             }
-            .setNeutralButton("Cancel", null)
-            .show()
+        )
     }
 
     fun mountAdaptiveComposeShell() {
@@ -503,6 +506,7 @@ class MainActivity : AppCompatActivity() {
                     isGoogleSignedIn = isGoogleSignedIn,
                     onGoogleSignIn = { signInWithGoogle() },
                     onGoogleSignOut = { signOut() },
+                    onVerifiedSignOut = { confirmAndPerformSignOut() },
                     onOpenAccessibilitySettings = {
                         if (com.alhaq.amnishield.utils.AccessibilityUtils.isAccessibilityServiceEnabled(
                                 this@MainActivity,
@@ -572,18 +576,6 @@ class MainActivity : AppCompatActivity() {
                         }
                     )
                 }
-                pendingRestoreChallenges?.let { activeChallenges ->
-                    RestoreBypassChallengeDialog(
-                        challenges = activeChallenges,
-                        onDismiss = { pendingRestoreChallenges = null },
-                        onAllChallengesPassed = {
-                            pendingRestoreChallenges = null
-                            restoreFileLauncher.launch(
-                                arrayOf("application/json", "application/zip", "text/plain", "*/*")
-                            )
-                        }
-                    )
-                }
             }
         }
     }
@@ -591,6 +583,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
             ThemeUtils.applyTheme(this)
+            appliedXmlThemeResId = ThemeUtils.resolveTheme(this)
+            appliedAppTheme = ThemeUtils.resolveAppTheme(this)
         } catch (e: Throwable) {
             android.util.Log.e("MainActivity", "ThemeUtils.applyTheme failed", e)
         }
@@ -1083,6 +1077,15 @@ class MainActivity : AppCompatActivity() {
     
     override fun onResume() {
         super.onResume()
+        val desiredTheme = ThemeUtils.resolveTheme(this)
+        val desiredAppTheme = ThemeUtils.resolveAppTheme(this)
+        if ((appliedXmlThemeResId != 0 && desiredTheme != appliedXmlThemeResId) ||
+            (appliedAppTheme != null && desiredAppTheme != appliedAppTheme)
+        ) {
+            adaptiveViewModel.updateTheme(desiredAppTheme)
+            recreate()
+            return
+        }
         getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
             .edit()
             .putLong("last_app_open_time", System.currentTimeMillis())
@@ -1217,15 +1220,6 @@ class MainActivity : AppCompatActivity() {
             registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ ->
                 sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
             }
-        // Register the directory picker
-        directoryPicker = ZipUtils.registerDirectoryPicker(this) { directoryUri ->
-            // Create the zip file in the selected directory
-            val filename = ZipUtils.createZipFileName()
-            val zipUri = createFileInDirectory(directoryUri, filename)
-            zipUri?.let {
-                ZipUtils.zipSharedPreferencesToUri(this, it)
-            }
-        }
     }
 
     // OLD: setupClickListeners removed - UI moved to fragments
@@ -1422,7 +1416,7 @@ class MainActivity : AppCompatActivity() {
             openUrl(Constants.PRIVACY_POLICY_URL)
         }
         binding.btnBackup.setOnClickListener {
-            ZipUtils.showDirectoryPicker(directoryPicker)
+            showBackupRestoreDialog()
         }
         binding.helpReelBlocker.setOnClickListener {
             MaterialAlertDialogBuilder(this)
@@ -1430,10 +1424,6 @@ class MainActivity : AppCompatActivity() {
                 .setMessage(getString(R.string.this_option_has_the_ability_to_block_youtube_shorts_and_instagram_reels_while_allowing_access_to_other_app_features))
                 .setPositiveButton(getString(R.string.ok), null)
                 .show()
-        }
-
-        binding.btnBackup.setOnClickListener {
-            ZipUtils.showDirectoryPicker(directoryPicker)
         }
         binding.btnShareErrors.setOnClickListener {
             shareCrashLog(this)
@@ -1860,15 +1850,6 @@ class MainActivity : AppCompatActivity() {
         }
 
     }
-    private fun createFileInDirectory(directoryUri: Uri, filename: String): Uri? {
-        return try {
-            val docTree = DocumentFile.fromTreeUri(this, directoryUri)
-            docTree?.createFile("application/zip", filename)?.uri
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
-    }
 
     data class WarningData(
         val message: String = "You can setup a custom message to appear here!",
@@ -1966,20 +1947,29 @@ class MainActivity : AppCompatActivity() {
         drawerLayout.addDrawerListener(drawerToggle)
         drawerToggle.syncState()
         drawerToggle.drawerArrowDrawable.color =
-            ContextCompat.getColor(this, R.color.md_theme_onSurface)
+            com.google.android.material.color.MaterialColors.getColor(
+                binding.toolbar,
+                com.google.android.material.R.attr.colorOnSurface
+            )
 
         val account = if (::googleSignInHelper.isInitialized) {
             runCatching { googleSignInHelper.getLastSignedInAccount() }.getOrNull()
         } else null
         updateNavigationHeader(account)
 
+        adaptiveViewModel.updateTheme(ThemeUtils.resolveAppTheme(this))
         binding.navComposeDrawer.setViewCompositionStrategy(
             ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
         )
         binding.navComposeDrawer.setContent {
             val adaptiveState by adaptiveViewModel.state.collectAsState()
             val currentDrawerState by drawerUiState
-            AmniShieldTheme(appTheme = adaptiveState.currentTheme) {
+            val resolvedDrawerTheme = if (adaptiveState.currentTheme == AppTheme.SYSTEM_DEFAULT) {
+                ThemeUtils.resolveAppTheme(this@MainActivity)
+            } else {
+                adaptiveState.currentTheme
+            }
+            AmniShieldTheme(appTheme = resolvedDrawerTheme) {
                 AmniShieldFloatingDrawerSheet(
                     uiState = currentDrawerState,
                     onSelectDestination = { destId ->
@@ -2243,7 +2233,58 @@ class MainActivity : AppCompatActivity() {
         googleSignInLauncher.launch(signInIntent)
     }
     
+    private fun runWithGlobalAntiBypass(
+        actionTitle: String,
+        actionSubtitle: String,
+        explicitChallenges: List<BypassProtectionChallenge>? = null,
+        onAllowed: () -> Unit
+    ) {
+        lifecycleScope.launch {
+            val challenges = explicitChallenges ?: withContext(Dispatchers.IO) {
+                AccountEmailLinkPolicy.resolveGlobalSyncChallenges(this@MainActivity)
+            }
+            if (challenges.isEmpty()) {
+                onAllowed()
+                return@launch
+            }
+            val dialog = android.app.Dialog(this@MainActivity, android.R.style.Theme_Translucent_NoTitleBar)
+            dialog.window?.let { window ->
+                window.decorView.setViewTreeLifecycleOwner(this@MainActivity)
+                window.decorView.setViewTreeViewModelStoreOwner(this@MainActivity)
+                window.decorView.setViewTreeSavedStateRegistryOwner(this@MainActivity)
+            }
+            val composeView = androidx.compose.ui.platform.ComposeView(this@MainActivity).apply {
+                setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    AmniShieldTheme(appTheme = ThemeUtils.resolveAppTheme(this@MainActivity)) {
+                        RestoreBypassChallengeDialog(
+                            challenges = challenges,
+                            actionTitle = actionTitle,
+                            actionSubtitle = actionSubtitle,
+                            onDismiss = { dialog.dismiss() },
+                            onAllChallengesPassed = {
+                                dialog.dismiss()
+                                onAllowed()
+                            }
+                        )
+                    }
+                }
+            }
+            dialog.setContentView(composeView)
+            dialog.show()
+        }
+    }
+
     private fun signOut() {
+        runWithGlobalAntiBypass(
+            actionTitle = "Verify Before Signing Out",
+            actionSubtitle = "Verify your active bypass protections before signing out of your cloud account."
+        ) {
+            confirmAndPerformSignOut()
+        }
+    }
+
+    private fun confirmAndPerformSignOut() {
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.sign_out))
             .setMessage(getString(R.string.sign_out_confirmation))

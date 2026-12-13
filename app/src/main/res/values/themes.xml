@@ -75,7 +75,7 @@
          deep indigo/purple gradient instead of falling back to default light
          tones. Surfaces are translucent dark layers (not fully transparent) so
          text always has a contrast cushion above the gradient. -->
-    <style name="Theme.AmniShield.Gradient" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.AmniShield.Gradient" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowBackground">@drawable/gradient_background</item>
 
         <!-- Primary / Secondary / Tertiary -->
@@ -281,7 +281,7 @@
     </style>
 
     <!-- Emerald Theme (flat light, high readability) -->
-    <style name="Theme.AmniShield.Emerald" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.AmniShield.Emerald" parent="Theme.Material3.Light.NoActionBar">
         <item name="colorPrimary">@color/emerald_primary</item>
         <item name="colorOnPrimary">@color/emerald_onPrimary</item>
         <item name="colorPrimaryContainer">@color/emerald_primaryContainer</item>
@@ -341,7 +341,7 @@
     </style>
 
     <!-- Sunset Glow Theme -->
-    <style name="Theme.AmniShield.Sunset" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.AmniShield.Sunset" parent="Theme.Material3.Light.NoActionBar">
         <item name="colorPrimary">@color/sunset_primary</item>
         <item name="colorOnPrimary">@color/sunset_onPrimary</item>
         <item name="colorPrimaryContainer">@color/sunset_primaryContainer</item>
@@ -401,7 +401,7 @@
     </style>
 
     <!-- Purple Gradient Theme -->
-    <style name="Theme.AmniShield.Purple" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.AmniShield.Purple" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowBackground">@drawable/gradient_background_purple</item>
         <item name="colorPrimary">@color/purple_primary</item>
         <item name="colorOnPrimary">@color/purple_onPrimary</item>

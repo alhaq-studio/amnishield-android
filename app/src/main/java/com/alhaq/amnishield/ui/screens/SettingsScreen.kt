@@ -34,22 +34,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alhaq.amnishield.security.AccountEmailLinkPolicy
 import com.alhaq.amnishield.security.BypassProtectionChallenge
 import com.alhaq.amnishield.ui.state.AmniShieldState
 import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 import com.alhaq.amnishield.ui.state.AppTheme
 import com.alhaq.amnishield.ui.components.AmniShieldToggleButton
-import com.alhaq.amnishield.ui.components.PullRemoteRulesWarningDialog
-import com.alhaq.amnishield.ui.components.PushLocalRulesTargetDialog
 import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
 import com.alhaq.amnishield.ui.components.bounceClick
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +57,6 @@ fun SettingsScreen(
     onAbout: () -> Unit,
     onLanguage: () -> Unit,
     onSignOut: () -> Unit,
-    onToggleWebFilter: (Boolean) -> Unit,
     onToggleUsageLimit: (Boolean) -> Unit,
     onToggleAppUsageTracking: (Boolean) -> Unit = {},
     onToggleWebsiteUsageTracking: (Boolean) -> Unit = {},
@@ -76,32 +67,12 @@ fun SettingsScreen(
     onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val coroutineScope = rememberCoroutineScope()
     val preferencesLoader = remember { com.alhaq.amnishield.utils.SavedPreferencesLoader(context.applicationContext) }
     val isFounderThemeUnlocked = remember { preferencesLoader.isFounderThemeUnlocked() }
     var showPinCooldownDialog by remember { mutableStateOf(false) }
     var showEmergencyCooldownDialog by remember { mutableStateOf(false) }
-    var showPullRemoteRulesDialog by remember { mutableStateOf(false) }
-    var showPushTargetDialog by remember { mutableStateOf(false) }
-    var isSyncActionInProgress by remember { mutableStateOf(false) }
-    var isStandaloneMode by remember { mutableStateOf(preferencesLoader.isStandaloneMode()) }
-    var lastSyncTimestamp by remember { mutableLongStateOf(preferencesLoader.getLastPolicySyncTimestamp()) }
-    var hasPreSyncBackup by remember { mutableStateOf(preferencesLoader.hasPreSyncRuleSnapshot()) }
     var pendingSyncChallenges by remember { mutableStateOf<List<BypassProtectionChallenge>?>(null) }
     var pendingProtectedSyncAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    DisposableEffect(lifecycleOwner, preferencesLoader) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                isStandaloneMode = preferencesLoader.isStandaloneMode()
-                lastSyncTimestamp = preferencesLoader.getLastPolicySyncTimestamp()
-                hasPreSyncBackup = preferencesLoader.hasPreSyncRuleSnapshot()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 
     fun runWithGlobalBypassProtection(action: () -> Unit) {
         val challenges = AccountEmailLinkPolicy.resolveGlobalSyncChallenges(context)
@@ -110,15 +81,6 @@ fun SettingsScreen(
             pendingSyncChallenges = challenges
         } else {
             action()
-        }
-    }
-
-    val formattedLastSynced = remember(lastSyncTimestamp) {
-        if (lastSyncTimestamp > 0L) {
-            java.text.SimpleDateFormat("MMM d, yyyy · HH:mm", java.util.Locale.getDefault())
-                .format(java.util.Date(lastSyncTimestamp))
-        } else {
-            "Never synced"
         }
     }
 
@@ -134,61 +96,6 @@ fun SettingsScreen(
                 pendingSyncChallenges = null
                 pendingProtectedSyncAction = null
                 action?.invoke()
-            }
-        )
-    }
-
-    if (showPullRemoteRulesDialog) {
-        PullRemoteRulesWarningDialog(
-            isBusy = isSyncActionInProgress,
-            onDismiss = { showPullRemoteRulesDialog = false },
-            onForceApply = {
-                showPullRemoteRulesDialog = false
-                runWithGlobalBypassProtection {
-                    isSyncActionInProgress = true
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val summary = com.alhaq.amnishield.data.sync.PolicySyncManager.forcePullAndApply(
-                            context,
-                            com.alhaq.amnishield.data.sync.PolicySyncManager.ApplyMode.FORCE_REPLACE
-                        )
-                        withContext(Dispatchers.Main) {
-                            isSyncActionInProgress = false
-                            lastSyncTimestamp = preferencesLoader.getLastPolicySyncTimestamp()
-                            hasPreSyncBackup = preferencesLoader.hasPreSyncRuleSnapshot()
-                            viewModel.bindPersistence(context.applicationContext, preferencesLoader)
-                            val msg = if (summary.success) {
-                                "Force Applied remote rules: ${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains, ${summary.keywordsCount} keywords, ${summary.unifiedRulesCount} all-in-one, ${summary.launchLimitsCount} limits (pre-sync backup saved)."
-                            } else {
-                                summary.message.ifBlank { "Unable to pull remote rules. Ensure device is paired or signed in." }
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            },
-            onMergeApply = {
-                showPullRemoteRulesDialog = false
-                runWithGlobalBypassProtection {
-                    isSyncActionInProgress = true
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val summary = com.alhaq.amnishield.data.sync.PolicySyncManager.syncNow(
-                            context,
-                            com.alhaq.amnishield.data.sync.PolicySyncManager.ApplyMode.MERGE
-                        )
-                        withContext(Dispatchers.Main) {
-                            isSyncActionInProgress = false
-                            lastSyncTimestamp = preferencesLoader.getLastPolicySyncTimestamp()
-                            hasPreSyncBackup = preferencesLoader.hasPreSyncRuleSnapshot()
-                            viewModel.bindPersistence(context.applicationContext, preferencesLoader)
-                            val msg = if (summary.success) {
-                                "Merged remote rules: ${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains, ${summary.keywordsCount} keywords, ${summary.launchLimitsCount} limits."
-                            } else {
-                                summary.message.ifBlank { "Unable to merge remote rules. Ensure device is paired or signed in." }
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
             }
         )
     }
@@ -216,39 +123,6 @@ fun SettingsScreen(
                 showEmergencyCooldownDialog = false
                 onUpdateEmergencyCooldown(mins)
             }
-        )
-    }
-
-    if (showPushTargetDialog) {
-        val executePush: (com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget) -> Unit = { target ->
-            runWithGlobalBypassProtection {
-                showPushTargetDialog = false
-                if (!isSyncActionInProgress) {
-                    isSyncActionInProgress = true
-                    coroutineScope.launch {
-                        val ok = com.alhaq.amnishield.data.sync.PolicySyncManager.pushLocalPolicyToCloud(context, target)
-                        lastSyncTimestamp = preferencesLoader.getLastPolicySyncTimestamp()
-                        isSyncActionInProgress = false
-                        val msg = if (ok) {
-                            if (target == com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget.DEVICE_CUSTOM) {
-                                "Encrypted & pushed custom rules for this device."
-                            } else {
-                                "Encrypted & pushed local rules to Shared Cloud Policy."
-                            }
-                        } else {
-                            "Could not push rules. Verify you are signed in and Sync Vault is unlocked."
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-        }
-        PushLocalRulesTargetDialog(
-            isConsoleManaged = preferencesLoader.isConsoleManaged(),
-            isBusy = isSyncActionInProgress,
-            onPushShared = { executePush(com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget.SHARED_GLOBAL) },
-            onPushCustomDevice = { executePush(com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget.DEVICE_CUSTOM) },
-            onDismiss = { if (!isSyncActionInProgress) showPushTargetDialog = false }
         )
     }
 
@@ -392,94 +266,11 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                         )
 
-                        SettingsNavigationRow(
-                            icon = if (isStandaloneMode) Icons.Outlined.CloudOff else Icons.Outlined.CloudDone,
-                            title = "Profile Mode & Cloud Sync",
-                            subtitle = if (isStandaloneMode) {
-                                "Local / Private (100% offline) · Tap to change in Profile"
-                            } else {
-                                "Cloud Connected · Manage Sync Hub & devices in Profile"
-                            },
-                            testTag = "settings_profile_mode_row",
-                            onClick = onNavigateToProfile
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-
-                        SettingsNavigationRow(
-                            icon = Icons.Outlined.CloudDownload,
-                            title = "Pull / Force Apply Remote Rules",
-                            subtitle = if (isStandaloneMode) {
-                                "Disabled in Local / Private mode"
-                            } else {
-                                "Fetch latest schedules, apps, websites & keywords · Last synced: $formattedLastSynced"
-                            },
-                            enabled = !isStandaloneMode,
-                            testTag = "settings_pull_remote_rules_row",
-                            onClick = { showPullRemoteRulesDialog = true }
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-
-                        SettingsNavigationRow(
-                            icon = Icons.Outlined.CloudUpload,
-                            title = "Push Current Rules to Cloud",
-                            subtitle = if (isStandaloneMode) {
-                                "Disabled in Local / Private mode"
-                            } else {
-                                "Upload active local blocklists, schedules & limits to cloud policy"
-                            },
-                            enabled = !isStandaloneMode,
-                            testTag = "settings_push_local_rules_row",
-                            onClick = {
-                                if (!isSyncActionInProgress) {
-                                    showPushTargetDialog = true
-                                }
-                            }
-                        )
-
-                        if (hasPreSyncBackup) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            )
-
-                            SettingsNavigationRow(
-                                icon = Icons.Outlined.Restore,
-                                title = "Restore Pre-Sync Local Backup",
-                                subtitle = "Revert rules to the snapshot saved before Force Apply",
-                                testTag = "settings_restore_presync_row",
-                                onClick = {
-                                    runWithGlobalBypassProtection {
-                                        val restored = preferencesLoader.restorePreSyncRuleSnapshot()
-                                        if (restored) {
-                                            viewModel.bindPersistence(context.applicationContext, preferencesLoader)
-                                            hasPreSyncBackup = preferencesLoader.hasPreSyncRuleSnapshot()
-                                            Toast.makeText(context, "Restored pre-sync local rule backup.", Toast.LENGTH_LONG).show()
-                                        } else {
-                                            Toast.makeText(context, "Could not restore pre-sync local backup.", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
-                            )
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-
                         // Integrated Sign Out Action
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .bounceClick { onSignOut() }
+                                .bounceClick { runWithGlobalBypassProtection { onSignOut() } }
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -793,20 +584,6 @@ fun SettingsScreen(
                             title = "Reels & Shorts Tracker",
                             checked = state.isReelsTrackingEnabled,
                             onCheckedChange = { onToggleReelsTracking(it) }
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-
-                        // Feature Toggle: Web Filter Engine
-                        SettingsToggleRow(
-                            icon = Icons.Default.FilterAlt,
-                            title = "Web Filter & Protection",
-                            subtitle = if (state.isWebFilterEnabled) "Active • Web filtering engine running" else "Suspended • Web filtering paused",
-                            checked = state.isWebFilterEnabled,
-                            onCheckedChange = { onToggleWebFilter(it) }
                         )
                     }
                 }
