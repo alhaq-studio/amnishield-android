@@ -24,6 +24,33 @@ class BillingClientWrapper(context: Context) : PurchasesUpdatedListener {
 
     companion object {
         private const val TAG = "BillingClientWrapper"
+
+        internal fun resolveFormattedPrice(details: ProductDetails): String {
+            details.oneTimePurchaseOfferDetails?.formattedPrice
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+            val offers = details.subscriptionOfferDetails.orEmpty().map { offer ->
+                offer.offerId to offer.pricingPhases.pricingPhaseList.map { phase ->
+                    phase.priceAmountMicros to phase.formattedPrice
+                }
+            }
+            return selectBestRecurringPrice(offers)
+        }
+
+        internal fun selectBestRecurringPrice(
+            offers: List<Pair<String?, List<Pair<Long, String>>>>
+        ): String {
+            val prioritizedOffers = offers.sortedBy { if (it.first == null) 0 else 1 }
+            for ((_, phases) in prioritizedOffers) {
+                val paidPhase = phases.lastOrNull { (micros, formatted) ->
+                    micros > 0L && formatted.isNotBlank()
+                }
+                if (paidPhase != null) {
+                    return paidPhase.second
+                }
+            }
+            return ""
+        }
     }
 
     fun startConnection(onConnected: () -> Unit) {
@@ -92,10 +119,7 @@ class BillingClientWrapper(context: Context) : PurchasesUpdatedListener {
                     val productDetailsList = queryResult.productDetailsList
                     val mapped = productDetailsList.map { details ->
                         cachedProductDetails[details.productId] = details
-                        val price = details.oneTimePurchaseOfferDetails?.formattedPrice
-                            ?: details.subscriptionOfferDetails?.firstOrNull()?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
-                            ?: ""
-                        AmniShieldProductDetails(details.productId, price)
+                        AmniShieldProductDetails(details.productId, resolveFormattedPrice(details))
                     }
                     synchronized(results) { results.addAll(mapped) }
                 } else {
@@ -112,10 +136,7 @@ class BillingClientWrapper(context: Context) : PurchasesUpdatedListener {
                     val productDetailsList = queryResult.productDetailsList
                     val mapped = productDetailsList.map { details ->
                         cachedProductDetails[details.productId] = details
-                        val price = details.oneTimePurchaseOfferDetails?.formattedPrice
-                            ?: details.subscriptionOfferDetails?.firstOrNull()?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
-                            ?: ""
-                        AmniShieldProductDetails(details.productId, price)
+                        AmniShieldProductDetails(details.productId, resolveFormattedPrice(details))
                     }
                     synchronized(results) { results.addAll(mapped) }
                 } else {

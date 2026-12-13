@@ -389,7 +389,7 @@ class SyncEndToEndIntegrationAndSystemTest {
         val pushed = rest.pushUserCloudPolicy(sessionA, ksA.deviceId, "Pixel 9 Pro", exportedA, dekBytes)
         assertTrue(pushed)
 
-        val storedSyncRow = syncRecordsStore["${sessionA.userId}:policy_v2:default"]
+        val storedSyncRow = syncRecordsStore["${sessionA.userId}:policy_v2:global"]
         assertNotNull("Encrypted sync_records entry must be stored", storedSyncRow)
         val rawCipher = storedSyncRow!!.get("ciphertext").asString
         assertTrue("Wire ciphertext must use v1 AES-GCM envelope", SyncCryptoEngine.isEncryptedEnvelope(rawCipher))

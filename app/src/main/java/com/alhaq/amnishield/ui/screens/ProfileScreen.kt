@@ -77,11 +77,13 @@ import com.alhaq.amnishield.security.RestoreBypassProtectionResolver
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.ui.components.AMNISHIELD_SYNC_HUB_URL
 import com.alhaq.amnishield.ui.components.AccountDeletionGuardDialog
+import com.alhaq.amnishield.ui.components.CloudAccountSignInDialog
 import com.alhaq.amnishield.ui.components.EmailChangeVerificationDialog
 import com.alhaq.amnishield.ui.components.PairingPinDialog
 import com.alhaq.amnishield.ui.components.PersonalCloudSyncRow
 import com.alhaq.amnishield.ui.components.ProfileModeSelectorRow
 import com.alhaq.amnishield.ui.components.PullRemoteRulesWarningDialog
+import com.alhaq.amnishield.ui.components.PushLocalRulesTargetDialog
 import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
 import com.alhaq.amnishield.ui.components.SyncHubSectionRow
 import com.alhaq.amnishield.ui.components.VaultPassphraseDialog
@@ -92,6 +94,7 @@ import com.alhaq.amnishield.ui.theme.AmniShieldTheme
 import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 import com.alhaq.amnishield.utils.GuardianStatsEngine
 import com.alhaq.amnishield.utils.ProfileBackupManager
+import com.alhaq.amnishield.utils.FeatureGates
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -194,12 +197,23 @@ fun ProfileScreen(
         )
     }
     var isConsoleManaged by remember { mutableStateOf(preferencesLoader.isConsoleManaged()) }
+    var isDeveloperAdmin by remember { mutableStateOf(preferencesLoader.isDeveloperAdmin()) }
+    val adminPortalEnabled = FeatureGates.isAdminPortalEnabled(isDeveloperAdmin)
     var pairedDeviceId by remember { mutableStateOf(preferencesLoader.getPairedDeviceId()) }
     var isVaultUnlocked by remember {
         mutableStateOf(
             runCatching { !SecureKeyStore(context.applicationContext).dekB64.isNullOrBlank() }.getOrDefault(false)
         )
     }
+    var hasCloudSession by remember {
+        mutableStateOf(
+            runCatching {
+                val keys = SecureKeyStore(context.applicationContext)
+                !keys.accessToken.isNullOrBlank() || !keys.refreshToken.isNullOrBlank()
+            }.getOrDefault(false)
+        )
+    }
+    var showCloudSignInDialog by remember { mutableStateOf(false) }
     var lastSyncTimestamp by remember { mutableLongStateOf(preferencesLoader.getLastPolicySyncTimestamp()) }
     var hasPreSyncBackup by remember { mutableStateOf(preferencesLoader.hasPreSyncRuleSnapshot()) }
     var preSyncBackupTimestamp by remember { mutableLongStateOf(preferencesLoader.getPreSyncRuleSnapshotTimestamp()) }
@@ -211,9 +225,15 @@ fun ProfileScreen(
     var pairingStatusMsg by remember { mutableStateOf<String?>(null) }
     var isPairingSuccess by remember { mutableStateOf(false) }
     var showPullRemoteRulesDialog by remember { mutableStateOf(false) }
+    var showPushTargetDialog by remember { mutableStateOf(false) }
     var showVaultPassphraseDialog by remember { mutableStateOf(false) }
     var isVaultUnlocking by remember { mutableStateOf(false) }
     var vaultErrorMsg by remember { mutableStateOf<String?>(null) }
+    var cloudPolicyScopeLabel by remember { mutableStateOf("Shared") }
+    var cloudPinScopeLabel by remember { mutableStateOf("None") }
+    var cloudAppliedPolicyVersion by remember { mutableLongStateOf(0L) }
+    var cloudMaxDevices by remember { mutableIntStateOf(PolicySyncManager.MAX_PAIRED_DEVICES) }
+    var cloudDeviceDisplayName by remember { mutableStateOf("This Phone") }
 
     // Copy App ID feedback
     val shortAppId = remember(preferencesLoader) { preferencesLoader.getShortAppId() }
@@ -229,6 +249,7 @@ fun ProfileScreen(
         isLocalPrivateMode = preferencesLoader.isStandaloneMode()
         personalCloudSyncEnabled = preferencesLoader.isPersonalCloudSyncEnabled()
         isConsoleManaged = preferencesLoader.isConsoleManaged()
+        isDeveloperAdmin = preferencesLoader.isDeveloperAdmin()
         pairedDeviceId = preferencesLoader.getPairedDeviceId()
         isPairedWithConsole = isConsoleManaged ||
             !pairedDeviceId.isNullOrBlank() ||
@@ -237,9 +258,35 @@ fun ProfileScreen(
         isVaultUnlocked = runCatching {
             !SecureKeyStore(context.applicationContext).dekB64.isNullOrBlank()
         }.getOrDefault(false)
+        hasCloudSession = runCatching {
+            val keys = SecureKeyStore(context.applicationContext)
+            !keys.accessToken.isNullOrBlank() || !keys.refreshToken.isNullOrBlank()
+        }.getOrDefault(false)
         lastSyncTimestamp = preferencesLoader.getLastPolicySyncTimestamp()
         hasPreSyncBackup = preferencesLoader.hasPreSyncRuleSnapshot()
         preSyncBackupTimestamp = preferencesLoader.getPreSyncRuleSnapshotTimestamp()
+        val syncPrefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        val rawScope = syncPrefs.getString("cloud_policy_scope", "global") ?: "global"
+        cloudPolicyScopeLabel = when (rawScope) {
+            "custom" -> "Custom"
+            "profile" -> "Profile"
+            else -> "Shared"
+        }
+        val rawPinScope = syncPrefs.getString("cloud_pin_scope", "none") ?: "none"
+        cloudPinScopeLabel = when (rawPinScope) {
+            "shared" -> "Shared PIN"
+            "device" -> "Device PIN"
+            else -> "None"
+        }
+        cloudAppliedPolicyVersion = syncPrefs.getLong("cloud_applied_policy_version", 0L)
+        cloudMaxDevices = syncPrefs.getInt(
+            "cloud_max_devices",
+            PolicySyncManager.getMaxDevicesForPlan(isPremiumActive)
+        )
+        cloudDeviceDisplayName = runCatching { preferencesLoader.getDeviceLabel() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: pairedDeviceId?.take(12)
+            ?: "This Phone"
         if (isLocalPrivateMode) {
             isSyncHubExpanded = false
         }
@@ -255,8 +302,9 @@ fun ProfileScreen(
         }
     }
 
-    val formattedLastSynced = remember(lastSyncTimestamp) {
-        if (lastSyncTimestamp > 0L) {
+    val formattedLastSynced = remember(lastSyncTimestamp, hasCloudSession, cloudAppliedPolicyVersion, isPairedWithConsole) {
+        val hasRealSync = lastSyncTimestamp > 0L && (hasCloudSession || cloudAppliedPolicyVersion > 0L || isPairedWithConsole)
+        if (hasRealSync) {
             SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault()).format(Date(lastSyncTimestamp))
         } else {
             "Never synced"
@@ -294,6 +342,10 @@ fun ProfileScreen(
         hasActivePaidSubscription = premiumManager.hasActivePaidSubscription()
         savedVerifiedEmail = preferencesLoader.getProfileEmail()
         isCurrentEmailVerified = preferencesLoader.isProfileEmailVerified(savedVerifiedEmail)
+        refreshCloudSyncState()
+    }
+
+    LaunchedEffect(isGoogleSignedIn, state.userEmail, savedVerifiedEmail) {
         refreshCloudSyncState()
     }
 
@@ -412,7 +464,13 @@ fun ProfileScreen(
     fun launchQrScanner() {
         val options = ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("Align QR code from app.amnishield.com inside the frame")
+            setPrompt(
+                if (adminPortalEnabled) {
+                    "Align QR code from app.amnishield.com inside the frame"
+                } else {
+                    "Align pairing QR code from your other AmniShield device inside the frame"
+                }
+            )
             setBeepEnabled(true)
             setBarcodeImageEnabled(false)
             setOrientationLocked(true)
@@ -891,6 +949,14 @@ fun ProfileScreen(
                             vaultErrorMsg = null
                             showVaultPassphraseDialog = true
                         },
+                        hasCloudSession = hasCloudSession,
+                        onOpenCloudSignInDialog = { showCloudSignInDialog = true },
+                        policyScopeLabel = cloudPolicyScopeLabel,
+                        pinScopeLabel = cloudPinScopeLabel,
+                        appliedPolicyVersion = cloudAppliedPolicyVersion,
+                        maxDevicesLimit = cloudMaxDevices,
+                        deviceDisplayName = cloudDeviceDisplayName,
+                        adminPortalEnabled = adminPortalEnabled,
                         onScanQr = { launchQrScanner() },
                         onEnterPin = {
                             pairingPinInput = ""
@@ -937,25 +1003,7 @@ fun ProfileScreen(
                             }
                         },
                         onOpenPullRules = { showPullRemoteRulesDialog = true },
-                        onPushLocalRules = {
-                            runWithGlobalAntiBypass(
-                                actionTitle = "Verify Before Pushing Rules",
-                                actionSubtitle = "Verify your Global Anti-Bypass Protection before uploading local rules to Cloud."
-                            ) {
-                                isSyncActionInProgress = true
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    val ok = PolicySyncManager.pushLocalPolicyToCloud(context)
-                                    withContext(Dispatchers.Main) {
-                                        isSyncActionInProgress = false
-                                        refreshCloudSyncState()
-                                        snackbarHostState.showSnackbar(
-                                            if (ok) "Local rules pushed to Cloud Sync Hub"
-                                            else "Unable to push rules. Sign in or unlock E2EE vault first."
-                                        )
-                                    }
-                                }
-                            }
-                        },
+                        onPushLocalRules = { showPushTargetDialog = true },
                         onRestorePreSyncSnapshot = {
                             runWithGlobalAntiBypass(
                                 actionTitle = "Verify Before Restoring Snapshot",
@@ -1411,16 +1459,59 @@ fun ProfileScreen(
                     claimPairingPinNow(pairingPinInput)
                 }
             },
-            onDismiss = { showPairingDialog = false }
+            onDismiss = { showPairingDialog = false },
+            adminPortalEnabled = adminPortalEnabled
         )
     }
 
     // E2EE SYNC VAULT PASSPHRASE DIALOG
+    if (showPushTargetDialog) {
+        fun executePushWithTarget(target: PolicySyncManager.PushTarget) {
+            showPushTargetDialog = false
+            runWithGlobalAntiBypass(
+                actionTitle = "Verify Before Pushing Rules",
+                actionSubtitle = "Verify your Global Anti-Bypass Protection before uploading encrypted rules to Sync Vault."
+            ) {
+                isSyncActionInProgress = true
+                coroutineScope.launch(Dispatchers.IO) {
+                    val ok = PolicySyncManager.pushLocalPolicyToCloud(context, target)
+                    withContext(Dispatchers.Main) {
+                        isSyncActionInProgress = false
+                        refreshCloudSyncState()
+                        snackbarHostState.showSnackbar(
+                            if (ok) {
+                                if (target == PolicySyncManager.PushTarget.DEVICE_CUSTOM) {
+                                    "Saved custom rules for this phone to Cloud Sync Hub"
+                                } else {
+                                    "Pushed rules to Shared Policy on Cloud Sync Hub"
+                                }
+                            } else {
+                                "Unable to push rules. Sign in or unlock Sync Vault Passphrase first."
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        PushLocalRulesTargetDialog(
+            isConsoleManaged = isConsoleManaged,
+            isBusy = isSyncActionInProgress,
+            onPushShared = { executePushWithTarget(PolicySyncManager.PushTarget.SHARED_GLOBAL) },
+            onPushCustomDevice = { executePushWithTarget(PolicySyncManager.PushTarget.DEVICE_CUSTOM) },
+            onDismiss = { showPushTargetDialog = false }
+        )
+    }
+
     if (showVaultPassphraseDialog) {
         VaultPassphraseDialog(
             isVaultUnlocked = isVaultUnlocked,
             isBusy = isVaultUnlocking,
             errorMessage = vaultErrorMsg,
+            hasCloudSession = hasCloudSession,
+            onOpenSignIn = {
+                showVaultPassphraseDialog = false
+                showCloudSignInDialog = true
+            },
             onUnlock = { passphrase ->
                 isVaultUnlocking = true
                 vaultErrorMsg = null
@@ -1439,6 +1530,36 @@ fun ProfileScreen(
                 }
             },
             onDismiss = { showVaultPassphraseDialog = false }
+        )
+    }
+
+    // CLOUD ACCOUNT SIGN-IN DIALOG (PASSWORD OR EMAIL OTP)
+    if (showCloudSignInDialog) {
+        CloudAccountSignInDialog(
+            initialEmail = savedVerifiedEmail.ifBlank { state.userEmail },
+            onDismiss = { showCloudSignInDialog = false },
+            onAuthenticated = { resolvedEmail ->
+                savedVerifiedEmail = resolvedEmail
+                isCurrentEmailVerified = true
+                if (!isEditingDetails) {
+                    email = resolvedEmail
+                }
+                showCloudSignInDialog = false
+                refreshCloudSyncState()
+                viewModel.bindPersistence(context.applicationContext, preferencesLoader)
+                coroutineScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val rest = SupabaseRest()
+                        val sess = PolicySyncManager.resolveActiveSession(context, rest)
+                        val prof = if (sess != null) runCatching { rest.fetchProfile(sess) }.getOrNull() else null
+                        if (prof != null) {
+                            preferencesLoader.setDeveloperAdmin(prof.isDeveloperAdmin)
+                        }
+                    }
+                    refreshCloudSyncState()
+                    snackbarHostState.showSnackbar("Signed in to Cloud Sync as $resolvedEmail")
+                }
+            }
         )
     }
 
@@ -1464,7 +1585,7 @@ fun ProfileScreen(
                             refreshCloudSyncState()
                             viewModel.bindPersistence(context.applicationContext, preferencesLoader)
                             val msg = if (summary.success) {
-                                "Force Applied remote rules (${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains). Snapshot saved."
+                                "Force Applied remote rules (${summary.schedulesCount} schedules, ${summary.unifiedRulesCount} all-in-one, ${summary.appsCount} apps, ${summary.websitesCount} domains, ${summary.keywordsCount} keywords). Snapshot saved."
                             } else {
                                 summary.message.ifBlank { "Unable to pull remote rules. Sign in or pair first." }
                             }
@@ -2319,6 +2440,14 @@ private fun SyncAndPassSection(
     onOpenPullRules: () -> Unit,
     onPushLocalRules: () -> Unit,
     onRestorePreSyncSnapshot: () -> Unit,
+    hasCloudSession: Boolean = false,
+    onOpenCloudSignInDialog: () -> Unit = {},
+    policyScopeLabel: String = "Shared",
+    pinScopeLabel: String = "None",
+    appliedPolicyVersion: Long = 0L,
+    maxDevicesLimit: Int = PolicySyncManager.MAX_PAIRED_DEVICES,
+    deviceDisplayName: String = "This Phone",
+    adminPortalEnabled: Boolean = FeatureGates.isAdminPortalEnabled(),
     personalCloudSyncEnabled: Boolean,
     onTogglePersonalCloudSync: (Boolean) -> Unit,
     smartInsightsEnabled: Boolean,
@@ -2578,7 +2707,15 @@ private fun SyncAndPassSection(
                     onUnlinkDevice = onUnlinkDevice,
                     onOpenPullRules = onOpenPullRules,
                     onPushLocalRules = onPushLocalRules,
-                    onRestorePreSyncSnapshot = onRestorePreSyncSnapshot
+                    onRestorePreSyncSnapshot = onRestorePreSyncSnapshot,
+                    hasCloudSession = hasCloudSession,
+                    onOpenCloudSignInDialog = onOpenCloudSignInDialog,
+                    policyScopeLabel = policyScopeLabel,
+                    pinScopeLabel = pinScopeLabel,
+                    appliedPolicyVersion = appliedPolicyVersion,
+                    maxDevicesLimit = maxDevicesLimit,
+                    deviceDisplayName = deviceDisplayName,
+                    adminPortalEnabled = adminPortalEnabled
                 )
 
                 SectionCardDivider()

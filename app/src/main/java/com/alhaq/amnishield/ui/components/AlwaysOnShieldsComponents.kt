@@ -922,13 +922,13 @@ fun AlwaysOnShieldsTabContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Keyword Packs & Custom Terms",
+                            text = "Keyword Pack & Custom Terms",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "${kw.effectiveKeywords().size} filtered term(s) (${kw.enabledPackIds.size} packs, ${kw.customKeywords.size} custom)",
+                            text = "${kw.effectiveKeywords().size} filtered term(s) (${kw.enabledPackIds.size} pack${if (kw.enabledPackIds.size == 1) "" else "s"}, ${kw.customKeywords.size} custom)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

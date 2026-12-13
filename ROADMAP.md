@@ -93,6 +93,13 @@ Last updated: November 2026
 - [ ] **Air-Gapped Policy Transfer:** Offline `PolicyPayload v2` JSON file export and import between Android, Browser Extension, and Windows Desktop with schema validation and pre-sync rollback snapshots.
 - [ ] **F-Droid & Zero-Connection Flavor Hardening:** Strict compile-time and runtime isolation ensuring zero telemetry and zero network calls for offline and F-Droid distributions.
 
+#### Milestone 0.5.0: 3-Axis Sync Governance, Decoupled Protection Engine & Portal Guard [HELP WANTED - PASS 1 & DEVELOPER GATED]
+See canonical specification ([docs/ADMIN_CONSOLE_PLAN.md](docs/ADMIN_CONSOLE_PLAN.md)), active gate ledger ([FEATURE_GATES.md](FEATURE_GATES.md)), and [`.github/ISSUE_DRAFTS/help-wanted-3-axis-governance-android.md`](.github/ISSUE_DRAFTS/help-wanted-3-axis-governance-android.md):
+- [x] **Developer-Only Admin Portal Gate (Path B):** Added `FeatureGates.kt` (`ADMIN_PORTAL_PUBLIC_ENABLED = false`, `CLOUD_RULE_SYNC_ENABLED = true`) and Supabase migration `20261214120000_developer_admin_portal_gate.sql` (`profiles.is_developer_admin` + supervision trigger).
+- [ ] **3-Axis Governance & Personal Cloud Sync Removal (Pass 1):** Explicit separation of Axis 1 (`Local / Private` vs `Cloud Sync Only` vs one-way `Managed by Admin Portal`), Axis 2 (`Unified Sync`, `Managed Profile`, `Per-Device`), and Axis 3 (Portal Guard Authority); cleanly migrate `MODE_PERSONAL_SYNC` to `Cloud Connected` (`Portal Guard OFF`), prompt Merge vs Replace on first link, and add 3-5s debounced scope-preserving auto-push.
+- [ ] **Decoupled Protection Engine (`GlobalBypassConfig`, `AppLockConfig`, `AntiUninstallConfig`):** Fix `PauseOptionType.DELAY` leak into `AccountEmailLinkPolicy.resolveGlobalSyncChallenges` / `RestoreBypassProtectionResolver`, migrate legacy plaintext `app_lock_custom_pin` to PBKDF2 `v3`, and close dual-host gate gaps in `AmniShieldAdaptiveApp.kt`.
+- [ ] **Hybrid Foreground Realtime + PlayStore FCM Wake-Up:** Keep `RealtimeClient` scoped to `id=eq.<deviceId>` in foreground only, pair with PlayStore-only FCM `SYNC_POLICY_PING` wake-ups and 1-tap **"Check Portal Status"** REST pull on Portal-Guarded lock screens.
+
 
 ---
 

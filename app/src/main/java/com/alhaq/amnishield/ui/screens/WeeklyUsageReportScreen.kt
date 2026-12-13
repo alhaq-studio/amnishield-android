@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
+import com.alhaq.amnishield.ui.theme.AmniShieldTheme
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -853,4 +855,76 @@ private fun computeWeeklyUsageReport(
         topIncrease = topIncrease,
         topDecrease = topDecrease
     )
+}
+
+@Preview(showBackground = true, name = "Weekly usage report")
+@Composable
+private fun WeeklyUsageReportPreview() {
+    AmniShieldTheme {
+        WeeklyUsageReportScreen(
+            savedPreferencesLoader = SavedPreferencesLoader(LocalContext.current),
+            onBack = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, name = "Metric chips")
+@Composable
+private fun ReportMetricChipPreview() {
+    AmniShieldTheme {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReportMetricChip("Screen time", selected = true, onClick = {})
+            ReportMetricChip("Times opened", selected = false, onClick = {})
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Usage change badge")
+@Composable
+private fun DeltaPercentBadgePreview() {
+    AmniShieldTheme {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DeltaPercentBadge(18)
+            DeltaPercentBadge(-12)
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "App usage comparison")
+@Composable
+private fun TopDeltaComparisonCardPreview() {
+    val entry = WeeklyAppReportEntry(
+        packageName = "com.example.app",
+        appName = "Example app",
+        iconDrawable = null,
+        currentWeekMinutes = 320,
+        previousWeekMinutes = 240,
+        currentWeekOpens = 34,
+        currentWeekNotifications = 15
+    )
+    AmniShieldTheme {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TopDeltaComparisonCard("Top increase", entry, true, Modifier.weight(1f))
+            TopDeltaComparisonCard("Top decrease", null, false, Modifier.weight(1f))
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Weekly usage chart")
+@Composable
+private fun WeeklyDaysBarChartPreview() {
+    AmniShieldTheme {
+        WeeklyDaysBarChart(
+            dailyMinutes = listOf("Mon" to 90, "Tue" to 125, "Wed" to 180, "Thu" to 110, "Fri" to 210, "Sat" to 260, "Sun" to 150),
+            averageMinutes = 161
+        )
+    }
+}
+
+@Preview(showBackground = true, name = "Hourly usage chart")
+@Composable
+private fun HourlyDistributionBarChartPreview() {
+    AmniShieldTheme {
+        HourlyDistributionBarChart(listOf(8, 5, 2, 1, 0, 1, 5, 12, 20, 25, 31, 35, 42, 38, 34, 30, 39, 45, 41, 34, 29, 22, 18, 12))
+    }
 }

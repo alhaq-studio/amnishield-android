@@ -93,6 +93,7 @@ class ProfileFragment : Fragment() {
                 var profile: SupabaseRest.UserProfile? = null
 
                 var activeAccessToken: String? = null
+                var cloudAuthError = false
                 if (!account.idToken.isNullOrBlank()) {
                     try {
                         val session = rest.signInWithGoogleIdToken(account.idToken)
@@ -103,15 +104,44 @@ class ProfileFragment : Fragment() {
                             }.onFailure { err ->
                                 android.util.Log.e("ProfileFragment", "Failed to store session in SecureKeyStore", err)
                             }
-                            com.alhaq.amnishield.utils.SavedPreferencesLoader(appContext).saveUserProfile(
-                                session.userId,
-                                session.email ?: account.email.orEmpty(),
-                                account.displayName
-                            )
+                            val resolvedEmail = session.email ?: account.email.orEmpty()
+                            com.alhaq.amnishield.utils.SavedPreferencesLoader(appContext).apply {
+                                saveUserProfile(
+                                    session.userId,
+                                    resolvedEmail,
+                                    account.displayName
+                                )
+                                if (resolvedEmail.isNotBlank()) {
+                                    setProfileEmail(resolvedEmail, verified = true)
+                                }
+                                setPersonalCloudSyncEnabled(true)
+                            }
                             profile = rest.fetchProfile(session)
+                            withContext(Dispatchers.Main) {
+                                loadProfileData()
+                            }
+                        } else {
+                            cloudAuthError = true
                         }
                     } catch (e: Exception) {
+                        cloudAuthError = true
                         android.util.Log.w("ProfileFragment", "Supabase id_token exchange failed, falling back to email profile fetch", e)
+                    }
+                } else {
+                    cloudAuthError = true
+                }
+
+                if (cloudAuthError && activeAccessToken == null) {
+                    val hasExisting = com.alhaq.amnishield.data.sync.PolicySyncManager
+                        .resolveActiveSession(appContext, rest) != null
+                    if (!hasExisting) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                appContext,
+                                "Google linked locally, but Cloud Sync sign-in failed. Sign in with Email OTP in Sync Hub.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
 

@@ -185,12 +185,26 @@ Contributions, bug reports, and feedback are warmly welcomed!
 
 ---
 
+## Help Wanted: Admin Console & 3-Axis Governance
+
+The centralized **Web Admin Console** (`app.amnishield.com`) and **Portal-Guarded** management controls are currently developer-gated under **Path B (Offline + E2EE Cloud Rule Sync Only)**. Local on-device blocking, offline ECDSA licensing, and self-managed E2EE Cloud Rule Sync remain active.
+
+We are actively calling for contributors to help build **Pass 1** (Android 3-Axis Governance & Decoupled Protection Engine) and **Pass 2** (Web Admin Console & Tamper-Proof Portal Guard):
+
+- **Canonical Plan & Architecture:** [docs/ADMIN_CONSOLE_PLAN.md](docs/ADMIN_CONSOLE_PLAN.md)
+- **Active Feature Gates & Testing Guide:** [FEATURE_GATES.md](FEATURE_GATES.md)
+- **Android Contributor Issue Draft (Pass 1):** [`.github/ISSUE_DRAFTS/help-wanted-3-axis-governance-android.md`](.github/ISSUE_DRAFTS/help-wanted-3-axis-governance-android.md)
+
+---
+
 ## Project Documentation
 
 | File | Description |
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System architecture, blocker pipeline & logging invariants |
 | [ROADMAP.md](ROADMAP.md) | Feature roadmap and recent changelog |
+| [FEATURE_GATES.md](FEATURE_GATES.md) | Path B Admin Portal gate ledger & developer preview setup |
+| [docs/ADMIN_CONSOLE_PLAN.md](docs/ADMIN_CONSOLE_PLAN.md) | Pointer to canonical Admin Console & 3-Axis Governance plan |
 | [TESTING_GUIDE.md](TESTING_GUIDE.md) | Full manual test scenarios for all features |
 | [PRIVACY_POLICY.md](PRIVACY_POLICY.md) | App privacy policy |
 | [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) | Terms of service |

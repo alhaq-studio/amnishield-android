@@ -30,7 +30,7 @@ import com.alhaq.amnishield.utils.SavedPreferencesLoader
 /**
  * Engine behavior & sensitivity screen for Keyword Blocker.
  *
- * Keyword lists, curated keyword packs (26 Adult Keywords, 12 Social, 11 Gambling, 7 Gaming),
+ * Keyword lists, the curated Adult Keyword Pack (Adult & Explicit Keywords),
  * schedules, pause friction, and warning styles are configured per Block Card.
  * This screen manages engine-wide text matching sensitivity, URL/screen scanning scope,
  * safe redirect URL, and whitelisted apps.
@@ -213,7 +213,7 @@ fun KeywordBlockerConfigScreen(
                     )
 
                     Text(
-                        text = "Custom keywords, curated Keyword Packs (26 Adult, 12 Social, 11 Gambling, 7 Gaming terms), and warning screen styles are configured per Block Card.",
+                        text = "Custom keywords, the curated Adult Keyword Pack, and warning screen styles are configured per Block Card.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
                     )

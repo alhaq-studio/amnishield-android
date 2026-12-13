@@ -1,5 +1,6 @@
 package com.alhaq.amnishield.ui.screens
 
+import android.util.Patterns
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -28,6 +29,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -70,17 +73,129 @@ fun OnboardingCloudAccountStep(
     val loader = remember { SavedPreferencesLoader(context.applicationContext) }
 
     var isCreateAccountTab by rememberSaveable { mutableStateOf(false) }
+    var useOtpMode by rememberSaveable { mutableStateOf(false) }
     var emailInput by rememberSaveable { mutableStateOf(signedInEmail) }
     var passwordInput by remember { mutableStateOf("") }
+    var otpCodeInput by remember { mutableStateOf("") }
+    var otpSent by rememberSaveable { mutableStateOf(false) }
+    var pendingSignupConfirm by rememberSaveable { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
     var isAuthBusy by remember { mutableStateOf(false) }
     var authStatusMessage by remember { mutableStateOf<String?>(null) }
     var isAuthError by remember { mutableStateOf(false) }
 
+    fun persistSessionAndNotify(appContext: android.content.Context, session: SupabaseRest.Session, fallbackEmail: String) {
+        val resolvedEmail = session.email?.takeIf { it.isNotBlank() } ?: fallbackEmail
+        runCatching { SecureKeyStore(appContext).saveSession(session) }
+        loader.saveUserProfile(
+            userId = session.userId,
+            email = resolvedEmail,
+            displayName = loader.getProfileName()
+        )
+        loader.setProfileEmail(resolvedEmail, verified = true)
+        loader.setPersonalCloudSyncEnabled(true)
+    }
+
+    fun sendOtpCode() {
+        val cleanEmail = emailInput.trim().lowercase()
+        if (cleanEmail.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            isAuthError = true
+            authStatusMessage = "Enter a valid email address."
+            return
+        }
+        focusManager.clearFocus()
+        isAuthBusy = true
+        isAuthError = false
+        authStatusMessage = "Sending verification code..."
+        val appContext = context.applicationContext
+        scope.launch(Dispatchers.IO) {
+            try {
+                val rest = SupabaseRest()
+                var usedFallbackOtp = false
+                if (pendingSignupConfirm) {
+                    runCatching { rest.resend(cleanEmail, "signup") }
+                        .onFailure {
+                            rest.sendEmailOtp(cleanEmail, createUser = true)
+                            usedFallbackOtp = true
+                        }
+                } else {
+                    rest.sendEmailOtp(cleanEmail, createUser = true)
+                }
+                withContext(Dispatchers.Main) {
+                    isAuthBusy = false
+                    otpSent = true
+                    if (usedFallbackOtp) {
+                        pendingSignupConfirm = false
+                    }
+                    isAuthError = false
+                    authStatusMessage = "Verification code sent to $cleanEmail."
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    isAuthBusy = false
+                    isAuthError = true
+                    authStatusMessage = e.message?.takeIf { it.isNotBlank() }
+                        ?: "Failed to send verification code."
+                }
+            }
+        }
+    }
+
+    fun submitOtpVerification() {
+        val cleanEmail = emailInput.trim().lowercase()
+        if (cleanEmail.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            isAuthError = true
+            authStatusMessage = "Enter a valid email address."
+            return
+        }
+        val cleanCode = otpCodeInput.replace("\\s+".toRegex(), "").trim()
+        if (cleanCode.length !in 6..8 || !cleanCode.all { it.isDigit() }) {
+            isAuthError = true
+            authStatusMessage = "Enter the 6 to 8-digit code from your email."
+            return
+        }
+        focusManager.clearFocus()
+        isAuthBusy = true
+        isAuthError = false
+        authStatusMessage = "Verifying code..."
+        val appContext = context.applicationContext
+        scope.launch(Dispatchers.IO) {
+            try {
+                val rest = SupabaseRest()
+                val verifyType = if (pendingSignupConfirm) "signup" else "email"
+                val session = rest.verifyOtp(cleanEmail, cleanCode, verifyType)
+                val resolvedEmail = session.email?.takeIf { it.isNotBlank() } ?: cleanEmail
+                persistSessionAndNotify(appContext, session, cleanEmail)
+                withContext(Dispatchers.Main) {
+                    isAuthBusy = false
+                    passwordInput = ""
+                    otpCodeInput = ""
+                    otpSent = false
+                    pendingSignupConfirm = false
+                    useOtpMode = false
+                    isAuthError = false
+                    authStatusMessage = null
+                    onCloudAuthenticated(resolvedEmail)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    isAuthBusy = false
+                    isAuthError = true
+                    authStatusMessage = e.message?.takeIf { it.isNotBlank() }
+                        ?: "Invalid or expired verification code."
+                }
+            }
+        }
+    }
+
     fun submitEmailAuth() {
-        val cleanEmail = emailInput.trim()
+        if (useOtpMode) {
+            if (!otpSent) sendOtpCode() else submitOtpVerification()
+            return
+        }
+        val cleanEmail = emailInput.trim().lowercase()
         val cleanPassword = passwordInput
-        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+        if (cleanEmail.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
             isAuthError = true
             authStatusMessage = "Enter a valid email address."
             return
@@ -108,14 +223,7 @@ fun OnboardingCloudAccountStep(
 
                 if (session != null) {
                     val resolvedEmail = session.email?.takeIf { it.isNotBlank() } ?: cleanEmail
-                    runCatching { SecureKeyStore(appContext).saveSession(session) }
-                    loader.saveUserProfile(
-                        userId = session.userId,
-                        email = resolvedEmail,
-                        displayName = loader.getProfileName()
-                    )
-                    loader.setProfileEmail(resolvedEmail, verified = true)
-                    loader.setPersonalCloudSyncEnabled(true)
+                    persistSessionAndNotify(appContext, session, cleanEmail)
 
                     withContext(Dispatchers.Main) {
                         isAuthBusy = false
@@ -131,9 +239,12 @@ fun OnboardingCloudAccountStep(
                     withContext(Dispatchers.Main) {
                         isAuthBusy = false
                         passwordInput = ""
+                        otpCodeInput = ""
+                        pendingSignupConfirm = true
+                        useOtpMode = true
+                        otpSent = true
                         isAuthError = false
-                        authStatusMessage = "Account created. Check $cleanEmail to confirm, then sign in anytime in Settings > Profile."
-                        onCloudAuthenticated(cleanEmail)
+                        authStatusMessage = "Account created. Enter the confirmation code sent to $cleanEmail (or tap the link in your email)."
                     }
                 }
             } catch (e: Exception) {
@@ -304,6 +415,10 @@ fun OnboardingCloudAccountStep(
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     isCreateAccountTab = false
+                                    useOtpMode = false
+                                    otpSent = false
+                                    pendingSignupConfirm = false
+                                    otpCodeInput = ""
                                     authStatusMessage = null
                                     isAuthError = false
                                 }
@@ -315,6 +430,10 @@ fun OnboardingCloudAccountStep(
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     isCreateAccountTab = true
+                                    useOtpMode = false
+                                    otpSent = false
+                                    pendingSignupConfirm = false
+                                    otpCodeInput = ""
                                     authStatusMessage = null
                                     isAuthError = false
                                 }
@@ -325,6 +444,12 @@ fun OnboardingCloudAccountStep(
                             value = emailInput,
                             onValueChange = {
                                 emailInput = it
+                                if (otpSent) {
+                                    otpSent = false
+                                    pendingSignupConfirm = false
+                                    otpCodeInput = ""
+                                    authStatusMessage = null
+                                }
                                 if (isAuthError) {
                                     isAuthError = false
                                     authStatusMessage = null
@@ -352,46 +477,145 @@ fun OnboardingCloudAccountStep(
                                 .testTag("onboarding_cloud_email_input")
                         )
 
-                        OutlinedTextField(
-                            value = passwordInput,
-                            onValueChange = {
-                                passwordInput = it
-                                if (isAuthError) {
-                                    isAuthError = false
-                                    authStatusMessage = null
-                                }
-                            },
-                            label = { Text("Password") },
-                            placeholder = { Text("At least 6 characters") },
-                            singleLine = true,
-                            enabled = !isAuthBusy,
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = { submitEmailAuth() }
-                            ),
-                            trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
-                                    Icon(
-                                        imageVector = if (showPassword) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                                        contentDescription = "Toggle password visibility",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (useOtpMode) {
+                            if (otpSent) {
+                                OutlinedTextField(
+                                    value = otpCodeInput,
+                                    onValueChange = {
+                                        otpCodeInput = it.filter(Char::isDigit).take(8)
+                                        if (isAuthError) {
+                                            isAuthError = false
+                                            authStatusMessage = null
+                                        }
+                                    },
+                                    label = { Text("6 to 8-digit code") },
+                                    placeholder = { Text("123456") },
+                                    singleLine = true,
+                                    enabled = !isAuthBusy,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = { submitOtpVerification() }
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("onboarding_cloud_otp_input")
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        useOtpMode = false
+                                        otpSent = false
+                                        pendingSignupConfirm = false
+                                        otpCodeInput = ""
+                                        authStatusMessage = null
+                                        isAuthError = false
+                                    },
+                                    enabled = !isAuthBusy,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                ) {
+                                    Text(
+                                        text = "Use password instead",
+                                        style = MaterialTheme.typography.labelMedium
                                     )
                                 }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("onboarding_cloud_password_input")
-                        )
+                                if (otpSent) {
+                                    TextButton(
+                                        onClick = { sendOtpCode() },
+                                        enabled = !isAuthBusy,
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            text = "Resend code",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = passwordInput,
+                                onValueChange = {
+                                    passwordInput = it
+                                    if (isAuthError) {
+                                        isAuthError = false
+                                        authStatusMessage = null
+                                    }
+                                },
+                                label = { Text("Password") },
+                                placeholder = { Text("At least 6 characters") },
+                                singleLine = true,
+                                enabled = !isAuthBusy,
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { submitEmailAuth() }
+                                ),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            imageVector = if (showPassword) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                                            contentDescription = "Toggle password visibility",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_cloud_password_input")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        useOtpMode = true
+                                        otpSent = false
+                                        pendingSignupConfirm = false
+                                        otpCodeInput = ""
+                                        authStatusMessage = null
+                                        isAuthError = false
+                                    },
+                                    enabled = !isAuthBusy,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier.testTag("onboarding_cloud_use_otp_btn")
+                                ) {
+                                    Text(
+                                        text = if (isCreateAccountTab) {
+                                            "Create account with Email Code (OTP)"
+                                        } else {
+                                            "Sign in with Email Code (OTP)"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
 
                         if (!authStatusMessage.isNullOrBlank()) {
                             Text(
@@ -402,10 +626,23 @@ fun OnboardingCloudAccountStep(
                             )
                         }
 
-                        FilledTonalButton(
+                        val canSubmitAuth = when {
+                            isAuthBusy -> false
+                            useOtpMode && !otpSent -> emailInput.isNotBlank()
+                            useOtpMode -> emailInput.isNotBlank() && otpCodeInput.length >= 6
+                            else -> emailInput.isNotBlank() && passwordInput.isNotBlank()
+                        }
+
+                        Button(
                             onClick = ::submitEmailAuth,
-                            enabled = !isAuthBusy && emailInput.isNotBlank() && passwordInput.isNotBlank(),
+                            enabled = canSubmitAuth,
                             shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -414,19 +651,25 @@ fun OnboardingCloudAccountStep(
                             if (isAuthBusy) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Connecting...", fontWeight = FontWeight.SemiBold)
                             } else {
                                 Icon(
-                                    imageVector = if (isCreateAccountTab) Icons.Outlined.PersonAdd else Icons.AutoMirrored.Outlined.Login,
+                                    imageVector = if (isCreateAccountTab && !useOtpMode) Icons.Outlined.PersonAdd else Icons.AutoMirrored.Outlined.Login,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (isCreateAccountTab) "Create Account & Connect" else "Sign In & Connect",
+                                    text = when {
+                                        useOtpMode && !otpSent -> "Send Verification Code"
+                                        useOtpMode -> "Verify & Connect"
+                                        isCreateAccountTab -> "Create Account & Connect"
+                                        else -> "Sign In & Connect"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -613,10 +856,13 @@ private fun OnboardingAuthModeChip(
         ),
         modifier = modifier
             .defaultMinSize(minHeight = 44.dp)
+            .semantics { this.selected = selected }
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {

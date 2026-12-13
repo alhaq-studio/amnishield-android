@@ -10,8 +10,8 @@
 
     <ImageView
         android:id="@+id/nav_header_profile_image"
-        android:layout_width="@dimen/avatar_size_xlarge"
-        android:layout_height="@dimen/avatar_size_xlarge"
+        android:layout_width="75dp"
+        android:layout_height="74dp"
         android:layout_marginBottom="@dimen/spacing_medium"
         android:background="?attr/colorSurfaceContainerHighest"
         android:contentDescription="@string/profile_image"

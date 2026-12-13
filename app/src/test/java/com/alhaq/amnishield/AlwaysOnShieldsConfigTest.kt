@@ -77,10 +77,11 @@ class AlwaysOnShieldsConfigTest {
 
         val config = KeywordGuardConfig(
             enabled = true,
-            enabledPackIds = setOf("kw_adult"),
+            enabledPackIds = setOf("kw_adult", "kw_social", "kw_gambling", "kw_gaming"),
             customKeywords = listOf("  Spoiler ", "spoiler", "DISTRACTION", "")
         ).sanitize()
 
+        assertEquals(setOf("kw_adult"), config.enabledPackIds)
         assertEquals(listOf("spoiler", "distraction"), config.customKeywords)
 
         val effective = config.effectiveKeywords()

@@ -32,12 +32,23 @@ import okhttp3.RequestBody.Companion.toRequestBody
 object PolicySyncManager {
     private const val TAG = "PolicySyncManager"
     private const val TOKEN_REFRESH_LEAD_TIME_MS = 60_000L
-    const val MAX_PAIRED_DEVICES = 5
+    const val MAX_PAIRED_DEVICES = 2
+    const val MAX_PAIRED_DEVICES_PRO = 10
     const val ERR_DEVICE_LIMIT_REACHED = "ERR_DEVICE_LIMIT_REACHED"
+    private const val PREF_CACHED_DESKTOP_APPS_KEY = "cached_blocked_desktop_apps_json"
+
+    fun getMaxDevicesForPlan(isPremium: Boolean): Int =
+        if (isPremium) MAX_PAIRED_DEVICES_PRO else MAX_PAIRED_DEVICES
+
+    enum class PushTarget {
+        SHARED_GLOBAL,
+        DEVICE_CUSTOM
+    }
     const val INTENT_ACTION_REFRESH_KEYWORD_BLOCKER =
         AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_BLOCKED_KEYWORD_LIST
 
     private val sessionRefreshMutex = Mutex()
+    private val applyPolicyLock = Any()
 
     @Volatile
     internal var broadcastListenerForTesting: ((String) -> Unit)? = null
@@ -164,35 +175,90 @@ object PolicySyncManager {
             var payload: JsonObject? = null
             val dekBytes = getCachedDekBytes(context)
 
-            // 1. Primary path: Paired Console Device ID (requires authenticated session JWT)
-            if (!pairedDeviceId.isNullOrBlank() && session != null) {
-                payload = runCatching {
-                    rest.fetchDevicePolicy(pairedDeviceId, session.accessToken)
-                }.onFailure { Log.w(TAG, "fetchDevicePolicy failed", it) }.getOrNull()
-                sendHeartbeat(context, pairedDeviceId, session.accessToken)
-            }
+            if (session != null) {
+                val effectiveDeviceId = pairedDeviceId?.takeIf { it.isNotEmpty() }
+                    ?: runCatching { resolveKeyStore(context).deviceId }.getOrDefault(savedPrefs.getDeviceId())
 
-            // 2. Secondary path: Authenticated Supabase user session (`sync_records` E2EE + `devices`)
-            if (payload == null && session != null) {
-                val keysDeviceId = runCatching { resolveKeyStore(context).deviceId }.getOrNull()
-                payload = runCatching {
-                    rest.fetchUserCloudPolicy(session, pairedDeviceId ?: keysDeviceId, dekBytes)
-                }.onFailure { Log.w(TAG, "fetchUserCloudPolicy failed", it) }.getOrNull()
-            }
-
-            // 3. Tertiary path: Owner ID or profile email lookup (authenticated session JWT only)
-            if (payload == null && session != null) {
-                val resolvedOwnerId = fallbackOwnerId ?: if (!userEmail.isNullOrBlank()) {
-                    runCatching { rest.fetchProfileByEmail(userEmail, session.accessToken)?.id }.getOrNull()
-                } else null
-                if (!resolvedOwnerId.isNullOrBlank()) {
-                    payload = runCatching {
-                        rest.fetchPolicyByOwner(resolvedOwnerId, session.accessToken)
-                    }.onFailure { Log.w(TAG, "fetchPolicyByOwner failed", it) }.getOrNull()
+                val deviceMeta = runCatching { rest.fetchDeviceMetadata(session, effectiveDeviceId) }.getOrNull()
+                val userProfile = runCatching { rest.fetchProfile(session) }.getOrNull()
+                if (userProfile != null) {
+                    savedPrefs.setDeveloperAdmin(userProfile.isDeveloperAdmin)
                 }
+
+                appPrefs.edit().apply {
+                    putString("cloud_policy_scope", deviceMeta?.policyScope ?: "global")
+                    putString("cloud_profile_id", deviceMeta?.profileId.orEmpty())
+                    putString("cloud_pin_scope", deviceMeta?.pinScope ?: "none")
+                    putString("cloud_workspace_mode", userProfile?.workspaceMode ?: "unified")
+                    putInt("cloud_max_devices", getMaxDevicesForPlan(userProfile?.isPremium == true))
+                    if (deviceMeta != null) {
+                        putBoolean("is_console_managed", deviceMeta.isManaged)
+                        if (deviceMeta.isManaged) {
+                            putBoolean("is_paired_with_console", true)
+                        }
+                    }
+                }.apply()
+
+                if (dekBytes == null || dekBytes.size != 32) {
+                    return@withContext SyncSummary(
+                        success = false,
+                        mode = mode,
+                        message = "Sync Vault Passphrase is locked. Unlock it to decrypt cloud rules."
+                    )
+                }
+
+                // Strict Zero-Knowledge E2EE read from `sync_records` using device scope (custom -> profile -> global)
+                payload = runCatching {
+                    rest.fetchUserCloudPolicy(
+                        session = session,
+                        preferredDeviceId = effectiveDeviceId,
+                        dekBytes = dekBytes,
+                        policyScope = deviceMeta?.policyScope ?: "global",
+                        profileId = deviceMeta?.profileId
+                    )
+                }.onFailure { Log.w(TAG, "fetchUserCloudPolicy failed", it) }.getOrNull()
+
+                if (payload != null) {
+                    val resolvedPinHash = resolveEffectivePinHash(
+                        pinScope = deviceMeta?.pinScope,
+                        profileMasterPinHash = userProfile?.guardianMasterPinHash,
+                        devicePinHash = deviceMeta?.guardianPinHash,
+                        payload = payload
+                    )
+                    if (!resolvedPinHash.isNullOrBlank()) {
+                        payload.addProperty("masterPinEnabled", true)
+                        payload.addProperty("master_pin_enabled", true)
+                        payload.addProperty("masterPinHash", resolvedPinHash)
+                        payload.addProperty("master_pin_hash", resolvedPinHash)
+                    }
+
+                    val syncRecordVersion = payload.get("_sync_record_version")?.takeIf { !it.isJsonNull }?.asLong
+                        ?: System.currentTimeMillis()
+                    payload.remove("_sync_record_version")
+
+                    val summary = applyPolicyPayload(context, payload, mode)
+                    appPrefs.edit().putLong("cloud_applied_policy_version", syncRecordVersion).apply()
+
+                    val appliedSummaryJson = buildAppliedSummary(payload, savedPrefs.isPinSecurityEnabled())
+                    runCatching {
+                        rest.patchDeviceMetadata(
+                            session = session,
+                            deviceId = effectiveDeviceId,
+                            appliedPolicyVersion = syncRecordVersion,
+                            appliedSummary = appliedSummaryJson,
+                            appVersion = resolveAppVersionName(context)
+                        )
+                    }
+                    runCatching {
+                        pushEncryptedInstalledAppInventory(context, rest, session, effectiveDeviceId, dekBytes)
+                    }
+                    return@withContext summary
+                }
+
+                sendHeartbeat(context, effectiveDeviceId, session.accessToken)
             }
 
-            // 4. Offline resilience fallback: ONLY allowed in MERGE mode.
+            // Offline resilience fallback: ONLY allowed in MERGE mode when unauthenticated/offline.
             // FORCE_REPLACE MUST fail closed when offline / remote unavailable so stale cache never wipes local rules.
             if (payload == null) {
                 if (mode == ApplyMode.FORCE_REPLACE) {
@@ -231,7 +297,7 @@ object PolicySyncManager {
         context: Context,
         payload: JsonObject,
         mode: ApplyMode = ApplyMode.MERGE
-    ): SyncSummary {
+    ): SyncSummary = synchronized(applyPolicyLock) {
         val savedPrefs = SavedPreferencesLoader(context)
 
         // Save pre-sync recovery snapshot before overwriting local rules in FORCE_REPLACE mode
@@ -390,11 +456,12 @@ object PolicySyncManager {
             savedPrefs.setKeywordBlockerAdultPackEnabled(false)
         }
 
-        // D. Focus Mode & Strict Mode
+        // D. Focus Mode & Strict Mode (explicit `focus_mode` object takes precedence over legacy `strict_mode`)
+        val hasExplicitFocusMode = payload.has("focus_mode") && payload.get("focus_mode").isJsonObject
         val hasStrictMode = payload.has("strict_mode") && !payload.get("strict_mode").isJsonNull
         val strictFlag = if (hasStrictMode) payload.get("strict_mode").asBoolean else false
 
-        if (payload.has("focus_mode") && payload.get("focus_mode").isJsonObject) {
+        if (hasExplicitFocusMode) {
             val fm = payload.getAsJsonObject("focus_mode")
             if (fm.has("strictness") && !fm.get("strictness").isJsonNull) {
                 savedPrefs.setFocusModeStrictness(fm.get("strictness").asInt.coerceIn(0, 1))
@@ -417,15 +484,17 @@ object PolicySyncManager {
 
         if (hasStrictMode) {
             savedPrefs.setFocusModeFeatureEnabled(strictFlag)
-            if (strictFlag) {
-                savedPrefs.setFocusModeStrictness(1)
-                savedPrefs.setFocusModeEarlyStopAllowed(false)
-            } else if (!payload.has("focus_mode") || !payload.get("focus_mode").isJsonObject) {
-                savedPrefs.setFocusModeStrictness(0)
-                savedPrefs.setFocusModeEarlyStopAllowed(true)
+            if (!hasExplicitFocusMode) {
+                if (strictFlag) {
+                    savedPrefs.setFocusModeStrictness(1)
+                    savedPrefs.setFocusModeEarlyStopAllowed(false)
+                } else {
+                    savedPrefs.setFocusModeStrictness(0)
+                    savedPrefs.setFocusModeEarlyStopAllowed(true)
+                }
             }
             sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
-        } else if (payload.has("focus_mode")) {
+        } else if (hasExplicitFocusMode) {
             sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
         }
 
@@ -631,6 +700,15 @@ object PolicySyncManager {
                 merged.values.toList()
             }
             savedPrefs.saveUnifiedBlockRules(finalUnified, syncToEngines = false)
+            if (finalUnified.any { it.status == com.alhaq.amnishield.data.blockers.BlockRuleStatus.ACTIVE && it.appTargets.isNotEmpty() }) {
+                savedPrefs.setAppBlockerFeatureEnabled(true)
+            }
+            if (finalUnified.any { it.status == com.alhaq.amnishield.data.blockers.BlockRuleStatus.ACTIVE && it.blockedDomains.isNotEmpty() }) {
+                savedPrefs.setWebsiteBlockerEnabled(true)
+            }
+            if (finalUnified.any { it.status == com.alhaq.amnishield.data.blockers.BlockRuleStatus.ACTIVE && it.blockedKeywords.isNotEmpty() }) {
+                savedPrefs.setKeywordBlockerEnabled(true)
+            }
             sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER)
         }
 
@@ -643,6 +721,15 @@ object PolicySyncManager {
             )
             if (parsedShields != null) {
                 savedPrefs.saveAlwaysOnShieldsConfig(parsedShields, syncToEngines = false)
+                if (parsedShields.website.enabled && parsedShields.website.customDomains.isNotEmpty()) {
+                    savedPrefs.setWebsiteBlockerEnabled(true)
+                }
+                if (parsedShields.keyword.enabled && parsedShields.keyword.customKeywords.isNotEmpty()) {
+                    savedPrefs.setKeywordBlockerEnabled(true)
+                }
+                if (parsedShields.reels.enabled) {
+                    savedPrefs.setReelBlockerEnabled(true)
+                }
                 sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS)
             }
         } else if (mode == ApplyMode.FORCE_REPLACE) {
@@ -670,9 +757,33 @@ object PolicySyncManager {
             sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER)
         }
 
+        // M. Layer 3 Desktop passthrough preservation (`blocked_desktop_apps`)
+        val appPrefs = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+        if (payload.has("blocked_desktop_apps") && payload.get("blocked_desktop_apps").isJsonArray) {
+            val cleanedDesktopApps = JsonArray()
+            payload.getAsJsonArray("blocked_desktop_apps").forEach { elem ->
+                val item = elem?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                if (item.isNotEmpty()) cleanedDesktopApps.add(item)
+            }
+            appPrefs.edit().putString(PREF_CACHED_DESKTOP_APPS_KEY, cleanedDesktopApps.toString()).apply()
+        } else if (mode == ApplyMode.FORCE_REPLACE) {
+            appPrefs.edit().remove(PREF_CACHED_DESKTOP_APPS_KEY).apply()
+        }
+
         SavedPreferencesLoader.invalidateScheduleRulesCache()
         sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_UNIFIED_FEATURE_SCHEDULES)
         sendRefreshBroadcast(context, AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_WEBSITE_BLOCKER)
+
+        val summaryMessage = buildString {
+            append("Applied $syncedSchedulesCount schedules, ${remoteApps.size} apps, ${remoteDomains.size} websites, ${remoteKeywords.size} keywords")
+            if (syncedUnifiedRulesCount > 0) {
+                append(", $syncedUnifiedRulesCount all-in-one")
+            }
+            if (syncedScreenTimeLimitsCount > 0) {
+                append(", $syncedScreenTimeLimitsCount screen-time limits")
+            }
+            append(".")
+        }
 
         return SyncSummary(
             success = true,
@@ -685,7 +796,7 @@ object PolicySyncManager {
             screenTimeLimitsCount = syncedScreenTimeLimitsCount,
             mode = mode,
             timestamp = savedPrefs.getLastPolicySyncTimestamp().takeIf { it > 0L } ?: System.currentTimeMillis(),
-            message = "Applied $syncedSchedulesCount schedules, ${remoteApps.size} apps, ${remoteDomains.size} websites, ${remoteKeywords.size} keywords."
+            message = summaryMessage
         )
     }
 
@@ -778,6 +889,15 @@ object PolicySyncManager {
             }
             add("screen_time_limits", screenTimeLimitsArr)
 
+            val desktopAppsJson = context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+                .getString(PREF_CACHED_DESKTOP_APPS_KEY, null)
+            if (!desktopAppsJson.isNullOrBlank()) {
+                runCatching { gson.fromJson(desktopAppsJson, JsonArray::class.java) }
+                    .getOrNull()
+                    ?.takeIf { it.size() > 0 }
+                    ?.let { add("blocked_desktop_apps", it) }
+            }
+
             val pinEnabled = savedPrefs.isPinSecurityEnabled()
             addProperty("masterPinEnabled", pinEnabled)
             addProperty("master_pin_enabled", pinEnabled)
@@ -797,7 +917,10 @@ object PolicySyncManager {
         }
     }
 
-    suspend fun pushLocalPolicyToCloud(context: Context): Boolean = withContext(Dispatchers.IO) {
+    suspend fun pushLocalPolicyToCloud(
+        context: Context,
+        target: PushTarget = PushTarget.SHARED_GLOBAL
+    ): Boolean = withContext(Dispatchers.IO) {
         val savedPrefs = SavedPreferencesLoader(context)
         if (savedPrefs.isStandaloneMode()) {
             return@withContext false
@@ -807,7 +930,6 @@ object PolicySyncManager {
         savedPrefs.saveCachedPolicyPayload(payload.toString())
 
         val pairedDeviceId = appPrefs.getString("paired_device_id", null)?.trim()
-        val pairedOwnerId = appPrefs.getString("paired_owner_id", null)?.trim()
         val deviceLabel = runCatching { savedPrefs.getDeviceLabel() }.getOrDefault("Android")
         val rest = SupabaseRest()
         val session = resolveActiveSession(context, rest)
@@ -816,35 +938,174 @@ object PolicySyncManager {
             return@withContext false
         }
         val dekBytes = getCachedDekBytes(context)
+        if (dekBytes == null || dekBytes.size != 32) {
+            Log.w(TAG, "Cannot push policy to cloud while E2EE vault is locked.")
+            return@withContext false
+        }
 
-        var pushed = false
+        val targetDeviceId = pairedDeviceId?.takeIf { it.isNotEmpty() }
+            ?: runCatching { resolveKeyStore(context).deviceId }.getOrDefault(savedPrefs.getDeviceId())
+        val isCustomTarget = target == PushTarget.DEVICE_CUSTOM && targetDeviceId.isNotBlank()
+        val targetRecordKey = if (isCustomTarget) {
+            "device:$targetDeviceId"
+        } else {
+            "global"
+        }
+        val nextScope = if (isCustomTarget) "custom" else "global"
+        val appliedSummary = buildAppliedSummary(payload, savedPrefs.isPinSecurityEnabled())
 
-        try {
-            if (!pairedDeviceId.isNullOrBlank()) {
-                if (rest.updateDevicePolicy(pairedDeviceId, payload, deviceLabel, session.accessToken)) {
-                    pushed = true
+        return@withContext try {
+            val ok = rest.pushUserCloudPolicy(
+                session = session,
+                deviceId = targetDeviceId,
+                deviceName = deviceLabel,
+                policyPayload = payload,
+                dekBytes = dekBytes,
+                targetRecordKey = targetRecordKey,
+                appliedSummary = appliedSummary,
+                appVersion = resolveAppVersionName(context)
+            ).also { pushed ->
+                if (pushed) {
+                    if (targetDeviceId.isNotBlank()) {
+                        rest.patchDeviceMetadata(
+                            session = session,
+                            deviceId = targetDeviceId,
+                            appliedSummary = appliedSummary,
+                            appVersion = resolveAppVersionName(context),
+                            policyScope = nextScope,
+                            clearProfileId = true
+                        )
+                    }
+                    appPrefs.edit()
+                        .putString("cloud_policy_scope", nextScope)
+                        .apply()
                 }
             }
-
-            val targetDeviceId = pairedDeviceId?.takeIf { it.isNotEmpty() }
-                ?: runCatching { resolveKeyStore(context).deviceId }.getOrDefault(savedPrefs.getDeviceId())
-            if (rest.pushUserCloudPolicy(session, targetDeviceId, deviceLabel, payload, dekBytes)) {
-                pushed = true
+            if (ok) {
+                appPrefs.edit().putLong("cloud_applied_policy_version", System.currentTimeMillis()).apply()
+                runCatching {
+                    pushEncryptedInstalledAppInventory(context, rest, session, targetDeviceId, dekBytes)
+                }
             }
+            ok
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to push local policy to cloud", e)
+            false
+        }
+    }
 
-            if (!pushed) {
-                val ownerId = pairedOwnerId?.takeIf { it.isNotEmpty() } ?: session.userId
-                if (ownerId.isNotBlank()) {
-                    if (rest.upsertDevicePolicyForOwner(ownerId, pairedDeviceId, deviceLabel, payload, session.accessToken)) {
-                        pushed = true
+    internal fun resolveEffectivePinHash(
+        pinScope: String?,
+        profileMasterPinHash: String?,
+        devicePinHash: String?,
+        payload: JsonObject
+    ): String? {
+        val scopedCandidate = when (pinScope?.trim()?.lowercase(Locale.ROOT)) {
+            "device" -> devicePinHash
+            "shared" -> profileMasterPinHash
+            else -> null
+        }?.trim()
+
+        if (!scopedCandidate.isNullOrBlank() && !com.alhaq.amnishield.utils.PasswordHasher.isPlainText(scopedCandidate)) {
+            return scopedCandidate
+        }
+
+        val payloadCandidate = (payload.get("masterPinHash")?.takeIf { !it.isJsonNull }?.asString
+            ?: payload.get("master_pin_hash")?.takeIf { !it.isJsonNull }?.asString)?.trim()
+
+        return if (!payloadCandidate.isNullOrBlank() &&
+            !com.alhaq.amnishield.utils.PasswordHasher.isPlainText(payloadCandidate)
+        ) {
+            payloadCandidate
+        } else {
+            null
+        }
+    }
+
+    internal fun buildAppliedSummary(payload: JsonObject, pinActive: Boolean): JsonObject {
+        val domainsCount = if (payload.has("blocked_domains") && payload.get("blocked_domains").isJsonArray) {
+            payload.getAsJsonArray("blocked_domains").size()
+        } else 0
+        val appSet = mutableSetOf<String>()
+        if (payload.has("blocked_apps") && payload.get("blocked_apps").isJsonArray) {
+            payload.getAsJsonArray("blocked_apps").forEach { el ->
+                el?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.let { appSet.add(it) }
+            }
+        }
+        if (payload.has("named_block_lists") && payload.get("named_block_lists").isJsonObject) {
+            payload.getAsJsonObject("named_block_lists").entrySet().forEach { (_, listEl) ->
+                if (listEl != null && listEl.isJsonArray) {
+                    listEl.asJsonArray.forEach { item ->
+                        item?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.let { appSet.add(it) }
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to push local policy to cloud", e)
         }
+        val keywordsCount = if (payload.has("blocked_keywords") && payload.get("blocked_keywords").isJsonArray) {
+            payload.getAsJsonArray("blocked_keywords").size()
+        } else 0
+        val schedulesCount = if (payload.has("schedules") && payload.get("schedules").isJsonArray) {
+            payload.getAsJsonArray("schedules").size()
+        } else 0
 
-        return@withContext pushed
+        return JsonObject().apply {
+            addProperty("domains", domainsCount)
+            addProperty("apps", appSet.size)
+            addProperty("keywords", keywordsCount)
+            addProperty("schedules", schedulesCount)
+            addProperty("pin_active", pinActive)
+        }
+    }
+
+    private fun resolveAppVersionName(context: Context): String? =
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)?.versionName
+        }.getOrNull()
+
+    private fun pushEncryptedInstalledAppInventory(
+        context: Context,
+        rest: SupabaseRest,
+        session: SupabaseRest.Session,
+        deviceId: String,
+        dekBytes: ByteArray
+    ) {
+        if (deviceId.isBlank()) return
+        val appsJson = collectInstalledLaunchableAppsJson(context)
+        rest.pushEncryptedAppInventory(session, deviceId, appsJson, dekBytes)
+    }
+
+    internal fun collectInstalledLaunchableAppsJson(context: Context): String {
+        val entries = linkedMapOf<String, String>()
+        runCatching {
+            val pm = context.packageManager
+            val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            @Suppress("DEPRECATION")
+            val resolved = pm.queryIntentActivities(launcherIntent, 0)
+            for (info in resolved) {
+                val pkg = info.activityInfo?.packageName?.trim().orEmpty()
+                if (pkg.isEmpty() || pkg == context.packageName) continue
+                val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault(pkg)
+                if (!entries.containsKey(pkg)) {
+                    entries[pkg] = label.ifBlank { pkg }
+                }
+            }
+        }
+        val arr = JsonArray()
+        entries.entries
+            .sortedBy { it.value.lowercase(Locale.ROOT) }
+            .take(400)
+            .forEach { (pkg, name) ->
+                arr.add(
+                    JsonObject().apply {
+                        addProperty("pkg", pkg)
+                        addProperty("name", name)
+                    }
+                )
+            }
+        return arr.toString()
     }
 
     fun hasPreSyncSnapshot(context: Context): Boolean {
@@ -869,12 +1130,19 @@ object PolicySyncManager {
             val savedPrefs = SavedPreferencesLoader(appContext)
             savedPrefs.clearUserProfile()
             savedPrefs.setConsoleManaged(false)
+            savedPrefs.setDeveloperAdmin(false)
         }
         runCatching {
             val appPrefs = appContext.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
             appPrefs.edit()
                 .remove("profile_name")
                 .remove("profile_email")
+                .remove("profile_email_verified")
+                .remove("profile_verified_email")
+                .remove("last_policy_sync_timestamp")
+                .remove("cloud_applied_policy_version")
+                .remove("cloud_policy_scope")
+                .remove("cloud_pin_scope")
                 .putBoolean("is_google_signed_in", false)
                 .putBoolean("is_paired_with_console", false)
                 .putBoolean("is_console_managed", false)

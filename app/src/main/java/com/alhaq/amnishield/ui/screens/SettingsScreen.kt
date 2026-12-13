@@ -44,6 +44,7 @@ import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 import com.alhaq.amnishield.ui.state.AppTheme
 import com.alhaq.amnishield.ui.components.AmniShieldToggleButton
 import com.alhaq.amnishield.ui.components.PullRemoteRulesWarningDialog
+import com.alhaq.amnishield.ui.components.PushLocalRulesTargetDialog
 import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
 import com.alhaq.amnishield.ui.components.bounceClick
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,7 @@ fun SettingsScreen(
     var showPinCooldownDialog by remember { mutableStateOf(false) }
     var showEmergencyCooldownDialog by remember { mutableStateOf(false) }
     var showPullRemoteRulesDialog by remember { mutableStateOf(false) }
+    var showPushTargetDialog by remember { mutableStateOf(false) }
     var isSyncActionInProgress by remember { mutableStateOf(false) }
     var isStandaloneMode by remember { mutableStateOf(preferencesLoader.isStandaloneMode()) }
     var lastSyncTimestamp by remember { mutableLongStateOf(preferencesLoader.getLastPolicySyncTimestamp()) }
@@ -155,7 +157,7 @@ fun SettingsScreen(
                             hasPreSyncBackup = preferencesLoader.hasPreSyncRuleSnapshot()
                             viewModel.bindPersistence(context.applicationContext, preferencesLoader)
                             val msg = if (summary.success) {
-                                "Force Applied remote rules: ${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains, ${summary.keywordsCount} keywords, ${summary.launchLimitsCount} limits (pre-sync backup saved)."
+                                "Force Applied remote rules: ${summary.schedulesCount} schedules, ${summary.appsCount} apps, ${summary.websitesCount} domains, ${summary.keywordsCount} keywords, ${summary.unifiedRulesCount} all-in-one, ${summary.launchLimitsCount} limits (pre-sync backup saved)."
                             } else {
                                 summary.message.ifBlank { "Unable to pull remote rules. Ensure device is paired or signed in." }
                             }
@@ -214,6 +216,39 @@ fun SettingsScreen(
                 showEmergencyCooldownDialog = false
                 onUpdateEmergencyCooldown(mins)
             }
+        )
+    }
+
+    if (showPushTargetDialog) {
+        val executePush: (com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget) -> Unit = { target ->
+            runWithGlobalBypassProtection {
+                showPushTargetDialog = false
+                if (!isSyncActionInProgress) {
+                    isSyncActionInProgress = true
+                    coroutineScope.launch {
+                        val ok = com.alhaq.amnishield.data.sync.PolicySyncManager.pushLocalPolicyToCloud(context, target)
+                        lastSyncTimestamp = preferencesLoader.getLastPolicySyncTimestamp()
+                        isSyncActionInProgress = false
+                        val msg = if (ok) {
+                            if (target == com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget.DEVICE_CUSTOM) {
+                                "Encrypted & pushed custom rules for this device."
+                            } else {
+                                "Encrypted & pushed local rules to Shared Cloud Policy."
+                            }
+                        } else {
+                            "Could not push rules. Verify you are signed in and Sync Vault is unlocked."
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        PushLocalRulesTargetDialog(
+            isConsoleManaged = preferencesLoader.isConsoleManaged(),
+            isBusy = isSyncActionInProgress,
+            onPushShared = { executePush(com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget.SHARED_GLOBAL) },
+            onPushCustomDevice = { executePush(com.alhaq.amnishield.data.sync.PolicySyncManager.PushTarget.DEVICE_CUSTOM) },
+            onDismiss = { if (!isSyncActionInProgress) showPushTargetDialog = false }
         )
     }
 
@@ -404,22 +439,7 @@ fun SettingsScreen(
                             testTag = "settings_push_local_rules_row",
                             onClick = {
                                 if (!isSyncActionInProgress) {
-                                    runWithGlobalBypassProtection {
-                                        isSyncActionInProgress = true
-                                        coroutineScope.launch(Dispatchers.IO) {
-                                            val ok = com.alhaq.amnishield.data.sync.PolicySyncManager.pushLocalPolicyToCloud(context)
-                                            withContext(Dispatchers.Main) {
-                                                isSyncActionInProgress = false
-                                                lastSyncTimestamp = preferencesLoader.getLastPolicySyncTimestamp()
-                                                val msg = if (ok) {
-                                                    "Current local rules pushed to Cloud Account / Sync Hub."
-                                                } else {
-                                                    "Unable to push rules to cloud. Ensure device is paired or signed in."
-                                                }
-                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    }
+                                    showPushTargetDialog = true
                                 }
                             }
                         )

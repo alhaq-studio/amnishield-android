@@ -45,9 +45,12 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.alhaq.amnishield.AmniShield
 import com.alhaq.amnishield.BuildConfig
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.alhaq.amnishield.data.AmniShieldAccount
+import com.alhaq.amnishield.ui.components.AmniShieldFloatingDrawerSheet
+import com.alhaq.amnishield.ui.components.DrawerDraftCatalog
+import com.alhaq.amnishield.ui.components.DrawerDraftUiState
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.navigation.NavigationView
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -115,9 +118,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var googleSignInHelper: GoogleSignInHelper
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var drawerToggle: ActionBarDrawerToggle
-    private var brandLogoBitmap: Bitmap? = null
-    private var drawerBannerDrawable: Drawable? = null
-    
+    private val drawerUiState = mutableStateOf(DrawerDraftUiState())
+
     private val isGoogleSignedInState = mutableStateOf(false)
     private var pendingRestoreChallenges by mutableStateOf<List<BypassProtectionChallenge>?>(null)
 
@@ -217,6 +219,7 @@ class MainActivity : AppCompatActivity() {
                 var profile: com.alhaq.amnishield.data.sync.SupabaseRest.UserProfile? = null
 
                 var activeAccessToken: String? = null
+                var cloudAuthError = false
                 if (!account.idToken.isNullOrBlank()) {
                     try {
                         val session = rest.signInWithGoogleIdToken(account.idToken)
@@ -227,15 +230,42 @@ class MainActivity : AppCompatActivity() {
                             }.onFailure { err ->
                                 android.util.Log.e("MainActivity", "Failed to store session in SecureKeyStore", err)
                             }
+                            val resolvedEmail = session.email ?: account.email.orEmpty()
                             savedPreferencesLoader.saveUserProfile(
                                 session.userId,
-                                session.email ?: account.email.orEmpty(),
+                                resolvedEmail,
                                 account.displayName
                             )
+                            if (resolvedEmail.isNotBlank()) {
+                                savedPreferencesLoader.setProfileEmail(resolvedEmail, verified = true)
+                            }
+                            savedPreferencesLoader.setPersonalCloudSyncEnabled(true)
                             profile = rest.fetchProfile(session)
+                            withContext(Dispatchers.Main) {
+                                syncAdaptiveProfileState()
+                            }
+                        } else {
+                            cloudAuthError = true
                         }
                     } catch (e: Exception) {
+                        cloudAuthError = true
                         android.util.Log.w("MainActivity", "Supabase id_token exchange failed, falling back to email query", e)
+                    }
+                } else {
+                    cloudAuthError = true
+                }
+
+                if (cloudAuthError && activeAccessToken == null) {
+                    val hasExisting = com.alhaq.amnishield.data.sync.PolicySyncManager
+                        .resolveActiveSession(this@MainActivity, rest) != null
+                    if (!hasExisting) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Google linked locally, but Cloud Sync sign-in failed. Sign in with Email OTP in Sync Hub.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
 
@@ -384,6 +414,7 @@ class MainActivity : AppCompatActivity() {
                 isAdvancedMode = true
             )
         )
+        drawerUiState.value = buildDrawerUiState(account = account)
     }
 
     private fun startAdaptiveFocusSession(durationMinutes: Int, mode: Int, selectedApps: Set<String>) {
@@ -502,6 +533,30 @@ class MainActivity : AppCompatActivity() {
                     },
                     onAbout = {
                         showAboutDialog()
+                    },
+                    onOpenPremium = {
+                        openPremiumScreen()
+                    },
+                    onOpenRoadmap = {
+                        val intent = Intent(this@MainActivity, FragmentActivity::class.java).apply {
+                            putExtra("feature_type", "roadmap")
+                        }
+                        startActivity(intent)
+                    },
+                    onOpenSupportHub = {
+                        showSupportOptionsDialog()
+                    },
+                    onOpenWebsite = {
+                        openUrl(Constants.AMNISHIELD_WEBSITE_URL)
+                    },
+                    onOpenGithub = {
+                        openUrl(Constants.GITHUB_REPO_URL)
+                    },
+                    onSendFeedback = {
+                        showFeedbackDialog()
+                    },
+                    onOpenOtherProjects = {
+                        openUrl(Constants.ALHAQ_STUDIO_URL)
                     }
                 )
                 if (showAccessibilityDisclosure) {
@@ -1034,6 +1089,11 @@ class MainActivity : AppCompatActivity() {
             .apply()
         if (::binding.isInitialized) {
             updateToolbarTitleForTab(binding.bottomNavigation.selectedItemId)
+            val activeDrawerId = when (binding.bottomNavigation.selectedItemId) {
+                R.id.navigation_advanced -> DrawerDraftCatalog.ID_ADVANCED
+                else -> DrawerDraftCatalog.ID_BLOCKS
+            }
+            drawerUiState.value = buildDrawerUiState(selectedItemId = activeDrawerId)
         }
         syncAdaptiveProfileState()
         checkAppLock()
@@ -1888,7 +1948,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupNavigationDrawer() {
-        val navigationView = binding.navView
+        drawerLayout.drawerElevation = 0f
+        drawerLayout.setScrimColor(android.graphics.Color.argb(96, 0, 0, 0))
+
         drawerToggle = ActionBarDrawerToggle(
             this,
             drawerLayout,
@@ -1905,61 +1967,107 @@ class MainActivity : AppCompatActivity() {
         drawerToggle.syncState()
         drawerToggle.drawerArrowDrawable.color =
             ContextCompat.getColor(this, R.color.md_theme_onSurface)
-        
-        // Update header with current sign-in status
-        val account = googleSignInHelper.getLastSignedInAccount()
+
+        val account = if (::googleSignInHelper.isInitialized) {
+            runCatching { googleSignInHelper.getLastSignedInAccount() }.getOrNull()
+        } else null
         updateNavigationHeader(account)
-        
-        // Set up navigation item selection
-        navigationView.setNavigationItemSelectedListener { menuItem ->
-            when (menuItem.itemId) {
-                R.id.nav_profile -> {
-                    openProfileScreen()
-                }
-                R.id.nav_sign_in -> {
-                    signInWithGoogle()
-                }
-                R.id.nav_sign_out -> {
-                    signOut()
-                }
-                R.id.nav_premium -> {
-                    openPremiumScreen()
-                }
-                R.id.nav_roadmap -> {
-                    val intent = Intent(this, FragmentActivity::class.java).apply {
-                        putExtra("feature_type", "roadmap")
-                    }
-                    startActivity(intent)
-                }
-                R.id.nav_donate -> {
-                    showSupportOptionsDialog()
-                }
-                R.id.nav_advanced -> {
-                    selectTab(R.id.navigation_advanced)
-                }
-                R.id.nav_settings -> {
-                    openSettingsScreen()
-                }
-                // Community & Links
-                R.id.nav_website -> {
-                    openUrl(Constants.AMNISHIELD_WEBSITE_URL)
-                }
-                R.id.nav_github -> {
-                    openUrl(Constants.GITHUB_REPO_URL)
-                }
-                R.id.nav_star_github -> {
-                    openUrl(Constants.GITHUB_REPO_URL)
-                }
-                R.id.nav_feedback -> {
-                    showFeedbackDialog()
-                }
-                R.id.nav_other_projects -> {
-                    openUrl(Constants.ALHAQ_STUDIO_URL)
-                }
+
+        binding.navComposeDrawer.setViewCompositionStrategy(
+            ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+        )
+        binding.navComposeDrawer.setContent {
+            val adaptiveState by adaptiveViewModel.state.collectAsState()
+            val currentDrawerState by drawerUiState
+            AmniShieldTheme(appTheme = adaptiveState.currentTheme) {
+                AmniShieldFloatingDrawerSheet(
+                    uiState = currentDrawerState,
+                    onSelectDestination = { destId ->
+                        handleDrawerDestination(destId)
+                    },
+                    onAuthActionClick = {
+                        drawerLayout.closeDrawer(GravityCompat.START)
+                        if (currentDrawerState.isSignedIn) {
+                            signOut()
+                        } else {
+                            signInWithGoogle()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
+                )
             }
-            drawerLayout.closeDrawer(GravityCompat.START)
-            true
         }
+    }
+
+    private fun handleDrawerDestination(destId: String) {
+        when (destId) {
+            DrawerDraftCatalog.ID_PROFILE -> openProfileScreen()
+            DrawerDraftCatalog.ID_SUPPORTER_PASS -> openPremiumScreen()
+            DrawerDraftCatalog.ID_BLOCKS -> selectTab(R.id.navigation_blocks)
+            DrawerDraftCatalog.ID_ROADMAP -> {
+                val intent = Intent(this, FragmentActivity::class.java).apply {
+                    putExtra("feature_type", "roadmap")
+                }
+                startActivity(intent)
+            }
+            DrawerDraftCatalog.ID_SUPPORT -> showSupportOptionsDialog()
+            DrawerDraftCatalog.ID_ADVANCED -> selectTab(R.id.navigation_advanced)
+            DrawerDraftCatalog.ID_SETTINGS -> openSettingsScreen()
+            DrawerDraftCatalog.ID_WEBSITE -> openUrl(Constants.AMNISHIELD_WEBSITE_URL)
+            DrawerDraftCatalog.ID_GITHUB, DrawerDraftCatalog.ID_STAR -> openUrl(Constants.GITHUB_REPO_URL)
+            DrawerDraftCatalog.ID_FEEDBACK -> showFeedbackDialog()
+            DrawerDraftCatalog.ID_OTHER_PROJECTS -> openUrl(Constants.ALHAQ_STUDIO_URL)
+        }
+        if (::drawerLayout.isInitialized) {
+            drawerLayout.closeDrawer(GravityCompat.START)
+        }
+    }
+
+    private fun buildDrawerUiState(
+        account: AmniShieldAccount? = null,
+        selectedItemId: String = drawerUiState.value.selectedItemId
+    ): DrawerDraftUiState {
+        val resolvedAccount = account ?: if (::googleSignInHelper.isInitialized) {
+            runCatching { googleSignInHelper.getLastSignedInAccount() }.getOrNull()
+        } else null
+        val savedName = savedPreferencesLoader.getProfileName()
+        val savedEmail = savedPreferencesLoader.getProfileEmail()
+        val displayName = savedName.ifBlank {
+            resolvedAccount?.displayName
+                ?: resolvedAccount?.email?.substringBefore("@")
+                ?: getString(R.string.guest_user)
+        }
+        val email = savedEmail.ifBlank {
+            resolvedAccount?.email ?: getString(R.string.not_signed_in)
+        }
+        val keyStore = runCatching { com.alhaq.amnishield.data.sync.SecureKeyStore(applicationContext) }.getOrNull()
+        val hasCloudSession = keyStore != null &&
+            (!keyStore.accessToken.isNullOrBlank() || !keyStore.refreshToken.isNullOrBlank())
+        val isSignedIn = isGoogleSignedInState.value || resolvedAccount != null || hasCloudSession
+        val activeShields = runCatching {
+            savedPreferencesLoader.loadAlwaysOnShieldsConfig().activeShieldTypes().size
+        }.getOrDefault(0)
+        val isProtectionActive = runCatching {
+            PermissionsManager(this).isAccessibilityServiceEnabled()
+        }.getOrDefault(false)
+
+        return DrawerDraftUiState(
+            userName = displayName,
+            userEmail = email,
+            isSignedIn = isSignedIn,
+            isPremium = premiumManager.isPremium(),
+            isFounder = premiumManager.isFounderPassActive(),
+            isProtectionActive = isProtectionActive,
+            activeShieldsCount = activeShields,
+            isCloudConnected = !savedPreferencesLoader.isStandaloneMode(),
+            isVaultUnlocked = !keyStore?.dekB64.isNullOrBlank(),
+            selectedItemId = selectedItemId,
+            appVersion = BuildConfig.VERSION_NAME
+        )
     }
 
     private fun openSettingsScreen() {
@@ -2037,105 +2145,7 @@ class MainActivity : AppCompatActivity() {
     }
     
     private fun updateNavigationHeader(account: AmniShieldAccount?) {
-        val headerView = binding.navView.getHeaderView(0)
-        val usernameView = headerView.findViewById<android.widget.TextView>(R.id.nav_header_username)
-        val emailView = headerView.findViewById<android.widget.TextView>(R.id.nav_header_email)
-        val profileImageView = headerView.findViewById<android.widget.ImageView>(R.id.nav_header_profile_image)
-
-        ensureDrawerBranding(headerView, profileImageView, account)
-        
-        val menu = binding.navView.menu
-        val signInItem = menu.findItem(R.id.nav_sign_in)
-        val signOutItem = menu.findItem(R.id.nav_sign_out)
-        val premiumItem = menu.findItem(R.id.nav_premium)
-        
-        val savedName = savedPreferencesLoader.getProfileName()
-        val savedEmail = savedPreferencesLoader.getProfileEmail()
-        val savedPhotoPath = savedPreferencesLoader.getProfileImageUri()
-        val customPhotoBitmap = savedPhotoPath?.let { path ->
-            runCatching {
-                val file = java.io.File(path)
-                if (file.exists()) android.graphics.BitmapFactory.decodeFile(file.absolutePath) else null
-            }.getOrNull()
-        }
-
-        if (account != null) {
-            usernameView.text = savedName.ifBlank {
-                account.displayName ?: account.email?.split("@")?.get(0) ?: getString(R.string.guest_user)
-            }
-            emailView.text = savedEmail.ifBlank { account.email ?: getString(R.string.not_signed_in) }
-            signInItem.isVisible = false
-            signOutItem.isVisible = true
-            premiumItem.title = getString(if (premiumManager.isPremium()) R.string.premium_nav_manage else R.string.premium_nav_upgrade)
-            if (customPhotoBitmap != null) {
-                profileImageView.setImageBitmap(customPhotoBitmap)
-            } else if (profileImageView.drawable == null && brandLogoBitmap != null) {
-                profileImageView.setImageBitmap(brandLogoBitmap)
-            }
-        } else {
-            usernameView.text = savedName.ifBlank { getString(R.string.guest_user) }
-            emailView.text = savedEmail.ifBlank { getString(R.string.not_signed_in) }
-            if (customPhotoBitmap != null) {
-                profileImageView.setImageBitmap(customPhotoBitmap)
-            } else if (brandLogoBitmap != null) {
-                profileImageView.setImageBitmap(brandLogoBitmap)
-            }
-            signInItem.isVisible = true
-            signOutItem.isVisible = false
-            premiumItem.title = getString(R.string.premium_nav_upgrade)
-        }
-    }
-    
-    private fun ensureDrawerBranding(
-        headerView: View,
-        profileImageView: android.widget.ImageView,
-        account: AmniShieldAccount?
-    ) {
-        drawerBannerDrawable?.let { ViewCompat.setBackground(headerView, it) }
-        if (account == null && brandLogoBitmap != null) {
-            profileImageView.setImageBitmap(brandLogoBitmap)
-        }
-
-        val needsBanner = drawerBannerDrawable == null
-        val needsLogo = brandLogoBitmap == null
-
-        if (!needsBanner && (!needsLogo || account != null)) {
-            return
-        }
-
-        lifecycleScope.launch(Dispatchers.IO) {
-            val banner = if (needsBanner) loadDrawerBannerDrawable() else null
-            val logo = if (needsLogo) loadBrandLogoBitmap() else null
-            withContext(Dispatchers.Main) {
-                banner?.let {
-                    drawerBannerDrawable = it
-                    ViewCompat.setBackground(headerView, it)
-                }
-                if (logo != null && brandLogoBitmap == null) {
-                    brandLogoBitmap = logo
-                }
-                if (account == null) {
-                    brandLogoBitmap?.let { profileImageView.setImageBitmap(it) }
-                }
-            }
-        }
-    }
-
-    private fun loadBrandLogoBitmap(): Bitmap? {
-        return runCatching {
-            assets.open(BRAND_LOGO_ASSET_PATH).use { inputStream ->
-                BitmapFactory.decodeStream(inputStream)
-            }
-        }.getOrNull()
-    }
-
-    private fun loadDrawerBannerDrawable(): Drawable? {
-        return runCatching {
-            assets.open(BRAND_BANNER_ASSET_PATH).use { inputStream ->
-                val bitmap = BitmapFactory.decodeStream(inputStream)
-                BitmapDrawable(resources, bitmap)
-            }
-        }.getOrNull()
+        drawerUiState.value = buildDrawerUiState(account = account)
     }
 
     /**
@@ -2536,7 +2546,5 @@ class MainActivity : AppCompatActivity() {
             "support@alhaq.uk",
             "alhaq.dst@gmail.com"
         )
-        private const val BRAND_LOGO_ASSET_PATH = "icons/Amnishield_Transparent_bg.png"
-        private const val BRAND_BANNER_ASSET_PATH = "icons/Blue and Pink Trendy Gradient Technology X-Frame Banner_20251028_204729_0000.png"
     }
 }

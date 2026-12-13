@@ -753,7 +753,10 @@ class PolicySyncManagerTest {
 
     @Test
     fun testFiveDeviceQuotaConstantsAndErrorCodes() {
-        assertEquals(5, PolicySyncManager.MAX_PAIRED_DEVICES)
+        assertEquals(2, PolicySyncManager.MAX_PAIRED_DEVICES)
+        assertEquals(10, PolicySyncManager.MAX_PAIRED_DEVICES_PRO)
+        assertEquals(2, PolicySyncManager.getMaxDevicesForPlan(false))
+        assertEquals(10, PolicySyncManager.getMaxDevicesForPlan(true))
         assertEquals("ERR_DEVICE_LIMIT_REACHED", PolicySyncManager.ERR_DEVICE_LIMIT_REACHED)
     }
 
@@ -1104,6 +1107,52 @@ class PolicySyncManagerTest {
         } catch (_: GeneralSecurityException) {
             // expected
         }
+    }
+
+    @Test
+    fun `applyPolicyPayload FORCE_REPLACE with unified_rules and always_on_shields enables blockers and reports unified count`() {
+        val unifiedOnlyPayload = JsonParser.parseString(
+            """
+            {
+              "schema_version": 2,
+              "schema_minor": 1,
+              "payload_version": "2.1",
+              "blocked_apps": [],
+              "blocked_domains": [],
+              "blocked_keywords": [],
+              "schedules": [],
+              "unified_rules": [
+                {
+                  "id": "rule_study_1",
+                  "name": "Study Guard",
+                  "status": "ACTIVE",
+                  "appTargets": { "com.instagram.android": "BLOCK_ENTIRE_APP" },
+                  "blockedDomains": ["reddit.com"],
+                  "blockedKeywords": ["spoiler"]
+                }
+              ],
+              "always_on_shields": {
+                "reels": { "enabled": true, "blockYoutubeShorts": true },
+                "website": { "enabled": true, "customDomains": ["tiktok.com"] },
+                "keyword": { "enabled": true, "customKeywords": ["casino"] }
+              }
+            }
+            """.trimIndent()
+        ).asJsonObject
+
+        val summary = PolicySyncManager.applyPolicyPayload(
+            context,
+            unifiedOnlyPayload,
+            PolicySyncManager.ApplyMode.FORCE_REPLACE
+        )
+
+        assertTrue(summary.success)
+        assertEquals(1, summary.unifiedRulesCount)
+        assertTrue(summary.message.contains("1 all-in-one"))
+        assertTrue(savedPrefs.isAppBlockerFeatureEnabled())
+        assertTrue(savedPrefs.isWebsiteBlockerEnabled())
+        assertTrue(savedPrefs.isKeywordBlockerEnabled())
+        assertTrue(savedPrefs.isReelBlockerEnabled())
     }
 
     private fun generateLicenseKeyForTest(payload: LicensePayload): String {

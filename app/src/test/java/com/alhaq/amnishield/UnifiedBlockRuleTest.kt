@@ -140,6 +140,7 @@ class UnifiedBlockRuleTest {
         assertEquals(51, adultSitesPack.items.size)
         assertEquals(40, gamblingSitesPack.items.size)
         assertEquals(26, adultKeywordsPack.items.size)
+        assertEquals(listOf("kw_adult"), PreloadedPacks.keywordPacks.map { it.id })
     }
 
     @Test

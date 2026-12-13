@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import com.alhaq.amnishield.BuildConfig
 import com.alhaq.amnishield.R
 import com.alhaq.amnishield.data.AmniShieldProductDetails
+import com.alhaq.amnishield.data.sync.SecureKeyStore
 import com.alhaq.amnishield.data.sync.SupabaseRest
 import com.alhaq.amnishield.databinding.FragmentPremiumFeaturesBinding
 import com.alhaq.amnishield.premium.PaymentManager
@@ -274,15 +275,15 @@ open class PremiumFeaturesFragment : Fragment() {
         val act = activity ?: return
         act.runOnUiThread {
             if (!isAdded || _binding == null) return@runOnUiThread
-            products[PremiumProducts.PRODUCT_MONTHLY]?.let { product ->
-                binding.txtMonthlyPrice.text = product.priceText
-            }
-            products[PremiumProducts.PRODUCT_YEARLY]?.let { product ->
-                binding.txtYearlyPrice.text = product.priceText
-            }
-            products[PremiumProducts.PRODUCT_LIFETIME]?.let { product ->
-                binding.txtLifetimePrice.text = product.priceText
-            }
+            products[PremiumProducts.PRODUCT_MONTHLY]?.priceText
+                ?.takeIf { it.isNotBlank() && !it.equals("Free", ignoreCase = true) }
+                ?.let { binding.txtMonthlyPrice.text = it }
+            products[PremiumProducts.PRODUCT_YEARLY]?.priceText
+                ?.takeIf { it.isNotBlank() && !it.equals("Free", ignoreCase = true) }
+                ?.let { binding.txtYearlyPrice.text = it }
+            products[PremiumProducts.PRODUCT_LIFETIME]?.priceText
+                ?.takeIf { it.isNotBlank() && !it.equals("Free", ignoreCase = true) }
+                ?.let { binding.txtLifetimePrice.text = it }
         }
     }
 
@@ -574,6 +575,16 @@ open class PremiumFeaturesFragment : Fragment() {
             try {
                 val rest = SupabaseRest()
                 val session = rest.verifyOtp(email, code, "email")
+                val appCtx = ctx.applicationContext
+                val resolvedEmail = session.email?.takeIf { it.isNotBlank() } ?: email.trim().lowercase()
+                runCatching { SecureKeyStore(appCtx).saveSession(session) }
+                preferencesLoader.saveUserProfile(
+                    userId = session.userId,
+                    email = resolvedEmail,
+                    displayName = preferencesLoader.getProfileName()
+                )
+                preferencesLoader.setProfileEmail(resolvedEmail, verified = true)
+                preferencesLoader.setPersonalCloudSyncEnabled(true)
                 val profile = rest.fetchProfile(session)
 
                 withContext(Dispatchers.Main) {

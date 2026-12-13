@@ -2170,6 +2170,18 @@ open class SavedPreferencesLoader(
         runCatching { com.alhaq.amnishield.data.sync.RealtimeClient.disconnectAll() }
     }
 
+    fun isDeveloperAdmin(): Boolean {
+        return context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+            .getBoolean("is_developer_admin", false)
+    }
+
+    fun setDeveloperAdmin(enabled: Boolean) {
+        context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("is_developer_admin", enabled)
+            .apply()
+    }
+
     fun isConsoleManaged(): Boolean {
         return getDeviceOperationMode() == MODE_CONSOLE_ENFORCED
     }

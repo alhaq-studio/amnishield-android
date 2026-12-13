@@ -59,35 +59,6 @@ object PreloadedPacks {
             description = "${KeywordPacks.adultKeywords.size} curated adult search terms (porn, nsfw, hentai, etc.)",
             icon = Icons.Outlined.Shield,
             items = KeywordPacks.adultKeywords.toList()
-        ),
-        PreloadedPack(
-            id = "kw_social",
-            title = "Social Media & Short Videos",
-            description = "12 keywords targeting reels, shorts, and social feeds",
-            icon = Icons.Outlined.Devices,
-            items = listOf(
-                "instagram", "tiktok", "facebook", "twitter", "x.com",
-                "reddit", "snapchat", "reels", "shorts", "tumblr", "pinterest", "threads"
-            )
-        ),
-        PreloadedPack(
-            id = "kw_gambling",
-            title = "Gambling & Betting",
-            description = "11 keywords for casino, betting, slots, and lotteries",
-            icon = Icons.Outlined.Casino,
-            items = listOf(
-                "casino", "betting", "poker", "gambling", "slots",
-                "stake", "bet365", "lottery", "roulette", "jackpot", "betfair"
-            )
-        ),
-        PreloadedPack(
-            id = "kw_gaming",
-            title = "Gaming & Live Streams",
-            description = "7 keywords for gaming feeds, streams, and Discord",
-            icon = Icons.Outlined.SportsEsports,
-            items = listOf(
-                "twitch", "steam", "roblox", "minecraft", "kick.com", "discord", "fortnite"
-            )
         )
     )
 

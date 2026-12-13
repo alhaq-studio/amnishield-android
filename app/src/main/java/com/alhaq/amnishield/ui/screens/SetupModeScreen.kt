@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alhaq.amnishield.utils.FeatureGates
 
 enum class SetupModeChoice {
     OFFLINE_STANDALONE,
@@ -171,16 +172,25 @@ fun SetupModeScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Option 2: Cloud Sync & Pairing
+            val adminPortalEnabled = FeatureGates.isAdminPortalEnabled()
             SetupModeOptionCard(
                 title = "Connect Amni Ecosystem (Cloud Sync & Pairing)",
                 badgeText = "[OPTIONAL MULTI-DEVICE]",
-                description = "Synchronize rules, schedules, and website filters across Android, Windows PC, and Browser Extensions via your account or a 6-digit Console PIN. You can also enable or disable this anytime in Settings.",
+                description = if (adminPortalEnabled) {
+                    "Synchronize rules, schedules, and website filters across Android, Windows PC, and Browser Extensions via your account or a 6-digit Console PIN. You can also enable or disable this anytime in Settings."
+                } else {
+                    "Synchronize encrypted rules, schedules, and website filters across your Android, Windows PC, and Browser Extensions via your account or a 6-digit pairing PIN. You can switch back offline anytime in Settings."
+                },
                 icon = Icons.Outlined.Devices,
                 badgeColor = MaterialTheme.colorScheme.tertiary,
                 isSelected = selectedChoice == SetupModeChoice.CLOUD_SYNC,
                 bulletPoints = listOf(
                     "Cross-device rule sync with Windows PC and Browser Extension",
-                    "Manage devices remotely via Web Console or 6-digit PIN",
+                    if (adminPortalEnabled) {
+                        "Manage devices remotely via Web Console or 6-digit PIN"
+                    } else {
+                        "End-to-end encrypted rule sync via 6-digit pairing PIN or QR"
+                    },
                     "Encrypted cloud policy backup and force-apply remote updates",
                     "Switch back to offline mode anytime from Settings"
                 ),

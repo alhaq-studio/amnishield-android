@@ -1178,13 +1178,13 @@ private fun KeywordsTargetPickerTab(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Preloaded Keyword Packs",
+                    text = "Preloaded Keyword Pack",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "One-tap import curated keyword packs.",
+                    text = "One-tap import the curated adult keyword pack.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

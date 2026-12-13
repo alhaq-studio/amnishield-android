@@ -1105,7 +1105,7 @@ fun ManageShieldKeywordsSheet(
             }
 
             Text(
-                text = "Curated Keyword Packs",
+                text = "Curated Keyword Pack",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary

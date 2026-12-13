@@ -3,6 +3,10 @@ package com.alhaq.amnishield.ui.screens
 import android.app.Application
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
@@ -202,10 +206,16 @@ class OnboardingFlowUiTest {
         composeRule.onNodeWithTag("onboarding_auth_tab_signup").performScrollTo().performClick()
         composeRule.onNodeWithText("Create Account & Connect").performScrollTo().assertIsDisplayed()
 
+        // Create account tab also exposes Email Code (OTP) option and toggles cleanly
+        composeRule.onNodeWithTag("onboarding_cloud_use_otp_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Send Verification Code").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Use password instead").performScrollTo().performClick()
+        composeRule.onNodeWithText("Create Account & Connect").performScrollTo().assertIsDisplayed()
+
         // Inline validation blocks malformed email
         composeRule.onNodeWithTag("onboarding_cloud_email_input").performScrollTo().performTextInput("invalid-email")
         composeRule.onNodeWithTag("onboarding_cloud_password_input").performScrollTo().performTextInput("secret123")
-        composeRule.onNodeWithTag("onboarding_cloud_auth_submit").performScrollTo().performClick()
+        composeRule.onNodeWithTag("onboarding_cloud_auth_submit").performScrollTo().assertIsEnabled().performClick()
         composeRule.onNodeWithText("Enter a valid email address.").performScrollTo().assertIsDisplayed()
 
         // Continue with Cloud Sync enabled -> persists non-standalone mode & appears on Step 6 summary
@@ -421,5 +431,67 @@ class OnboardingFlowUiTest {
         composeRule.onNodeWithText("Connect Amni Ecosystem (Cloud Sync & Pairing)").performScrollTo().performClick()
         composeRule.onNodeWithText("Continue with Cloud Sync").assertIsDisplayed().performClick()
         assertTrue(cloudChosen)
+    }
+
+    @Test
+    fun step4CloudAccountStep_darkTheme_enablesSubmitOnInput_andOffersOtpInCreateAccount() {
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.COSMIC_NIGHT) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    OnboardingCloudAccountStep(
+                        isCloudModeSelected = true,
+                        signedInEmail = "",
+                        onSelectLocalPrivate = {},
+                        onSelectCloudConnected = {},
+                        onCloudAuthenticated = {},
+                        onClearSignedInAccount = {}
+                    )
+                }
+            }
+        }
+
+        // Submit starts disabled until email + password are provided
+        composeRule.onNodeWithTag("onboarding_cloud_auth_submit").performScrollTo().assertIsNotEnabled()
+
+        // Switch to Create account tab -> OTP option remains available
+        composeRule.onNodeWithTag("onboarding_auth_tab_signup").performScrollTo().performClick()
+        composeRule.onNodeWithTag("onboarding_cloud_use_otp_btn").performScrollTo().assertIsDisplayed()
+
+        // Entering email + password enables the primary submit button
+        composeRule.onNodeWithTag("onboarding_cloud_email_input").performScrollTo().performTextInput("user@example.com")
+        composeRule.onNodeWithTag("onboarding_cloud_password_input").performScrollTo().performTextInput("secret123")
+        composeRule.onNodeWithTag("onboarding_cloud_auth_submit").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun step4CloudAccountStep_founderDarkTheme_compactPhoneLargeFont_rendersWithoutClipping() {
+        composeRule.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.FontScale(1.5f) then
+                    DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 640.dp))
+            ) {
+                AmniShieldTheme(appTheme = AppTheme.FOUNDER_OBSIDIAN) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        OnboardingCloudAccountStep(
+                            isCloudModeSelected = true,
+                            signedInEmail = "",
+                            onSelectLocalPrivate = {},
+                            onSelectCloudConnected = {},
+                            onCloudAuthenticated = {},
+                            onClearSignedInAccount = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("onboarding_auth_tab_signin").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_auth_tab_signup").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("onboarding_cloud_use_otp_btn").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Send Verification Code").performScrollTo().assertIsDisplayed()
     }
 }

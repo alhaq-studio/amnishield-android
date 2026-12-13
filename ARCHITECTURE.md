@@ -77,8 +77,15 @@ AmniShield provides optional multi-platform policy synchronization across Androi
 3. **Zero-Knowledge E2EE (`SyncCryptoEngine.kt`) & Transport Layer (`SupabaseRest.kt`):**
    - Client-side PBKDF2-HMAC-SHA256 (600,000 iterations) KEK derivation and AES-256-GCM DEK wrapping (`public.vault`) + record encryption (`public.sync_records`, wire format `v1:<iv_b64>:<ct_b64>` with AAD `<userId>:<recordKey>`). Cleartext uploads to `sync_records` are strictly forbidden.
    - Lightweight, zero-proprietary-SDK HTTP REST implementation with BuildConfig-driven Supabase/FCM endpoints, mutex-serialized JWT token refresh (`PolicySyncManager.resolveActiveSession`), atomic authenticated pairing RPCs (`create_pairing_session`, `claim_pairing_token`), and full server-side account erasure (`POST /functions/v1/delete-account`).
-4. **Adaptive UI Integration:**
-   - Live pairing flows via 6-digit PIN and local SVG QR codes in `ProfileScreen.kt` and `SettingsScreen.kt`, unified sign-out teardown (`PolicySyncManager.clearSessionOnSignOut`), and real-time cloud sync status badges in `AmniShieldAdaptiveApp.kt`.
+4. **Adaptive UI Integration, Modular Safeguards & Onboarding (`feat/cloud-sync-v2-rules`):**
+   - Modular tonal Cloud Sync UI isolated in `CloudSyncProfileComponents.kt` and integrated into `ProfileScreen.kt` (inheriting `main`'s redesigned M3 tonal profile & backup safeguards) and `SettingsScreen.kt` (direct `Profile Mode & Cloud Sync` navigation row under Profile).
+   - **Local / Private Mode UI Lockdown:** Explicit `Local / Private` (100% offline default) vs `Cloud Connected` mode switch in `ProfileScreen.kt` and clean minimalist Onboarding Step 4 (`OnboardingCloudAccountStep.kt` inside the 6-step `OnboardingScreen.kt` flow, summarized on Step 6). Whenever `isStandaloneMode()` is true, `Sync Hub` is collapsed/grayed out, `Personal cloud sync` switch is OFF/disabled, and `SettingsScreen` Pull/Push controls are disabled.
+   - **Security & Account Safeguards (`AccountEmailLinkPolicy.kt`, `PremiumManager.kt`):**
+     - Global Anti-Bypass Protection (`AccountEmailLinkPolicy.resolveGlobalSyncChallenges` + `RestoreBypassChallengeDialog`) guards remote Pull/Force-Apply, Merge, Push, Pre-Sync Snapshot Restore, Unlink, Cloud-to-Local downgrade, and Account Deletion.
+     - Google Account linking enforces email-consistency against any existing signed-in/verified account email (`ProfileFragment.kt`, `MainActivity.kt`), rejecting mismatches with sign-out & recovery guidance.
+     - Account Deletion warns users of permanent data loss and blocks deletion while `PremiumManager.hasActivePaidSubscription()` is true until the recurring subscription is cancelled first.
+   - Live pairing flows via 6-digit PIN, local SVG QR codes, direct `https://app.amnishield.com` Sync Hub link (developer-gated under `FeatureGates.kt` + `profiles.is_developer_admin` per `FEATURE_GATES.md`), unified sign-out teardown (`PolicySyncManager.clearSessionOnSignOut`), and real-time cloud sync status badges in `AmniShieldAdaptiveApp.kt`.
+   - **Target 3-Axis Governance & Decoupled Protection Plan:** See [`docs/ADMIN_CONSOLE_PLAN.md`](docs/ADMIN_CONSOLE_PLAN.md) for the approved Pass 1 & Pass 2 architecture (`GlobalBypassConfig`, `AppLockConfig`, `AntiUninstallConfig`, foreground-only Realtime + PlayStore FCM `SYNC_POLICY_PING`, and tamper-proof Portal Guard).
 
 ---
 

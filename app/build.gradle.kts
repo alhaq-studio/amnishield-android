@@ -48,7 +48,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 147
-        versionName = "0.4.1 (2026.11.25)"
+        versionName = "0.4.1 (2026.12.06)"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Fix for 16 KB page size devices (Android 15+)
