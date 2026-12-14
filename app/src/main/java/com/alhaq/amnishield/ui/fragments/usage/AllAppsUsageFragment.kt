@@ -903,6 +903,7 @@ class AllAppsUsageFragment : Fragment() {
         override fun getItemCount(): Int = items.size
     }
 
+    @Suppress("DEPRECATION")
     fun hasUsageStatsPermission(context: Context): Boolean {
         val appOpsManager = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -912,7 +913,6 @@ class AllAppsUsageFragment : Fragment() {
                 context.packageName
             )
         } else {
-            @Suppress("DEPRECATION")
             appOpsManager.checkOpNoThrow(
                 AppOpsManager.OPSTR_GET_USAGE_STATS,
                 android.os.Process.myUid(),

@@ -22,6 +22,8 @@ package com.alhaq.amnishield.blockers
 import android.view.accessibility.AccessibilityNodeInfo
 import com.alhaq.amnishield.utils.ScheduleUtils
 import com.alhaq.amnishield.utils.TimeTools
+import com.alhaq.amnishield.utils.obtainCopyCompat
+import com.alhaq.amnishield.utils.recycleCompat
 
 class ReelBlocker : BaseBlocker() {
 
@@ -331,7 +333,7 @@ class ReelBlocker : BaseBlocker() {
             val description = node.contentDescription?.toString().orEmpty()
             description.ifBlank { null }
         } finally {
-            node.recycle()
+            node.recycleCompat()
         }
     }
 
@@ -419,12 +421,15 @@ class ReelBlocker : BaseBlocker() {
     private fun findElementByDescription(node: AccessibilityNodeInfo?, desc: String): AccessibilityNodeInfo? {
         if (node == null) return null
         if (node.contentDescription?.toString() == desc) {
-            return AccessibilityNodeInfo.obtain(node)
+            return node.obtainCopyCompat()
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = findElementByDescription(child, desc)
-            child.recycle()
+            val found = try {
+                findElementByDescription(child, desc)
+            } finally {
+                child.recycleCompat()
+            }
             if (found != null) return found
         }
         return null

@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.util.LruCache
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.alhaq.amnishield.utils.obtainCopyCompat
+import com.alhaq.amnishield.utils.recycleCompat
 import java.util.ArrayDeque
 import java.util.Locale
 
@@ -247,7 +249,7 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
                 }
             } catch (_: Exception) {
             } finally {
-                recursionResultNodes.forEach { it.recycle() }
+                recursionResultNodes.forEach { it.recycleCompat() }
                 recursionResultNodes.clear()
             }
         } else if (!effectivePackage.isNullOrEmpty()) {
@@ -280,7 +282,7 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
                 }
             } catch (_: Exception) {
             } finally {
-                recursionResultNodes.forEach { it.recycle() }
+                recursionResultNodes.forEach { it.recycleCompat() }
                 recursionResultNodes.clear()
             }
         }
@@ -351,20 +353,20 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
                             try {
                                 goNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                             } finally {
-                                goNode.recycle()
+                                goNode.recycleCompat()
                             }
                         } else {
                             return KeywordBlockerResult(resultDetectWord = detectedAdultKeyword)
                         }
                     }
                 } finally {
-                    goBtnNode.recycle()
+                    goBtnNode.recycleCompat()
                 }
             } finally {
-                editUrlBar.recycle()
+                editUrlBar.recycleCompat()
             }
         } finally {
-            displayUrlTextNode?.recycle()
+            displayUrlTextNode?.recycleCompat()
         }
 
         return KeywordBlockerResult(resultDetectWord = detectedAdultKeyword)
@@ -379,7 +381,7 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
         } catch (_: Exception) {
             null
         } finally {
-            recursionResultNodes.forEach { it.recycle() }
+            recursionResultNodes.forEach { it.recycleCompat() }
             recursionResultNodes.clear()
         }
     }
@@ -390,24 +392,27 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
     ): AccessibilityNodeInfo? {
         packageName ?: return null
         val nodesToVisit: ArrayDeque<AccessibilityNodeInfo> = ArrayDeque()
-        nodesToVisit.add(AccessibilityNodeInfo.obtain(rootNode))
+        nodesToVisit.add(rootNode.obtainCopyCompat())
         try {
             while (nodesToVisit.isNotEmpty()) {
                 val node = nodesToVisit.removeFirst()
-                if (node.packageName == packageName && node.className == "android.widget.EditText") {
-                    return AccessibilityNodeInfo.obtain(node)
-                }
-                for (i in 0 until node.childCount) {
-                    val child = node.getChild(i)
-                    if (child != null) {
-                        nodesToVisit.addLast(child)
+                try {
+                    if (node.packageName == packageName && node.className == "android.widget.EditText") {
+                        return node.obtainCopyCompat()
                     }
+                    for (i in 0 until node.childCount) {
+                        val child = node.getChild(i)
+                        if (child != null) {
+                            nodesToVisit.addLast(child)
+                        }
+                    }
+                } finally {
+                    node.recycleCompat()
                 }
-                node.recycle()
             }
         } finally {
             while (nodesToVisit.isNotEmpty()) {
-                nodesToVisit.removeFirst().recycle()
+                nodesToVisit.removeFirst().recycleCompat()
             }
         }
         return null
@@ -421,15 +426,18 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
         node ?: return
 
         if (node.className == targetClassName) {
-            recursionResultNodes.add(AccessibilityNodeInfo.obtain(node))
+            recursionResultNodes.add(node.obtainCopyCompat())
             if (returnOnFirstResult) return
         }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i)
             if (child != null) {
-                findNodesByClassName(child, targetClassName, returnOnFirstResult)
-                child.recycle()
+                try {
+                    findNodesByClassName(child, targetClassName, returnOnFirstResult)
+                } finally {
+                    child.recycleCompat()
+                }
                 if (returnOnFirstResult && recursionResultNodes.isNotEmpty()) return
             }
         }
@@ -463,8 +471,11 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
         }
 
         val parentNode = node.parent
-        val parentId = parentNode?.viewIdResourceName?.lowercase(Locale.ROOT)
-        parentNode?.recycle()
+        val parentId = try {
+            parentNode?.viewIdResourceName?.lowercase(Locale.ROOT)
+        } finally {
+            parentNode?.recycleCompat()
+        }
         if (!parentId.isNullOrEmpty() && SEARCH_KEYWORD_HINTS.any { parentId.contains(it) }) {
             return true
         }
@@ -524,7 +535,7 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
                 }
             } catch (_: Exception) {
             } finally {
-                try { sourceNode.recycle() } catch (_: Exception) {}
+                sourceNode.recycleCompat()
             }
         }
 
@@ -548,7 +559,7 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
                 }
             } catch (_: Exception) {
             } finally {
-                try { focusedNode.recycle() } catch (_: Exception) {}
+                focusedNode.recycleCompat()
             }
         }
 
@@ -599,7 +610,7 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
             }
         } finally {
             for (node in editableNodes) {
-                try { node.recycle() } catch (_: Exception) {}
+                node.recycleCompat()
             }
         }
 
@@ -622,24 +633,27 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
         val results = mutableListOf<AccessibilityNodeInfo>()
         val nodesToVisit = ArrayDeque<AccessibilityNodeInfo>()
         try {
-            nodesToVisit.add(AccessibilityNodeInfo.obtain(rootNode))
+            nodesToVisit.add(rootNode.obtainCopyCompat())
             while (nodesToVisit.isNotEmpty() && results.size < 10) {
                 val current = nodesToVisit.removeFirst()
-                if (isEditableOrInputField(current)) {
-                    results.add(AccessibilityNodeInfo.obtain(current))
-                }
-                for (i in 0 until current.childCount) {
-                    val child = current.getChild(i)
-                    if (child != null) {
-                        nodesToVisit.addLast(child)
+                try {
+                    if (isEditableOrInputField(current)) {
+                        results.add(current.obtainCopyCompat())
                     }
+                    for (i in 0 until current.childCount) {
+                        val child = current.getChild(i)
+                        if (child != null) {
+                            nodesToVisit.addLast(child)
+                        }
+                    }
+                } finally {
+                    current.recycleCompat()
                 }
-                current.recycle()
             }
         } catch (_: Exception) {
         } finally {
             while (nodesToVisit.isNotEmpty()) {
-                try { nodesToVisit.removeFirst().recycle() } catch (_: Exception) {}
+                nodesToVisit.removeFirst().recycleCompat()
             }
         }
         return results

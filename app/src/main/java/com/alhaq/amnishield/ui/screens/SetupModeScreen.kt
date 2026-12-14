@@ -174,12 +174,16 @@ fun SetupModeScreen(
             // Option 2: Cloud Sync & Pairing
             val adminPortalEnabled = FeatureGates.isAdminPortalEnabled()
             SetupModeOptionCard(
-                title = "Connect Amni Ecosystem (Cloud Sync & Pairing)",
+                title = if (adminPortalEnabled) {
+                    "Connect Amni Ecosystem (Cloud Sync & Pairing)"
+                } else {
+                    "Connect Amni Ecosystem (Cloud Sync)"
+                },
                 badgeText = "[OPTIONAL MULTI-DEVICE]",
                 description = if (adminPortalEnabled) {
                     "Synchronize rules, schedules, and website filters across Android, Windows PC, and Browser Extensions via your account or a 6-digit Console PIN. You can also enable or disable this anytime in Settings."
                 } else {
-                    "Synchronize encrypted rules, schedules, and website filters across your Android, Windows PC, and Browser Extensions via your account or a 6-digit pairing PIN. You can switch back offline anytime in Settings."
+                    "Synchronize encrypted rules, schedules, and website filters across your Android, Windows PC, and Browser Extensions via your Amni Account. You can switch back offline anytime in Settings."
                 },
                 icon = Icons.Outlined.Devices,
                 badgeColor = MaterialTheme.colorScheme.tertiary,
@@ -189,7 +193,7 @@ fun SetupModeScreen(
                     if (adminPortalEnabled) {
                         "Manage devices remotely via Web Console or 6-digit PIN"
                     } else {
-                        "End-to-end encrypted rule sync via 6-digit pairing PIN or QR"
+                        "End-to-end encrypted rule sync across your signed-in devices"
                     },
                     "Encrypted cloud policy backup and force-apply remote updates",
                     "Switch back to offline mode anytime from Settings"

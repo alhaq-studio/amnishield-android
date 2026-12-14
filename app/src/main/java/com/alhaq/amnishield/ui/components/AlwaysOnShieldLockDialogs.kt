@@ -1227,7 +1227,7 @@ fun ShieldIgnoredAppsSheet(
                 .mapNotNull { info ->
                     val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                     if (pkg == context.packageName) return@mapNotNull null
-                    val label = info.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
+                    val label = info.loadLabel(pm).toString().ifBlank { pkg }
                     pkg to label
                 }
                 .distinctBy { it.first }

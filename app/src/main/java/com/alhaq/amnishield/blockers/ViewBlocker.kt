@@ -1,6 +1,7 @@
 package com.alhaq.amnishield.blockers
 
 import android.view.accessibility.AccessibilityNodeInfo
+import com.alhaq.amnishield.utils.recycleCompat
 
 /**
  * Legacy short-form video blocker. Detection of YouTube Shorts, Instagram
@@ -22,7 +23,7 @@ class ViewBlocker : BaseBlocker() {
                     null
                 } else {
                     for (i in 1 until matches.size) {
-                        matches[i].recycle()
+                        matches[i].recycleCompat()
                     }
                     matches[0]
                 }

@@ -732,7 +732,7 @@ class MainActivity : AppCompatActivity() {
                 ?: data.getQueryParameter("code")
 
             // 0. Ephemeral Device Pairing via Web Console QR Code or PIN Link
-            if (isPairRequest && !pairPin.isNullOrBlank()) {
+            if (isPairRequest && !pairPin.isNullOrBlank() && com.alhaq.amnishield.utils.FeatureGates.isAdminPortalEnabled(savedPreferencesLoader.isDeveloperAdmin())) {
                 val deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
                 Toast.makeText(this, "Linking device with PIN: $pairPin...", Toast.LENGTH_SHORT).show()
                 lifecycleScope.launch(Dispatchers.IO) {

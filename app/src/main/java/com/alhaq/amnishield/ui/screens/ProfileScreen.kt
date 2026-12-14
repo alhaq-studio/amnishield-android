@@ -1450,7 +1450,7 @@ fun ProfileScreen(
     }
 
     // PAIRING 6-DIGIT PIN DIALOG
-    if (showPairingDialog) {
+    if (showPairingDialog && adminPortalEnabled) {
         PairingPinDialog(
             pinInput = pairingPinInput,
             onPinInputChange = { pairingPinInput = it },

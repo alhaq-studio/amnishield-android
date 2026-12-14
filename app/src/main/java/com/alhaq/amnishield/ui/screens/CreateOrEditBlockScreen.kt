@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -72,7 +73,7 @@ internal fun resolveBlockRuleForDraftOrSave(
     val resolvedStatus = if (!isFinalSave) {
         initialRule?.status ?: BlockRuleStatus.INACTIVE_MANUAL
     } else if (isPersistedRule) {
-        initialRule!!.status
+        initialRule.status
     } else if (hasSchedulesOrLimits) {
         BlockRuleStatus.ACTIVE
     } else {
@@ -1556,7 +1557,7 @@ private fun PauseOptionsBottomSheet(
 
 private fun presetIcon(presetId: String): ImageVector = when (presetId) {
     "sleep" -> Icons.Outlined.Bedtime
-    "study" -> Icons.Outlined.MenuBook
+    "study" -> Icons.AutoMirrored.Outlined.MenuBook
     "work" -> Icons.Outlined.WorkOutline
     "morning" -> Icons.Outlined.WbSunny
     "evening" -> Icons.Outlined.NightsStay

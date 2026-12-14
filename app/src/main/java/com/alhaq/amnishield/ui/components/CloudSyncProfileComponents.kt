@@ -546,7 +546,7 @@ fun SyncHubSectionRow(
                                 )
                             }
                         }
-                    } else {
+                    } else if (adminPortalEnabled) {
                         FilledTonalButton(
                             onClick = onScanQr,
                             enabled = !isSyncActionInProgress,

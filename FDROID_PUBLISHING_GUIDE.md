@@ -42,7 +42,7 @@ AuthorName: Habib Mukhlis
 SourceCode: https://github.com/alhaq-studio/amnishield-android
 IssueTracker: https://github.com/alhaq-studio/amnishield-android/issues
 Changelog: https://github.com/alhaq-studio/amnishield-android/blob/HEAD/CHANGELOG.md
-Donate: https://alhaq-initiative.org/donate
+Donate: https://alhaq.uk/support
 
 RepoType: git
 Repo: https://github.com/alhaq-studio/amnishield-android.git

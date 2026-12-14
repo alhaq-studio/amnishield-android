@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -26,6 +27,28 @@ class StartFocusMode(
 
     private var pendingFocusDuration: Long? = null
     private var pendingFocusMode: Int? = null
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val duration = pendingFocusDuration
+            val mode = pendingFocusMode
+            if (duration != null && mode != null && context != null) {
+                startFocusModeSession(duration, mode)
+            }
+        } else {
+            context?.let { ctx ->
+                Toast.makeText(
+                    ctx,
+                    ctx.getString(R.string.notification_permission_required),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        pendingFocusDuration = null
+        pendingFocusMode = null
+    }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         // Inflate the custom dialog layout
@@ -62,34 +85,6 @@ class StartFocusMode(
             .show()
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            if (granted) {
-                val duration = pendingFocusDuration
-                val mode = pendingFocusMode
-                if (duration != null && mode != null) {
-                    startFocusModeSession(duration, mode)
-                }
-            } else {
-                Toast.makeText(
-                    requireContext(),
-                    getString(R.string.notification_permission_required),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-            pendingFocusDuration = null
-            pendingFocusMode = null
-        } else {
-            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        }
-    }
-
     private fun ensureNotificationPermission(duration: Long, mode: Int): Boolean {
         if (hasNotificationPermission()) {
             return true
@@ -98,10 +93,7 @@ class StartFocusMode(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pendingFocusDuration = duration
             pendingFocusMode = mode
-            requestPermissions(
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                NOTIFICATION_PERMISSION_REQUEST_CODE
-            )
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             showNotificationPermissionDialog()
         }
@@ -160,9 +152,4 @@ class StartFocusMode(
         )
         onPositiveButtonPressed()
     }
-
-    private companion object {
-        private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
-    }
-
 }

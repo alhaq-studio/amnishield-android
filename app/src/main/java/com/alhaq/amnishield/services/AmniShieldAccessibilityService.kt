@@ -36,6 +36,7 @@ import androidx.core.content.edit
 import com.alhaq.amnishield.Constants
 import com.alhaq.amnishield.CrashLogger
 import com.alhaq.amnishield.R
+import com.alhaq.amnishield.utils.recycleCompat
 import android.app.usage.UsageStatsManager
 import android.os.SystemClock
 import com.alhaq.amnishield.blockers.AppBlocker
@@ -698,7 +699,7 @@ class AmniShieldAccessibilityService : BaseBlockingService() {
             android.util.Log.e("AmniShield", "Accessibility pipeline error", t)
             crashLogger.logNonFatalError("AccessibilityService", "Pipeline error", Exception(t))
         } finally {
-            rootNode?.recycle()
+            rootNode?.recycleCompat()
         }
     }
 
@@ -945,7 +946,7 @@ class AmniShieldAccessibilityService : BaseBlockingService() {
                 }
             }
         } finally {
-            rootNode.recycle()
+            rootNode.recycleCompat()
         }
     }
 
@@ -1466,12 +1467,18 @@ class AmniShieldAccessibilityService : BaseBlockingService() {
 
     private fun isRuleCurrentlyActive(rule: AppBlockScheduleRule, nowMillis: Long): Boolean {
         if (!rule.isRuleEnabled) return false
+        // Defensive Elvis guards kept because Gson reflection can leave non-null fields null on legacy JSON
+        @Suppress("USELESS_ELVIS")
         val recurrence = rule.recurrence ?: AppBlockScheduleRule.Recurrence.DAILY
         return when (recurrence) {
             AppBlockScheduleRule.Recurrence.ALWAYS -> true
             AppBlockScheduleRule.Recurrence.HOURLY -> rule.activeUntilMillis > nowMillis
             AppBlockScheduleRule.Recurrence.DAILY -> ScheduleUtils.isDailyWindowActive(rule.startMinute, rule.endMinute, nowMillis)
-            AppBlockScheduleRule.Recurrence.WEEKLY -> ScheduleUtils.isWeeklyWindowActive(rule.startMinute, rule.endMinute, rule.selectedDays ?: emptySet(), nowMillis)
+            AppBlockScheduleRule.Recurrence.WEEKLY -> {
+                @Suppress("USELESS_ELVIS")
+                val selectedDays = rule.selectedDays ?: emptySet()
+                ScheduleUtils.isWeeklyWindowActive(rule.startMinute, rule.endMinute, selectedDays, nowMillis)
+            }
         }
     }
 
@@ -1610,6 +1617,8 @@ class AmniShieldAccessibilityService : BaseBlockingService() {
         val nowMillis = System.currentTimeMillis()
         var latestEnd: Long? = null
         rules.forEach { rule ->
+            // Defensive Elvis guards kept because Gson reflection can leave non-null fields null on legacy JSON
+            @Suppress("USELESS_ELVIS")
             val recurrence = rule.recurrence ?: AppBlockScheduleRule.Recurrence.DAILY
             val candidateEnd = when (recurrence) {
                 AppBlockScheduleRule.Recurrence.ALWAYS -> nowMillis + (24L * 60L * 60L * 1000L)
@@ -1620,7 +1629,9 @@ class AmniShieldAccessibilityService : BaseBlockingService() {
                     ScheduleUtils.getDailyWindowEndTime(rule.startMinute, rule.endMinute, nowMillis)
                 }
                 AppBlockScheduleRule.Recurrence.WEEKLY -> {
-                    ScheduleUtils.getWeeklyWindowEndTime(rule.startMinute, rule.endMinute, rule.selectedDays ?: emptySet(), nowMillis)
+                    @Suppress("USELESS_ELVIS")
+                    val selectedDays = rule.selectedDays ?: emptySet()
+                    ScheduleUtils.getWeeklyWindowEndTime(rule.startMinute, rule.endMinute, selectedDays, nowMillis)
                 }
             }
             if (candidateEnd != null) {

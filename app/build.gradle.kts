@@ -154,7 +154,6 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.okhttp)
     implementation(libs.androidx.security.crypto)
-    add("playstoreImplementation", libs.firebase.messaging)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
@@ -168,11 +167,6 @@ dependencies {
     implementation(libs.timerangepicker)
     implementation(libs.zxing.android.embedded)
     implementation(libs.zxing.core)
-
-    add("playstoreImplementation", libs.play.services.auth)
-    add("playstoreImplementation", libs.billing.ktx)
-    add("universalImplementation", libs.play.services.auth)
-    add("universalImplementation", libs.billing.ktx)
 
     // Jetpack Compose Dependencies
     implementation(platform(libs.androidx.compose.bom))
@@ -192,6 +186,11 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+val playstoreDepsScript = file("playstore-dependencies.gradle.kts")
+if (!isFdroidBuild && playstoreDepsScript.exists()) {
+    apply(from = playstoreDepsScript)
 }
 
 tasks.configureEach {

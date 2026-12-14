@@ -43,21 +43,17 @@ fun SwipeableNotificationReportCard(
     onDelete: () -> Unit,
     onQuickAction: (String) -> Unit
 ) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.StartToEnd || value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                true
-            } else {
-                false
-            }
-        }
-    )
+    val dismissState = rememberSwipeToDismissBoxState()
 
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromStartToEnd = true,
         enableDismissFromEndToStart = true,
+        onDismiss = { direction ->
+            if (direction == SwipeToDismissBoxValue.StartToEnd || direction == SwipeToDismissBoxValue.EndToStart) {
+                onDelete()
+            }
+        },
         backgroundContent = {
             val isDismissing = dismissState.targetValue != SwipeToDismissBoxValue.Settled
             val bgColor by animateColorAsState(

@@ -428,7 +428,7 @@ class OnboardingFlowUiTest {
         assertTrue(offlineChosen)
         assertFalse(cloudChosen)
 
-        composeRule.onNodeWithText("Connect Amni Ecosystem (Cloud Sync & Pairing)").performScrollTo().performClick()
+        composeRule.onNodeWithText("Connect Amni Ecosystem (Cloud Sync)").performScrollTo().performClick()
         composeRule.onNodeWithText("Continue with Cloud Sync").assertIsDisplayed().performClick()
         assertTrue(cloudChosen)
     }
