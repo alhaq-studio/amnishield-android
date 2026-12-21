@@ -234,3 +234,5 @@ Because the Google Play Store registry binds permanently to the `applicationId`,
 
 This project is licensed under the **GNU General Public License v3.0**.
 See [LICENSE](LICENSE) for the full text.
+
+Built by Al-Haq Studio, the builder wing of Al-Haq, as part of the Amni family. Al-Haq Initiative is the mission behind the work. Website: https://alhaq.uk Product website: https://amnishield.com
