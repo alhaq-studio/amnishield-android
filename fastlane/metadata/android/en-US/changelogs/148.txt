@@ -1,0 +1,6 @@
+AmniShield v0.5 (148)
+- Streamlined 4-tab Jetpack Compose shell (Insights, Shield, Focus, Settings) with zero global top app bar or drawer.
+- Real Inter bold/semibold typography weights, flat tonal cards, and zero placeholder defaults.
+- Strict Step 5 Accessibility onboarding gate and 15-minute Accessibility watchdog alerts.
+- Throttled browser/Reels disk writes and 100% on-device Focus Advisor recommendations.
+- Retired micro-config screens and redundant universal flavor; F-Droid build hygiene updates.

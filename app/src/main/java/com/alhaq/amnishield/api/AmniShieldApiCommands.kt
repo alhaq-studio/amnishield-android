@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.util.Log
 import com.alhaq.amnishield.blockers.FocusModeBlocker
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
-import com.google.gson.Gson
 import java.util.Locale
 
 /**
@@ -14,7 +13,6 @@ import java.util.Locale
  */
 object AmniShieldApiCommands {
     private const val TAG = "AmniShieldApiCommands"
-    private val gson = Gson()
 
     suspend fun runCommand(context: Context, commandName: String?, args: Bundle): Boolean {
         val command = ApiCommand.fromNameOrNull(commandName) ?: return false

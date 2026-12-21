@@ -58,7 +58,7 @@ import com.alhaq.amnishield.ui.activity.SelectAppsActivity
 import com.alhaq.amnishield.ui.fragments.BlocksManagerFragment
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.alhaq.amnishield.utils.AccessibilityUtils
-import com.alhaq.amnishield.utils.TimeTools
+import com.alhaq.amnishield.utils.DisplayTimeFormatter
 import com.alhaq.amnishield.utils.UsageStatsHelper
 import java.time.Instant
 import java.time.LocalDate
@@ -70,39 +70,39 @@ class AllAppsUsageFragment : Fragment() {
 
     companion object {
         const val FRAGMENT_ID = "all_app_usage"
+        private const val MIN_VISIBLE_USAGE_MS = 180_000L
+        private const val MAX_DAILY_USAGE_MS = 24L * 60L * 60L * 1_000L
+        private const val SHORTCUT_ID_USAGE = "amnishield_usage_tracker"
+        private const val SHORTCUT_CALLBACK_REQUEST_CODE = 3000
     }
 
-    private var selectedDate:Long = System.currentTimeMillis()
-    private var currentDate:Long = selectedDate
-    private var earliestDate:Long = selectedDate
+    private var activeTimestampMillis: Long = System.currentTimeMillis()
+    private var maxSelectableMillis: Long = activeTimestampMillis
+    private var minSelectableMillis: Long = activeTimestampMillis
 
     private var _binding: FragmentAllAppUsageBinding? = null
     private val binding get() = _binding!!
 
-    private var ignoredPackages: MutableSet<String> = mutableSetOf()
+    private val excludedPackages: MutableSet<String> = mutableSetOf()
     private lateinit var savedPreferencesLoader: SavedPreferencesLoader
 
     private var selectedPackageForDonut: String? = null
     private var isWebsiteModeActive: Boolean = false
+    private var currentLoadedStats: List<Stat> = emptyList()
 
     val selectIgnoredAppsLauncher =
-    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) {
-            val selectedApps = result.data?.getStringArrayListExtra("SELECTED_APPS")
-            selectedApps?.let {
-                savedPreferencesLoader.saveIgnoredAppUsageTracker(it.toSet())
-                reloadIgnoredPackages()
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val localDate = Instant.ofEpochMilli(selectedDate)
-                        .atZone(ZoneId.systemDefault())
-                        .toLocalDate()
-                    setUsageStats(localDate)
-                }
-            }
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) return@registerForActivityResult
+            val chosen = result.data?.getStringArrayListExtra("SELECTED_APPS") ?: return@registerForActivityResult
+            savedPreferencesLoader.saveIgnoredAppUsageTracker(chosen.toSet())
+            refreshExcludedPackages()
+            launchStatsRefresh(activeTimestampMillis)
         }
-    }
+
     override fun onCreateView(
-        inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
     ): View {
         _binding = FragmentAllAppUsageBinding.inflate(inflater, container, false)
         return binding.root
@@ -112,177 +112,140 @@ class AllAppsUsageFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         savedPreferencesLoader = SavedPreferencesLoader(requireContext())
-
         if (!hasUsageStatsPermission(requireContext())) {
-            makeUsageStatsPermissoinDialog()
+            showUsageStatsPermissionDialog()
         }
 
-        val adapter = AppUsageAdapter(emptyList())
         binding.appUsageRecyclerView.layoutManager = LinearLayoutManager(requireContext())
-        binding.appUsageRecyclerView.adapter = adapter
+        binding.appUsageRecyclerView.adapter = AppUsageAdapter(emptyList())
 
         lifecycleScope.launch(Dispatchers.IO) {
-
-            reloadIgnoredPackages()
-
+            refreshExcludedPackages()
             setUsageStats()
-
             findDataAvailabilityRange()
         }
+
         binding.btnBack.setOnClickListener {
             activity?.onBackPressedDispatcher?.onBackPressed()
         }
-        binding.openMenu.setOnClickListener {
-            val popupMenu = PopupMenu(requireContext(), binding.openMenu)
-            popupMenu.menuInflater.inflate(R.menu.usage_tracker_options, popupMenu.menu)
-
-            // Handle menu item clicks
-            popupMenu.setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    R.id.select_ignored -> {
-
-                        val intent = Intent(requireContext(), SelectAppsActivity::class.java)
-                        intent.putStringArrayListExtra(
-                            "PRE_SELECTED_APPS",
-                            ArrayList(savedPreferencesLoader.loadIgnoredAppUsageTracker())
-                        )
-                        selectIgnoredAppsLauncher.launch(
-                            intent,
-                            ActivityOptionsCompat.makeCustomAnimation(
-                                requireContext(),
-                                R.anim.fade_in,
-                                R.anim.fade_out
-                            )
-                        )
-                        true
-                    }
-
-                    R.id.view_recommendations -> {
-                        binding.main.smoothScrollTo(0, binding.recommendationCard.top)
-                        true
-                    }
-
-                    R.id.add_shortcut_usage_tracker -> {
-
-                        val intent = Intent(requireContext(), FragmentActivity::class.java).apply {
-                            action = Intent.ACTION_CREATE_SHORTCUT
-                        }
-
-                        intent.putExtra("fragment", FRAGMENT_ID)
-                        val shortcutInfo =
-                            ShortcutInfoCompat.Builder(requireContext(), "amnishield_usage_tracker")
-                                .setShortLabel("Usage Stats")
-                                .setLongLabel("Usage Stats")
-                                .setIntent(intent)
-                                .setIcon(
-                                    IconCompat.createWithResource(
-                                        requireContext(),
-                                        R.drawable.baseline_query_stats_24
-                                    )
-                                )
-                                .build()
-
-
-                        val supported =
-                            ShortcutManagerCompat.isRequestPinShortcutSupported(requireContext())
-                        val dynamicShortcuts =
-                            ShortcutManagerCompat.getDynamicShortcuts(requireContext())
-
-                        if (supported) {
-                            if (dynamicShortcuts.contains(shortcutInfo)) {
-                                return@setOnMenuItemClickListener false
-                            }
-                        }
-                        val pinnedShortcutCallbackIntent =
-                            Intent("example.intent.action.SHORTCUT_CREATED")
-
-                        val successCallback = PendingIntent.getBroadcast(
-                            requireContext(),
-                            3000,
-                            pinnedShortcutCallbackIntent,
-                            FLAG_IMMUTABLE
-                        )
-
-                        ShortcutManagerCompat.requestPinShortcut(
-                            requireContext(),
-                            shortcutInfo,
-                            successCallback.intentSender
-                        )
-
-                        true
-                    }
-
-                    else -> false
-                }
-            }
-
-            popupMenu.show()
-
-        }
+        binding.openMenu.setOnClickListener { presentOptionsMenu() }
         binding.selectDate.setOnClickListener {
-            showDatePickerDialog(selectedDate, earliestDate, currentDate) { newDate ->
-                selectedDate = newDate
-                binding.selectDate.text = TimeTools.formatDate(newDate)
-                val localDate = Instant.ofEpochMilli(newDate)
-                    .atZone(ZoneId.systemDefault())
-                    .toLocalDate()
-
-                lifecycleScope.launch(Dispatchers.IO) {
-                    setUsageStats(localDate)
-                }
-
+            showDatePickerDialog(activeTimestampMillis, minSelectableMillis, maxSelectableMillis) { picked ->
+                activeTimestampMillis = picked
+                binding.selectDate.text = DisplayTimeFormatter.formatTimestampDate(picked)
+                launchStatsRefresh(picked)
             }
         }
+    }
 
+    override fun onDestroyView() {
+        _binding = null
+        super.onDestroyView()
+    }
+
+    private fun launchStatsRefresh(timestampMillis: Long) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            setUsageStats(toLocalDate(timestampMillis))
+        }
+    }
+
+    private fun toLocalDate(timestampMillis: Long): LocalDate =
+        Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+    private fun presentOptionsMenu() {
+        val ctx = requireContext()
+        val menu = PopupMenu(ctx, binding.openMenu)
+        menu.menuInflater.inflate(R.menu.usage_tracker_options, menu.menu)
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.select_ignored -> {
+                    val launch = Intent(ctx, SelectAppsActivity::class.java).apply {
+                        putStringArrayListExtra(
+                            "PRE_SELECTED_APPS",
+                            ArrayList(savedPreferencesLoader.loadIgnoredAppUsageTracker()),
+                        )
+                    }
+                    selectIgnoredAppsLauncher.launch(
+                        launch,
+                        ActivityOptionsCompat.makeCustomAnimation(ctx, R.anim.fade_in, R.anim.fade_out),
+                    )
+                    true
+                }
+                R.id.view_recommendations -> {
+                    binding.main.smoothScrollTo(0, binding.recommendationCard.top)
+                    true
+                }
+                R.id.add_shortcut_usage_tracker -> pinUsageTrackerShortcut(ctx)
+                else -> false
+            }
+        }
+        menu.show()
+    }
+
+    private fun pinUsageTrackerShortcut(context: Context): Boolean {
+        val targetIntent = Intent(context, FragmentActivity::class.java).apply {
+            action = Intent.ACTION_CREATE_SHORTCUT
+            putExtra("fragment", FRAGMENT_ID)
+        }
+        val shortcut = ShortcutInfoCompat.Builder(context, SHORTCUT_ID_USAGE)
+            .setShortLabel("Usage Stats")
+            .setLongLabel("Usage Stats")
+            .setIntent(targetIntent)
+            .setIcon(IconCompat.createWithResource(context, R.drawable.baseline_query_stats_24))
+            .build()
+
+        val canPin = ShortcutManagerCompat.isRequestPinShortcutSupported(context)
+        if (canPin && ShortcutManagerCompat.getDynamicShortcuts(context).any { it.id == SHORTCUT_ID_USAGE }) {
+            return false
+        }
+
+        val callbackAction = "${context.packageName}.action.USAGE_SHORTCUT_CREATED"
+        val callbackIntent = Intent(callbackAction).setPackage(context.packageName)
+        val callbackPending = PendingIntent.getBroadcast(
+            context,
+            SHORTCUT_CALLBACK_REQUEST_CODE,
+            callbackIntent,
+            FLAG_IMMUTABLE,
+        )
+        ShortcutManagerCompat.requestPinShortcut(context, shortcut, callbackPending.intentSender)
+        return true
     }
 
     fun findDataAvailabilityRange() {
-
-        val usageStatsManager = requireContext().getSystemService(UsageStatsManager::class.java)
-        val stats = usageStatsManager.queryUsageStats(
-            UsageStatsManager.INTERVAL_DAILY,
-            0, System.currentTimeMillis()
-        )
-
-        // Calculate earliest available date
-        earliestDate = stats.minByOrNull { it.firstTimeStamp }?.firstTimeStamp ?: System.currentTimeMillis()
-        currentDate = System.currentTimeMillis()
-        selectedDate = currentDate.coerceAtLeast(earliestDate) // Ensure valid range
-
+        val ctx = context ?: return
+        val statsManager = ctx.getSystemService(UsageStatsManager::class.java)
+        val now = System.currentTimeMillis()
+        val entries = statsManager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, 0L, now)
+        minSelectableMillis = entries.minByOrNull { it.firstTimeStamp }?.firstTimeStamp ?: now
+        maxSelectableMillis = now
+        activeTimestampMillis = now.coerceAtLeast(minSelectableMillis)
     }
 
-    private fun reloadIgnoredPackages() {
-        ignoredPackages.clear()
-        AccessibilityUtils.getDefaultLauncherPackageName(requireContext().packageManager)?.let {
-            ignoredPackages.add(it)
-        }
-        ignoredPackages.addAll(savedPreferencesLoader.loadIgnoredAppUsageTracker())
+    private fun refreshExcludedPackages() {
+        val ctx = context ?: return
+        excludedPackages.clear()
+        AccessibilityUtils.getDefaultLauncherPackageName(ctx.packageManager)?.let(excludedPackages::add)
+        excludedPackages.addAll(savedPreferencesLoader.loadIgnoredAppUsageTracker())
     }
 
     override fun onResume() {
         super.onResume()
-
         lifecycleScope.launch(Dispatchers.IO) {
-            val localDate = Instant.ofEpochMilli(selectedDate)
-                .atZone(ZoneId.systemDefault())
-                .toLocalDate()
-
-            setUsageStats(localDate)
+            setUsageStats(toLocalDate(activeTimestampMillis))
             findDataAvailabilityRange()
         }
     }
-    private fun makeUsageStatsPermissoinDialog() {
-        val dialogBinding =
-            DialogPermissionInfoBinding.inflate(layoutInflater)
-        dialogBinding.title.text =
-            getString(R.string.enable_2, "Device Usage Access")
 
+    private fun showUsageStatsPermissionDialog() {
+        val ctx = requireContext()
+        val dialogBinding = DialogPermissionInfoBinding.inflate(layoutInflater)
+        dialogBinding.title.text = getString(R.string.enable_2, "Device Usage Access")
         dialogBinding.desc.text =
-            "AmniShield requires device usage access to monitor apps, helping you manage screen time effectively and stay focused on your goals. Rest assured, all data stays securely on your device and is never shared with anyone, ensuring your privacy is fully protected."
-
-        dialogBinding.point1.text = "Track what apps you use"
+            "AmniShield requires device usage access to monitor apps, helping you manage screen time effectively and stay focused on your goals. All statistics remain strictly on your device and are never uploaded or shared."
+        dialogBinding.point1.text = "View daily screen time by app"
         dialogBinding.point2.visibility = View.GONE
-        val dialog = MaterialAlertDialogBuilder(requireContext())
+
+        val dialog = MaterialAlertDialogBuilder(ctx)
             .setView(dialogBinding.root)
             .setCancelable(false)
             .show()
@@ -292,51 +255,55 @@ class AllAppsUsageFragment : Fragment() {
             activity?.finish()
         }
         dialogBinding.btnAccept.setOnClickListener {
-            Toast.makeText(requireContext(), "Find 'AmniShield' and press enable", Toast.LENGTH_LONG)
-                .show()
-            requestUsageStatsPermission(requireContext())
+            Toast.makeText(ctx, "Find 'AmniShield' and press enable", Toast.LENGTH_LONG).show()
+            requestUsageStatsPermission(ctx)
             dialog.dismiss()
         }
     }
 
-    private var currentLoadedStats: List<Stat> = emptyList()
-
-    private suspend fun setUsageStats(date : LocalDate = LocalDate.now()) {
-        val usageStatsHelper = UsageStatsHelper(requireContext())
-        val list = usageStatsHelper.getForegroundStatsByDay(date).filter {
-            it.totalTime >= 180_000 && it.packageName !in ignoredPackages
+    private suspend fun setUsageStats(date: LocalDate = LocalDate.now()) {
+        val ctx = context ?: return
+        val helper = UsageStatsHelper(ctx)
+        val filtered = helper.getForegroundStatsByDay(date).filter { stat ->
+            stat.totalTime >= MIN_VISIBLE_USAGE_MS && stat.packageName !in excludedPackages
         }
-        val totalTime = TimeTools.formatTime(calculateTotalScreenTimeInHours(list),false)
 
         withContext(Dispatchers.Main) {
-            try {
-                currentLoadedStats = list
-                if(list.isEmpty()){
-                    Toast.makeText(requireContext(),"No data available",Toast.LENGTH_SHORT).show()
+            if (_binding == null || !isAdded) return@withContext
+            runCatching {
+                currentLoadedStats = filtered
+                if (filtered.isEmpty()) {
+                    Toast.makeText(requireContext(), "No data available", Toast.LENGTH_SHORT).show()
                 }
-                updateDonutChart(list)
-                updateRecommendations(list, isWebsiteModeActive, selectedPackageForDonut)
-                updateUsageList(isWebsiteModeActive, list)
-
-                val targetPkg = activity?.intent?.getStringExtra("target_package_name")
-                if (!targetPkg.isNullOrEmpty()) {
-                    activity?.intent?.removeExtra("target_package_name")
-                    var matchedStat = list.find { it.packageName == targetPkg }
-                    if (matchedStat == null) {
-                        matchedStat = usageStatsHelper.getForegroundStatsByDay(date).find { it.packageName == targetPkg }
-                    }
-                    if (matchedStat != null) {
-                        activity?.supportFragmentManager?.beginTransaction()
-                            ?.setCustomAnimations(R.anim.fade_in, R.anim.fade_out)
-                            ?.replace(R.id.fragment_holder, AppUsageBreakdown(matchedStat))
-                            ?.addToBackStack(null)
-                            ?.commit()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("AppUsageFragment", "Error updating UI with stats", e)
+                updateDonutChart(filtered)
+                updateRecommendations(filtered, isWebsiteModeActive, selectedPackageForDonut)
+                updateUsageList(isWebsiteModeActive, filtered)
+                openDeepLinkedPackageIfRequested(helper, date, filtered)
+            }.onFailure { err ->
+                Log.e("AppUsageFragment", "Failed refreshing usage screen UI", err)
             }
         }
+    }
+
+    private fun openDeepLinkedPackageIfRequested(
+        helper: UsageStatsHelper,
+        date: LocalDate,
+        loadedStats: List<Stat>,
+    ) {
+        val hostActivity = activity ?: return
+        val requestedPackage = hostActivity.intent?.getStringExtra("target_package_name")
+        if (requestedPackage.isNullOrEmpty()) return
+        hostActivity.intent?.removeExtra("target_package_name")
+
+        val matched = loadedStats.firstOrNull { it.packageName == requestedPackage }
+            ?: helper.getForegroundStatsByDay(date).firstOrNull { it.packageName == requestedPackage }
+            ?: return
+
+        hostActivity.supportFragmentManager.beginTransaction()
+            .setCustomAnimations(R.anim.fade_in, R.anim.fade_out)
+            .replace(R.id.fragment_holder, AppUsageBreakdown(matched))
+            .addToBackStack(null)
+            .commit()
     }
 
     private fun updateUsageList(isWebMode: Boolean, appStats: List<Stat> = currentLoadedStats) {
@@ -378,11 +345,8 @@ class AllAppsUsageFragment : Fragment() {
         }
     }
 
-    private fun calculateTotalScreenTimeInHours(stats: List<Stat>): Long {
-        val totalTimeInMillis = stats.sumOf { it.totalTime }
-        val maxPossible = 24 * 60 * 60 * 1000L
-        return minOf(totalTimeInMillis, maxPossible)
-    }
+    private fun calculateTotalScreenTimeInHours(stats: List<Stat>): Long =
+        stats.sumOf { it.totalTime }.coerceAtMost(MAX_DAILY_USAGE_MS)
 
     private fun updateRecommendations(
         statsList: List<Stat>,
@@ -494,7 +458,7 @@ class AllAppsUsageFragment : Fragment() {
             else -> "Elevated"
         }
 
-        textView.text = "$appName • ${TimeTools.formatTime(stat.totalTime, false)} • $riskText risk"
+        textView.text = "$appName • ${DisplayTimeFormatter.formatDurationWords(stat.totalTime, false)} • $riskText risk"
         row.visibility = View.VISIBLE
         row.setOnClickListener {
             activity?.supportFragmentManager?.beginTransaction()
@@ -536,7 +500,7 @@ class AllAppsUsageFragment : Fragment() {
             else -> "Standard"
         }
 
-        textView.text = "$domain • ${TimeTools.formatTime(entry.value, false)} • $riskText risk"
+        textView.text = "$domain • ${DisplayTimeFormatter.formatDurationWords(entry.value, false)} • $riskText risk"
         row.visibility = View.VISIBLE
         row.setOnClickListener {
             showWebsiteControlDialog(domain, entry.value)
@@ -550,7 +514,7 @@ class AllAppsUsageFragment : Fragment() {
                 savedPreferencesLoader.loadAppBlockerScheduleRules().any { it.packageName == "website_blocker" }
 
         val timeSnippet = if (durationMillis > 0) {
-            "Browsing time today: ${TimeTools.formatTime(durationMillis, false)}\n\n"
+            "Browsing time today: ${DisplayTimeFormatter.formatDurationWords(durationMillis, false)}\n\n"
         } else ""
 
         val dialogBuilder = MaterialAlertDialogBuilder(requireContext())
@@ -609,35 +573,31 @@ class AllAppsUsageFragment : Fragment() {
     }
 
     private fun showDatePickerDialog(
-        selectedDate: Long,
-        startDate: Long,
-        endDate: Long,
-        onDateSelected: (Long) -> Unit
+        initialDateMillis: Long,
+        minDateMillis: Long,
+        maxDateMillis: Long,
+        onDateSelected: (Long) -> Unit,
     ) {
-        val calendar = Calendar.getInstance()
-        calendar.timeInMillis = selectedDate
-
-        val datePicker = DatePickerDialog(
+        val current = Calendar.getInstance().apply { timeInMillis = initialDateMillis }
+        DatePickerDialog(
             requireContext(),
-            { _, year, month, dayOfMonth ->
-                val pickedCalendar = Calendar.getInstance()
-                pickedCalendar.set(year, month, dayOfMonth)
-                onDateSelected(pickedCalendar.timeInMillis)
+            { _, year, month, day ->
+                val chosen = Calendar.getInstance().apply { set(year, month, day) }
+                onDateSelected(chosen.timeInMillis)
             },
-            calendar.get(Calendar.YEAR),
-            calendar.get(Calendar.MONTH),
-            calendar.get(Calendar.DAY_OF_MONTH)
-        )
-
-        // Restrict the selectable date range
-        datePicker.datePicker.minDate = startDate
-        datePicker.datePicker.maxDate = endDate
-        datePicker.show()
+            current.get(Calendar.YEAR),
+            current.get(Calendar.MONTH),
+            current.get(Calendar.DAY_OF_MONTH),
+        ).apply {
+            datePicker.minDate = minDateMillis
+            datePicker.maxDate = maxDateMillis
+            show()
+        }
     }
 
     private fun updateDonutChart(statsList: List<Stat>) {
         val totalMillis = calculateTotalScreenTimeInHours(statsList)
-        val totalFormatted = TimeTools.formatTime(totalMillis, false)
+        val totalFormatted = DisplayTimeFormatter.formatDurationWords(totalMillis, false)
         val sortedStats = statsList.sortedByDescending { it.totalTime }
         val pm = requireContext().packageManager
 
@@ -652,7 +612,7 @@ class AllAppsUsageFragment : Fragment() {
             AppUsageItem(
                 name = label,
                 packageName = stat.packageName,
-                timeFormatted = TimeTools.formatTime(stat.totalTime, false),
+                timeFormatted = DisplayTimeFormatter.formatDurationWords(stat.totalTime, false),
                 progress = progressRatio
             )
         }
@@ -663,11 +623,11 @@ class AllAppsUsageFragment : Fragment() {
             AppUsageItem(
                 name = entry.key,
                 packageName = entry.key,
-                timeFormatted = TimeTools.formatTime(entry.value, false),
+                timeFormatted = DisplayTimeFormatter.formatDurationWords(entry.value, false),
                 progress = (entry.value.toFloat() / totalWebMillis.toFloat())
             )
         }
-        val totalWebFormatted = TimeTools.formatTime(totalWebMillis, false)
+        val totalWebFormatted = DisplayTimeFormatter.formatDurationWords(totalWebMillis, false)
 
         binding.composeDonutChart.setContent {
             val activeTheme = ThemeUtils.resolveAppTheme(requireContext())
@@ -805,127 +765,120 @@ class AllAppsUsageFragment : Fragment() {
         val originalStat: Stat? = null
     )
 
-    inner class AppUsageViewHolder(private val binding: AppUsageItemBinding) :
-        RecyclerView.ViewHolder(binding.root) {
+    inner class AppUsageViewHolder(private val rowBinding: AppUsageItemBinding) :
+        RecyclerView.ViewHolder(rowBinding.root) {
 
-        fun bind(item: DisplayUsageItem, packageManager: PackageManager) {
-            if (!item.isWebsite && item.originalStat != null) {
-                val stats = item.originalStat
-                binding.root.setOnClickListener {
-                    activity?.supportFragmentManager?.beginTransaction()
-                        ?.setCustomAnimations(R.anim.fade_in, R.anim.fade_out)
-                        ?.replace(R.id.fragment_holder, AppUsageBreakdown(stats))
-                        ?.addToBackStack(null)
-                        ?.commit()
-                }
-                binding.root.setOnLongClickListener {
-                    MaterialAlertDialogBuilder(requireContext())
-                        .setTitle("Add to ignored packages?")
-                        .setMessage("This action will cause the tracker to not display any stats from this app.")
-                        .setCancelable(true)
-                        .setPositiveButton("Okay") { _, _ ->
-                            val savedPreferencesLoader = SavedPreferencesLoader(requireContext())
-                            val ignoredAppsSP =
-                                savedPreferencesLoader.loadIgnoredAppUsageTracker().toMutableSet()
-                            ignoredAppsSP.add(stats.packageName)
-                            ignoredPackages.addAll(ignoredAppsSP)
-                            savedPreferencesLoader.saveIgnoredAppUsageTracker(ignoredAppsSP)
+        fun bind(entry: DisplayUsageItem, pm: PackageManager) {
+            rowBinding.appName.text = entry.title
+            rowBinding.appUsage.text = DisplayTimeFormatter.formatDurationWords(entry.durationMillis)
 
-                            lifecycleScope.launch(Dispatchers.IO) {
-                                val localDate = Instant.ofEpochMilli(selectedDate)
-                                    .atZone(ZoneId.systemDefault())
-                                    .toLocalDate()
-
-                                setUsageStats(localDate)
-                            }
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                    true
-                }
-
-                // Load app icon and label
-                val appInfo = try {
-                    packageManager.getApplicationInfo(stats.packageName, 0)
-                } catch (e: Exception) {
-                    null
-                }
-                binding.appIcon.setImageDrawable(appInfo?.loadIcon(packageManager))
-                binding.appName.text = item.title
-                binding.appUsage.text = TimeTools.formatTime(item.durationMillis)
+            val appStat = entry.originalStat
+            if (!entry.isWebsite && appStat != null) {
+                bindAppEntry(entry, appStat, pm)
             } else {
-                // Website domain item
-                binding.appIcon.setImageResource(R.drawable.baseline_language_24)
-                binding.appName.text = item.title
-                binding.appUsage.text = TimeTools.formatTime(item.durationMillis)
-
-                binding.root.setOnClickListener {
-                    showWebsiteControlDialog(item.title, item.durationMillis)
-                }
-
-                binding.root.setOnLongClickListener {
-                    MaterialAlertDialogBuilder(requireContext())
-                        .setTitle("Ignore Website Domain?")
-                        .setMessage("Hide statistics for ${item.title} from web browsing tracking.")
-                        .setPositiveButton("Ignore Domain") { _, _ ->
-                            val ignored = savedPreferencesLoader.loadIgnoredWebDomains().toMutableSet()
-                            ignored.add(item.title)
-                            savedPreferencesLoader.saveIgnoredWebDomains(ignored)
-                            updateUsageList(true)
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                    true
-                }
+                bindWebsiteEntry(entry)
             }
+        }
+
+        private fun bindAppEntry(entry: DisplayUsageItem, stat: Stat, pm: PackageManager) {
+            val icon = runCatching { pm.getApplicationInfo(stat.packageName, 0).loadIcon(pm) }.getOrNull()
+            rowBinding.appIcon.setImageDrawable(icon)
+            rowBinding.root.setOnClickListener {
+                activity?.supportFragmentManager?.beginTransaction()
+                    ?.setCustomAnimations(R.anim.fade_in, R.anim.fade_out)
+                    ?.replace(R.id.fragment_holder, AppUsageBreakdown(stat))
+                    ?.addToBackStack(null)
+                    ?.commit()
+            }
+            rowBinding.root.setOnLongClickListener {
+                promptIgnoreApp(stat.packageName)
+                true
+            }
+        }
+
+        private fun bindWebsiteEntry(entry: DisplayUsageItem) {
+            rowBinding.appIcon.setImageResource(R.drawable.baseline_language_24)
+            rowBinding.root.setOnClickListener {
+                showWebsiteControlDialog(entry.title, entry.durationMillis)
+            }
+            rowBinding.root.setOnLongClickListener {
+                promptIgnoreDomain(entry.title)
+                true
+            }
+        }
+
+        private fun promptIgnoreApp(targetPackage: String) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Add to ignored packages?")
+                .setMessage("This action will cause the tracker to not display any stats from this app.")
+                .setCancelable(true)
+                .setPositiveButton("Okay") { _, _ ->
+                    val updated = savedPreferencesLoader.loadIgnoredAppUsageTracker().toMutableSet().apply {
+                        add(targetPackage)
+                    }
+                    excludedPackages.addAll(updated)
+                    savedPreferencesLoader.saveIgnoredAppUsageTracker(updated)
+                    launchStatsRefresh(activeTimestampMillis)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        private fun promptIgnoreDomain(domain: String) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Ignore Website Domain?")
+                .setMessage("Hide statistics for $domain from web browsing tracking.")
+                .setPositiveButton("Ignore Domain") { _, _ ->
+                    val updated = savedPreferencesLoader.loadIgnoredWebDomains().toMutableSet().apply {
+                        add(domain)
+                    }
+                    savedPreferencesLoader.saveIgnoredWebDomains(updated)
+                    updateUsageList(isWebMode = true)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
     }
 
     inner class AppUsageAdapter(
-        private var items: List<DisplayUsageItem>
+        private var entries: List<DisplayUsageItem>,
     ) : RecyclerView.Adapter<AppUsageViewHolder>() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppUsageViewHolder {
-            val binding = AppUsageItemBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-            return AppUsageViewHolder(binding)
+            val rowBinding = AppUsageItemBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            return AppUsageViewHolder(rowBinding)
         }
 
         override fun onBindViewHolder(holder: AppUsageViewHolder, position: Int) {
-            holder.bind(items[position], holder.itemView.context.packageManager)
+            holder.bind(entries[position], holder.itemView.context.packageManager)
         }
 
         @SuppressLint("NotifyDataSetChanged")
         fun updateData(newItems: List<DisplayUsageItem>) {
-            items = newItems
+            entries = newItems
             notifyDataSetChanged()
         }
 
-        override fun getItemCount(): Int = items.size
+        override fun getItemCount(): Int = entries.size
     }
 
     @Suppress("DEPRECATION")
     fun hasUsageStatsPermission(context: Context): Boolean {
-        val appOpsManager = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOpsManager.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                android.os.Process.myUid(),
-                context.packageName
-            )
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val uid = android.os.Process.myUid()
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, context.packageName)
         } else {
-            appOpsManager.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                android.os.Process.myUid(),
-                context.packageName
-            )
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, context.packageName)
         }
-        return mode == AppOpsManager.MODE_ALLOWED
+        return result == AppOpsManager.MODE_ALLOWED
     }
 
     fun requestUsageStatsPermission(context: Context) {
-        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        context.startActivity(intent)
+        val settingsIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        context.startActivity(settingsIntent)
     }
 
     data class UsageSession(

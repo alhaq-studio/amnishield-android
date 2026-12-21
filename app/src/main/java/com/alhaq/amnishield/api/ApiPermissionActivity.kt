@@ -1,68 +1,108 @@
 package com.alhaq.amnishield.api
 
 import android.app.Activity
+import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.Window
+import android.widget.Button
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.alhaq.amnishield.R
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
- * The Allow or Deny screen a client opens to ask the user for access, like the Shizuku permission
- * prompt. On allow we remember the requesting package in [ApiAuthStore].
+ * Interactive authorization prompt for external apps requesting access to the
+ * AmniShield bound API. Rejects obscured input to defend against overlay tapjacking.
  */
 class ApiPermissionActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        hardenWindow(window)
 
-        val requester = requestingPackage()
-        if (requester == null) {
-            setResult(Activity.RESULT_CANCELED)
-            finish()
+        val caller = resolveVerifiedCaller()
+        if (caller == null) {
+            finishWithResult(Activity.RESULT_CANCELED)
             return
         }
 
-        if (ApiAuthStore.isApiEnabled(this) && requester in ApiAuthStore.grantedPackages(this)) {
-            setResult(Activity.RESULT_OK)
-            finish()
+        if (ApiAuthStore.isAnyGranted(this, arrayOf(caller))) {
+            finishWithResult(Activity.RESULT_OK)
             return
         }
 
-        val appLabel = labelFor(requester)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle(getString(R.string.api_permission_title))
-            .setMessage(getString(R.string.api_permission_message, appLabel))
-            .setCancelable(false)
-            .setPositiveButton(R.string.api_permission_allow) { _, _ ->
-                // Allowing also turns the API on so the grant takes effect right away.
-                ApiAuthStore.setApiEnabled(this, true)
-                ApiAuthStore.grant(this, requester)
-                setResult(Activity.RESULT_OK)
-                finish()
-            }
-            .setNegativeButton(R.string.api_permission_deny) { _, _ ->
-                setResult(Activity.RESULT_CANCELED)
-                finish()
-            }
-            .setOnCancelListener {
-                setResult(Activity.RESULT_CANCELED)
-                finish()
-            }
-            .show()
+        showGrantDialog(caller)
     }
 
-    /** callingPackage is reliable when launched for result; referrer is the fallback. */
-    private fun requestingPackage(): String? = callingPackage ?: referrer?.host
+    private fun resolveVerifiedCaller(): String? =
+        callingPackage?.takeIf { it.isNotBlank() }
 
-    private fun labelFor(packageName: String): String {
-        return try {
-            val info = packageManager.getApplicationInfo(packageName, 0)
-            packageManager.getApplicationLabel(info).toString()
-        } catch (e: Exception) {
-            packageName
+    private fun showGrantDialog(callerPackage: String) {
+        val displayLabel = loadSanitizedLabel(callerPackage)
+        val alertDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.api_permission_title))
+            .setMessage(getString(R.string.api_permission_message, displayLabel))
+            .setCancelable(false)
+            .setPositiveButton(R.string.api_permission_allow) { _, _ ->
+                ApiAuthStore.setApiEnabled(this, true)
+                ApiAuthStore.grant(this, callerPackage)
+                finishWithResult(Activity.RESULT_OK)
+            }
+            .setNegativeButton(R.string.api_permission_deny) { _, _ ->
+                finishWithResult(Activity.RESULT_CANCELED)
+            }
+            .setOnCancelListener {
+                finishWithResult(Activity.RESULT_CANCELED)
+            }
+            .create()
+
+        alertDialog.setOnShowListener {
+            hardenWindow(alertDialog.window)
+            alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)?.installObscuredTouchBlock()
         }
+        alertDialog.show()
+    }
+
+    private fun finishWithResult(resultCode: Int) {
+        setResult(resultCode)
+        finish()
+    }
+
+    private fun hardenWindow(targetWindow: Window?) {
+        targetWindow ?: return
+        targetWindow.decorView.filterTouchesWhenObscured = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            targetWindow.setHideOverlayWindows(true)
+        }
+    }
+
+    private fun Button.installObscuredTouchBlock() {
+        filterTouchesWhenObscured = true
+        setOnTouchListener { _, event ->
+            val fullyObscured = (event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0
+            val partiallyObscured = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                (event.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+            fullyObscured || partiallyObscured
+        }
+    }
+
+    private fun loadSanitizedLabel(packageName: String): String {
+        val resolved = runCatching {
+            val appInfo = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(appInfo).toString()
+        }.getOrDefault(packageName)
+
+        return resolved
+            .filterNot { it.isISOControl() }
+            .trim()
+            .take(MAX_LABEL_LENGTH)
+            .ifEmpty { packageName }
+    }
+
+    private companion object {
+        private const val MAX_LABEL_LENGTH = 100
     }
 }

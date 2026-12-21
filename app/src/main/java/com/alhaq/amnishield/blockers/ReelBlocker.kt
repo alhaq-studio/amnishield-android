@@ -21,7 +21,7 @@ package com.alhaq.amnishield.blockers
 
 import android.view.accessibility.AccessibilityNodeInfo
 import com.alhaq.amnishield.utils.ScheduleUtils
-import com.alhaq.amnishield.utils.TimeTools
+import com.alhaq.amnishield.utils.DisplayTimeFormatter
 import com.alhaq.amnishield.utils.obtainCopyCompat
 import com.alhaq.amnishield.utils.recycleCompat
 
@@ -158,7 +158,7 @@ class ReelBlocker : BaseBlocker() {
     // Browser shorts detection (off by default to avoid surprising existing users).
     var isBrowserShortsEnabled = false
 
-    private var allowanceDate = TimeTools.getCurrentDate()
+    private var allowanceDate = DisplayTimeFormatter.todayLabel()
     private val firstReelAllowanceConsumed = hashSetOf<String>()
 
     private fun isPlatformEnabled(platform: String): Boolean = when (platform) {
@@ -188,26 +188,10 @@ class ReelBlocker : BaseBlocker() {
 
         if (TIKTOK_PACKAGE_NAMES.contains(packageName)) {
             if (!isTiktokEnabled) return null
-            if (isBlockingDeferredByCountMode()) {
-                return null
-            }
-
-            if (shouldAllowFirstReel(packageName)) {
-                return null
-            }
-
-            if (isCooldownActive(packageName)) {
-                return ReelBlockerResult(
-                    isBlocked = false,
-                    isReelFoundInCooldownState = true,
-                    viewId = packageName,
-                    requestHomePressInstead = true
-                )
-            }
-            return ReelBlockerResult(
-                isBlocked = true,
-                viewId = packageName,
-                requestHomePressInstead = true
+            return evaluateSurfaceHit(
+                cooldownKey = packageName,
+                allowanceKey = packageName,
+                requestHomePress = true
             )
         }
 
@@ -222,46 +206,43 @@ class ReelBlocker : BaseBlocker() {
         for ((viewId, platform) in NATIVE_SURFACE_PLATFORM) {
             if (!isPlatformEnabled(platform)) continue
             if (isViewOpened(rootNode, viewId)) {
-                if (isBlockingDeferredByCountMode()) {
-                    return null
-                }
-
-                if (shouldAllowFirstReel(packageName)) {
-                    return null
-                }
-
-                if (isCooldownActive(viewId)) {
-                    return ReelBlockerResult(
-                        isBlocked = false,
-                        isReelFoundInCooldownState = true,
-                        viewId = viewId
-                    )
-                }
-                return ReelBlockerResult(isBlocked = true, viewId = viewId)
+                return evaluateSurfaceHit(cooldownKey = viewId, allowanceKey = packageName)
             }
         }
 
-        // Browser short-form URL detection (Chrome, Firefox, etc.).
         if (isBrowserShortsEnabled) {
             val browserSurface = detectBrowserShortsSurface(rootNode, packageName)
             if (browserSurface != null) {
                 val (cooldownKey, platform) = browserSurface
                 if (!isPlatformEnabled(platform)) return null
-                if (isBlockingDeferredByCountMode()) return null
-                if (shouldAllowFirstReel(cooldownKey)) return null
-
-                if (isCooldownActive(cooldownKey)) {
-                    return ReelBlockerResult(
-                        isBlocked = false,
-                        isReelFoundInCooldownState = true,
-                        viewId = cooldownKey
-                    )
-                }
-                return ReelBlockerResult(isBlocked = true, viewId = cooldownKey)
+                return evaluateSurfaceHit(cooldownKey = cooldownKey, allowanceKey = cooldownKey)
             }
         }
 
         return null
+    }
+
+    private fun evaluateSurfaceHit(
+        cooldownKey: String,
+        allowanceKey: String,
+        requestHomePress: Boolean = false
+    ): ReelBlockerResult? {
+        if (isBlockingDeferredByCountMode()) return null
+        if (shouldAllowFirstReel(allowanceKey)) return null
+        return if (isCooldownActive(cooldownKey)) {
+            ReelBlockerResult(
+                isBlocked = false,
+                isReelFoundInCooldownState = true,
+                viewId = cooldownKey,
+                requestHomePressInstead = requestHomePress
+            )
+        } else {
+            ReelBlockerResult(
+                isBlocked = true,
+                viewId = cooldownKey,
+                requestHomePressInstead = requestHomePress
+            )
+        }
     }
 
     fun detectReelSurfaceId(rootNode: AccessibilityNodeInfo, packageName: String): String? {
@@ -370,10 +351,7 @@ class ReelBlocker : BaseBlocker() {
                 }
             } finally {
                 for (node in matches) {
-                    try {
-                        @Suppress("DEPRECATION")
-                        node.recycle()
-                    } catch (_: Exception) {}
+                    node.recycleCompat()
                 }
             }
             if (foundSelected) return true
@@ -395,10 +373,7 @@ class ReelBlocker : BaseBlocker() {
             return try {
                 isNodeVisibleOnScreen(node)
             } finally {
-                try {
-                    @Suppress("DEPRECATION")
-                    node.recycle()
-                } catch (_: Exception) {}
+                node.recycleCompat()
             }
         }
         val matches = try {
@@ -410,10 +385,7 @@ class ReelBlocker : BaseBlocker() {
             matches.any { isNodeVisibleOnScreen(it) }
         } finally {
             for (node in matches) {
-                try {
-                    @Suppress("DEPRECATION")
-                    node.recycle()
-                } catch (_: Exception) {}
+                node.recycleCompat()
             }
         }
     }
@@ -449,7 +421,7 @@ class ReelBlocker : BaseBlocker() {
     }
 
     private fun clearAllowanceIfNeeded() {
-        val today = TimeTools.getCurrentDate()
+        val today = DisplayTimeFormatter.todayLabel()
         if (allowanceDate != today) {
             allowanceDate = today
             firstReelAllowanceConsumed.clear()

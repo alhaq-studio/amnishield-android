@@ -3,8 +3,6 @@ package com.alhaq.amnishield.ui.activity
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
-import android.app.PendingIntent
-import android.app.PendingIntent.FLAG_IMMUTABLE
 import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -25,20 +23,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.content.pm.ShortcutInfoCompat
-import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.core.graphics.drawable.IconCompat
-import androidx.core.view.GravityCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.documentfile.provider.DocumentFile
-import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
@@ -47,28 +37,16 @@ import com.alhaq.amnishield.AmniShield
 import com.alhaq.amnishield.BuildConfig
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.alhaq.amnishield.data.AmniShieldAccount
-import com.alhaq.amnishield.ui.components.AmniShieldFloatingDrawerSheet
-import com.alhaq.amnishield.ui.components.DrawerDraftCatalog
-import com.alhaq.amnishield.ui.components.DrawerDraftUiState
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.alhaq.amnishield.Constants
 import com.alhaq.amnishield.R
-import com.alhaq.amnishield.databinding.ActivityMainBinding
 import com.alhaq.amnishield.databinding.DialogPermissionInfoBinding
-import com.alhaq.amnishield.databinding.DialogRemoveAntiUninstallBinding
 import com.alhaq.amnishield.receivers.AdminReceiver
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
-import com.alhaq.amnishield.ui.fragments.BlocksManagerFragment
-import com.alhaq.amnishield.ui.fragments.StatsFragment
-import com.alhaq.amnishield.ui.fragments.SettingsFragment
-import com.alhaq.amnishield.ui.fragments.AdvancedFragment
-import com.alhaq.amnishield.ui.fragments.FocusFragment
 import com.alhaq.amnishield.ui.activity.FragmentActivity
-import com.alhaq.amnishield.ui.fragments.installation.AccessibilityGuide
 import com.alhaq.amnishield.ui.fragments.installation.WelcomeFragment
 import com.alhaq.amnishield.utils.ErrorReportManager
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
@@ -87,7 +65,6 @@ import com.alhaq.amnishield.ui.components.showUnifiedBackupDialog
 import com.alhaq.amnishield.utils.ProfileBackupManager
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
-import java.util.Calendar
 
 import androidx.compose.runtime.*
 import androidx.compose.material3.*
@@ -114,13 +91,11 @@ import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityMainBinding
     private lateinit var googleSignInHelper: GoogleSignInHelper
-    private lateinit var drawerLayout: DrawerLayout
-    private lateinit var drawerToggle: ActionBarDrawerToggle
-    private val drawerUiState = mutableStateOf(DrawerDraftUiState())
 
     private val isGoogleSignedInState = mutableStateOf(false)
+    private val pendingAdaptiveRouteState = mutableStateOf<String?>(null)
+    private val pendingExpandNotificationIdState = mutableLongStateOf(-1L)
     private var appliedXmlThemeResId: Int = 0
     private var appliedAppTheme: AppTheme? = null
     private var pendingExportScope: ProfileBackupManager.BackupScope = ProfileBackupManager.BackupScope.ALL
@@ -204,9 +179,6 @@ class MainActivity : AppCompatActivity() {
                     .apply()
                 isGoogleSignedInState.value = true
                 syncAdaptiveProfileState()
-                if (::binding.isInitialized) {
-                    updateNavigationHeader(account)
-                }
                 Toast.makeText(this, getString(R.string.signed_in_as, account.email), Toast.LENGTH_SHORT).show()
                 syncAccountWithBackend(account)
             } else {
@@ -304,26 +276,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
     
-    private lateinit var selectPinnedAppsLauncher: ActivityResultLauncher<Intent>
-
-    private lateinit var selectBlockedAppsLauncher: ActivityResultLauncher<Intent>
-
-    private lateinit var selectFocusModeUnblockedAppsLauncher: ActivityResultLauncher<Intent>
-
-    private lateinit var selectOverlayAppsLauncher: ActivityResultLauncher<Intent>
-
-    private lateinit var selectBlockedKeywords: ActivityResultLauncher<Intent>
-
-    private lateinit var addCheatHoursActivity: ActivityResultLauncher<Intent>
-
-    private lateinit var addAutoFocusHoursActivity: ActivityResultLauncher<Intent>
-
     private lateinit var deviceCredentialLauncher: ActivityResultLauncher<Intent>
 
 
     private val adaptiveViewModel by lazy {
-        AmniShieldViewModel().apply {
-            bindPersistence(this@MainActivity, savedPreferencesLoader)
+        androidx.lifecycle.ViewModelProvider(this)[AmniShieldViewModel::class.java].apply {
+            bindPersistence(applicationContext, SavedPreferencesLoader(applicationContext))
         }
     }
     private val savedPreferencesLoader = SavedPreferencesLoader(this)
@@ -371,7 +329,7 @@ class MainActivity : AppCompatActivity() {
             (::googleSignInHelper.isInitialized && runCatching { googleSignInHelper.isSignedIn() }.getOrDefault(false)) ||
             prefs.getBoolean("is_google_signed_in", false)
 
-        adaptiveViewModel.bindPersistence(this@MainActivity, savedPreferencesLoader)
+        adaptiveViewModel.bindPersistence(applicationContext, SavedPreferencesLoader(applicationContext))
         val guardianStats = runCatching {
             com.alhaq.amnishield.utils.GuardianStatsEngine.computeGuardianStats(applicationContext)
         }.getOrNull()
@@ -397,25 +355,56 @@ class MainActivity : AppCompatActivity() {
         val isServiceOn = PermissionsManager(this).isAccessibilityServiceEnabled()
         val isPremium = premiumManager.isPremium()
         val isFounder = premiumManager.isFounderPassActive()
+        val unifiedRules = savedPreferencesLoader.loadUnifiedBlockRules()
+        val activeUnifiedRules = unifiedRules.filter { it.isActiveOrScheduledForContentNow() }
+        val hasUnifiedAppTargets = activeUnifiedRules.any { rule ->
+            rule.appTargets.values.any { it == com.alhaq.amnishield.data.blockers.AppInterceptionLevel.BLOCK_ENTIRE_APP }
+        }
+        val hasUnifiedShortform = activeUnifiedRules.any { rule ->
+            rule.includeInBrowserShortform ||
+                rule.appTargets.values.any { it == com.alhaq.amnishield.data.blockers.AppInterceptionLevel.BLOCK_SHORTFORM_ONLY }
+        }
+        val viewBlockerPrefs = getSharedPreferences("view_blocker", Context.MODE_PRIVATE)
+        val reelBlockerPrefs = getSharedPreferences("reel_blocker", Context.MODE_PRIVATE)
+        val reelsActive = (hasUnifiedShortform || reelBlockerPrefs.getBoolean("is_enabled", viewBlockerPrefs.getBoolean("is_enabled", false))) && isServiceOn
+        val antiUninstallPrefs = getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
+        val hasDeviceAdmin = dpm?.isAdminActive(
+            android.content.ComponentName(this, com.alhaq.amnishield.receivers.AdminReceiver::class.java)
+        ) == true
+        val antiUninstallActive = antiUninstallPrefs.getBoolean("is_anti_uninstall_on", false) && hasDeviceAdmin
+
         adaptiveViewModel.loadState(
             adaptiveViewModel.state.value.copy(
                 isMainServiceEnabled = isServiceOn,
                 isFocusModeActive = focusData.isTurnedOn,
+                isAppBlockerEnabled = (hasUnifiedAppTargets || (savedPreferencesLoader.isAppBlockerFeatureEnabled() && savedPreferencesLoader.loadBlockedApps().isNotEmpty())) && isServiceOn,
+                isKeywordBlockerEnabled = savedPreferencesLoader.loadBlockedKeywords().isNotEmpty() && isServiceOn,
                 isWebFilterEnabled = savedPreferencesLoader.isWebsiteBlockerEnabled(),
+                isReelsBlockerEnabled = reelsActive,
+                isAntiUninstallEnabled = antiUninstallActive,
+                isUsageTrackerEnabled = savedPreferencesLoader.isUsageTrackerFeatureEnabled() && isServiceOn,
                 isUsageLimitEnabled = savedPreferencesLoader.isUsageTrackerFeatureEnabled(),
                 isAppUsageTrackingEnabled = savedPreferencesLoader.isAppUsageTrackingEnabled(),
                 isWebsiteUsageTrackingEnabled = savedPreferencesLoader.isWebsiteUsageTrackingEnabled(),
                 isReelsTrackingEnabled = savedPreferencesLoader.isReelsTrackingEnabled(),
+                isPinProtectionEnabled = pinEnabled,
+                profilePin = pin,
+                isAppLockEnabled = savedPreferencesLoader.isAppLockEnabled(),
+                isBypassPinLockEnabled = savedPreferencesLoader.isBypassPinLockEnabled(),
                 pinResetCooldownMinutes = savedPreferencesLoader.getPinResetCooldownMinutes(),
                 emergencyAccessCooldownMinutes = savedPreferencesLoader.getEmergencyAccessCooldownMinutes(),
+                pinResetRequestedTimestamp = savedPreferencesLoader.getPinResetRequestedTimestamp(),
+                emergencyOverrideRequestedTimestamp = savedPreferencesLoader.getEmergencyOverrideRequestedTimestamp(),
+                isEmergencyOverrideActive = savedPreferencesLoader.isEmergencyOverrideActive(),
+                isEmergencyWindowActive = savedPreferencesLoader.isEmergencyWindowActive(),
                 isPremiumUser = isPremium,
                 isFounderPassActive = isFounder,
                 founderSupporterName = savedPreferencesLoader.getFounderSupporterName(),
                 smartRecommendationsEnabled = smartRecs,
-                isAdvancedMode = true
+                isAdvancedMode = savedPreferencesLoader.getEnforcementMode() == "ADVANCED"
             )
         )
-        drawerUiState.value = buildDrawerUiState(account = account)
     }
 
     private fun startAdaptiveFocusSession(durationMinutes: Int, mode: Int, selectedApps: Set<String>) {
@@ -434,16 +423,17 @@ class MainActivity : AppCompatActivity() {
                 isTurnedOn = true,
                 endTime = endTime,
                 modeType = mode,
-                selectedApps = HashSet(selectedApps)
+                selectedApps = HashSet(selectedApps),
+                selectedWebsites = HashSet(savedPreferencesLoader.getFocusModeSelectedWebsites())
             )
         )
         savedPreferencesLoader.saveFocusSessionStartTime(startTime, endTime)
         sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
 
-        val timer = com.alhaq.amnishield.utils.NotificationTimerManager(this)
-        timer.startTimer(
-            totalMillis = durationMillis,
-            onFinishCallback = {
+        val timer = com.alhaq.amnishield.utils.FocusTimerNotificationController(this)
+        timer.startSessionCountdown(
+            durationMillis = durationMillis,
+            onComplete = {
                 stopAdaptiveFocusSession()
             }
         )
@@ -461,8 +451,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopAdaptiveFocusSession() {
         savedPreferencesLoader.stopFocusSession()
-        val timer = com.alhaq.amnishield.utils.NotificationTimerManager(this)
-        timer.stopTimer()
+        val timer = com.alhaq.amnishield.utils.FocusTimerNotificationController(this)
+        timer.cancelSessionNotification()
         sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
         adaptiveViewModel.loadState(adaptiveViewModel.state.value.copy(isFocusModeActive = false))
     }
@@ -490,6 +480,28 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun openFeatureConfigActivity(featureType: String, requiresPremium: Boolean = false) {
+        if (requiresPremium && !premiumManager.isPremium()) {
+            openPremiumScreen()
+            return
+        }
+        val intent = Intent(this, FragmentActivity::class.java).apply {
+            putExtra(com.alhaq.amnishield.ui.navigation.FragmentDestination.EXTRA_DESTINATION_KEY, featureType)
+            putExtra("feature_type", featureType)
+        }
+        startActivity(intent, options.toBundle())
+    }
+
+    private fun openAllAppsUsageScreen(targetPackage: String? = null) {
+        val intent = Intent(this, FragmentActivity::class.java).apply {
+            putExtra("fragment", com.alhaq.amnishield.ui.fragments.usage.AllAppsUsageFragment.FRAGMENT_ID)
+            if (!targetPackage.isNullOrBlank()) {
+                putExtra("target_package_name", targetPackage)
+            }
+        }
+        startActivity(intent, options.toBundle())
+    }
+
     fun mountAdaptiveComposeShell() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -498,11 +510,17 @@ class MainActivity : AppCompatActivity() {
         setContent {
             val state by adaptiveViewModel.state.collectAsState()
             val isGoogleSignedIn by isGoogleSignedInState
+            val pendingRoute by pendingAdaptiveRouteState
+            val pendingExpandId by pendingExpandNotificationIdState
             var showAccessibilityDisclosure by remember { mutableStateOf(false) }
             AmniShieldTheme(appTheme = state.currentTheme) {
                 AmniShieldAdaptiveApp(
                     viewModel = adaptiveViewModel,
                     state = state,
+                    pendingNavigationRoute = pendingRoute,
+                    onNavigationRouteConsumed = { pendingAdaptiveRouteState.value = null },
+                    pendingExpandNotificationId = pendingExpandId,
+                    onExpandNotificationIdConsumed = { pendingExpandNotificationIdState.longValue = -1L },
                     isGoogleSignedIn = isGoogleSignedIn,
                     onGoogleSignIn = { signInWithGoogle() },
                     onGoogleSignOut = { signOut() },
@@ -538,14 +556,16 @@ class MainActivity : AppCompatActivity() {
                     onAbout = {
                         showAboutDialog()
                     },
+                    onLanguage = {
+                        com.alhaq.amnishield.utils.AppLanguageDialogHelper.showLanguageDialog(this@MainActivity) {
+                            syncAdaptiveProfileState()
+                        }
+                    },
                     onOpenPremium = {
                         openPremiumScreen()
                     },
                     onOpenRoadmap = {
-                        val intent = Intent(this@MainActivity, FragmentActivity::class.java).apply {
-                            putExtra("feature_type", "roadmap")
-                        }
-                        startActivity(intent)
+                        openFeatureConfigActivity("roadmap", requiresPremium = false)
                     },
                     onOpenSupportHub = {
                         showSupportOptionsDialog()
@@ -561,6 +581,15 @@ class MainActivity : AppCompatActivity() {
                     },
                     onOpenOtherProjects = {
                         openUrl(Constants.ALHAQ_STUDIO_URL)
+                    },
+                    onOpenAntiUninstall = {
+                        openFeatureConfigActivity("anti_uninstall", requiresPremium = true)
+                    },
+                    onOpenAllAppsUsage = { targetPackage ->
+                        openAllAppsUsageScreen(targetPackage)
+                    },
+                    onOpenFeatureConfig = { featureType, requiresPremium ->
+                        openFeatureConfigActivity(featureType, requiresPremium)
                     }
                 )
                 if (showAccessibilityDisclosure) {
@@ -600,92 +629,19 @@ class MainActivity : AppCompatActivity() {
         options = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.fade_in, R.anim.fade_out)
         setupActivityLaunchers()
 
-        if (savedPreferencesLoader.isAdaptiveShellEnabled() || intent?.getBooleanExtra("EXTRA_USE_ADAPTIVE_SHELL", false) == true) {
-            try {
-                initializeNotificationChannels()
-                restorePremiumPurchases()
-                scheduleDailyReportsIfPremium()
-                if (!savedPreferencesLoader.isStandaloneMode()) {
-                    com.alhaq.amnishield.data.sync.SyncWorker.schedule(this)
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        com.alhaq.amnishield.data.sync.PolicySyncManager.syncNow(this@MainActivity)
-                    }
-                }
-            } catch (e: Throwable) {
-                android.util.Log.w("MainActivity", "Adaptive shell background init warning", e)
-            }
-            mountAdaptiveComposeShell()
-            handleDeepLink(intent)
+        if (!isFirstLaunchComplete()) {
+            val onboardingIntent = Intent(this, FragmentActivity::class.java)
+            onboardingIntent.putExtra("fragment", WelcomeFragment.FRAGMENT_ID)
+            startActivity(onboardingIntent, options.toBundle())
+            finish()
             return
         }
 
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-
-        setSupportActionBar(binding.toolbar)
-
-        // Proper edge-to-edge inset handling for Android 15+
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, windowInsets ->
-            val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            
-            // Apply padding to prevent content from being hidden by system bars
-            v.setPadding(
-                systemBars.left,
-                systemBars.top, // Add top padding to account for status bar
-                systemBars.right,
-                maxOf(systemBars.bottom, imeInsets.bottom) // Handle keyboard
-            )
-            
-            // Consume insets to prevent further propagation
-            WindowInsetsCompat.CONSUMED
-        }
-
-        // Initialize helpers
-        try {
-            googleSignInHelper = GoogleSignInHelper(this)
-        } catch (e: Throwable) {
-            android.util.Log.w("MainActivity", "Failed to initialize GoogleSignInHelper", e)
-        }
-        drawerLayout = binding.drawerLayout
-
-        // Modern back-press handling: prefer OnBackPressedDispatcher over the
-        // deprecated Activity.onBackPressed override. Closes the navigation
-        // drawer when open, pops fragment backstack, otherwise falls back to system default.
-        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                    drawerLayout.closeDrawer(GravityCompat.START)
-                } else if (supportFragmentManager.backStackEntryCount > 0) {
-                    supportFragmentManager.popBackStack()
-                } else if (binding.mainViewPager.currentItem != 0) {
-                    binding.mainViewPager.setCurrentItem(0, true)
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                }
-            }
-        })
-
-        // Initialize notification channels
         try {
             initializeNotificationChannels()
-        } catch (e: Throwable) {
-            android.util.Log.w("MainActivity", "Failed to initialize notification channels", e)
-        }
-        
-        // Restore premium purchases automatically on app start
-        try {
+            com.alhaq.amnishield.services.AccessibilityWatchdogWorker.schedule(this)
             restorePremiumPurchases()
-        } catch (e: Throwable) {
-            android.util.Log.w("MainActivity", "Failed to restore premium purchases", e)
-        }
-        
-        // Schedule daily reports for premium users
-        scheduleDailyReportsIfPremium()
-
-        // Cloud sync engine (PolicyPayload v2.1 bidirectional sync when not in Standalone Mode)
-        try {
+            scheduleDailyReportsIfPremium()
             if (!savedPreferencesLoader.isStandaloneMode()) {
                 com.alhaq.amnishield.data.sync.SyncWorker.schedule(this)
                 lifecycleScope.launch(Dispatchers.IO) {
@@ -693,23 +649,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } catch (e: Throwable) {
-            android.util.Log.w("MainActivity", "Failed to check cloud sync state", e)
+            android.util.Log.w("MainActivity", "Adaptive shell background init warning", e)
         }
-
-        // Setup navigation drawer
-        setupNavigationDrawer()
-
-        options = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.fade_in, R.anim.fade_out)
-        setupActivityLaunchers()
-        setupFragmentNavigation(savedInstanceState)
-
-        if (!isFirstLaunchComplete()) {
-            val intent = Intent(this, FragmentActivity::class.java)
-            intent.putExtra("fragment", WelcomeFragment.FRAGMENT_ID)
-            startActivity(intent, options.toBundle())
-            finish()
-            return
+        val expandId = intent?.getLongExtra("extra_expand_item_id", -1L) ?: -1L
+        if (expandId != -1L) {
+            pendingExpandNotificationIdState.longValue = expandId
         }
+        pendingAdaptiveRouteState.value = resolveRouteFromIntent(intent)
+        mountAdaptiveComposeShell()
         showDonationDialog()
         handleDeepLink(intent)
     }
@@ -773,9 +720,7 @@ class MainActivity : AppCompatActivity() {
                                 syncAdaptiveProfileState()
                                 Toast.makeText(this@MainActivity, "Device Linked to Cloud Sync Hub!", Toast.LENGTH_LONG).show()
                                 showDevicePairingSuccessDialog(pairPin, deviceName, result.isManaged)
-                                if (::binding.isInitialized) {
-                                    binding.bottomNavigation.selectedItemId = binding.bottomNavigation.selectedItemId
-                                }
+                                syncAdaptiveProfileState()
                             } else {
                                 Toast.makeText(this@MainActivity, "Pairing Failed: ${result.message}", Toast.LENGTH_LONG).show()
                             }
@@ -807,7 +752,7 @@ class MainActivity : AppCompatActivity() {
                     if (activated) {
                         Toast.makeText(this, "AmniShield Pro License Activated!", Toast.LENGTH_LONG).show()
                         showProActivationSuccessDialog(payload)
-                        binding.bottomNavigation.selectedItemId = binding.bottomNavigation.selectedItemId
+                        syncAdaptiveProfileState()
                     }
                 } else {
                     Toast.makeText(this, "Invalid or expired license key.", Toast.LENGTH_LONG).show()
@@ -839,12 +784,12 @@ class MainActivity : AppCompatActivity() {
                                     } else {
                                         Toast.makeText(this@MainActivity, "AmniShield Pro Activated!", Toast.LENGTH_LONG).show()
                                     }
-                                    binding.bottomNavigation.selectedItemId = binding.bottomNavigation.selectedItemId
+                                    syncAdaptiveProfileState()
                                 }
                             } else if (profile?.isPremium == true) {
                                 premiumManager.updatePremiumStatus(true)
                                 Toast.makeText(this@MainActivity, "AmniShield Pro Activated!", Toast.LENGTH_LONG).show()
-                                binding.bottomNavigation.selectedItemId = binding.bottomNavigation.selectedItemId
+                                syncAdaptiveProfileState()
                             } else {
                                 Toast.makeText(this@MainActivity, "Account verified! No active Pro license found for $email.", Toast.LENGTH_LONG).show()
                             }
@@ -887,7 +832,7 @@ class MainActivity : AppCompatActivity() {
                             if (profile != null && !profile.licenseKey.isNullOrBlank()) {
                                 premiumManager.redeemLicenseKey(profile.licenseKey)
                                 Toast.makeText(this@MainActivity, "AmniShield Pro Activated!", Toast.LENGTH_LONG).show()
-                                binding.bottomNavigation.selectedItemId = binding.bottomNavigation.selectedItemId
+                                syncAdaptiveProfileState()
                             }
                         }
                     } catch (e: Exception) {
@@ -916,157 +861,33 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
     
-    private fun updateToolbarTitleForTab(tabId: Int) {
-        val title = when (tabId) {
-            R.id.navigation_stats -> "Usage & Stats"
-            R.id.navigation_blocks -> "Blocks & Rules"
-            R.id.navigation_focus -> "Quick Focus"
-            R.id.navigation_advanced -> "Advanced Protection"
-            else -> getString(R.string.app_name)
-        }
-        binding.toolbar.title = title
-        supportActionBar?.title = title
-    }
-
-    private fun resolveTabFromIntent(intent: Intent?, defaultTab: Int): Int {
-        if (intent == null) return defaultTab
-        val explicitTab = intent.getIntExtra("start_tab", -1)
-        if (explicitTab != -1) return explicitTab
+    private fun resolveRouteFromIntent(intent: Intent?): String? {
+        if (intent == null) return null
         return when (intent.getStringExtra("navigate_to")?.lowercase()) {
-            "blocks", "blockers" -> R.id.navigation_blocks
-            "focus", "streak" -> R.id.navigation_focus
-            "advanced" -> R.id.navigation_advanced
-            "stats" -> R.id.navigation_stats
-            else -> defaultTab
+            "blocks", "blockers", "shield" -> com.alhaq.amnishield.ui.navigation.TopLevelDestination.BLOCKS.route
+            "focus", "streak" -> com.alhaq.amnishield.ui.navigation.TopLevelDestination.FOCUS.route
+            "stats", "insights" -> com.alhaq.amnishield.ui.navigation.TopLevelDestination.STATS.route
+            "settings", "advanced", "security" -> com.alhaq.amnishield.ui.navigation.TopLevelDestination.SETTINGS.route
+            "profile" -> com.alhaq.amnishield.ui.navigation.AppRoutes.PROFILE
+            "reminders" -> com.alhaq.amnishield.ui.navigation.AppRoutes.REMINDERS
+            "notifications" -> com.alhaq.amnishield.ui.navigation.AppRoutes.NOTIFICATIONS
+            "reels_metrics" -> com.alhaq.amnishield.ui.navigation.AppRoutes.REELS_METRICS
+            "weekly_report" -> com.alhaq.amnishield.ui.navigation.AppRoutes.WEEKLY_REPORT
+            "journey" -> com.alhaq.amnishield.ui.navigation.AppRoutes.JOURNEY
+            else -> null
         }
-    }
-
-    private fun positionToTabId(position: Int): Int = when (position) {
-        0 -> R.id.navigation_stats
-        1 -> R.id.navigation_blocks
-        2 -> R.id.navigation_focus
-        3 -> R.id.navigation_advanced
-        else -> R.id.navigation_stats
-    }
-
-    private fun tabIdToPosition(tabId: Int): Int = when (tabId) {
-        R.id.navigation_stats -> 0
-        R.id.navigation_blocks -> 1
-        R.id.navigation_focus -> 2
-        R.id.navigation_advanced -> 3
-        else -> 0
-    }
-
-    private inner class MainPagerAdapter(activity: AppCompatActivity) : androidx.viewpager2.adapter.FragmentStateAdapter(activity) {
-        override fun getItemCount(): Int = 4
-
-        override fun createFragment(position: Int): androidx.fragment.app.Fragment {
-            return when (position) {
-                0 -> StatsFragment()
-                1 -> BlocksManagerFragment()
-                2 -> FocusFragment()
-                3 -> AdvancedFragment()
-                else -> StatsFragment()
-            }
-        }
-    }
-
-    private fun setupFragmentNavigation(savedInstanceState: Bundle?) {
-        binding.mainViewPager.adapter = MainPagerAdapter(this)
-        binding.mainViewPager.offscreenPageLimit = 1
-
-        val startTab = if (savedInstanceState == null) {
-            resolveTabFromIntent(intent, R.id.navigation_stats)
-        } else {
-            binding.bottomNavigation.selectedItemId
-        }
-        val startPos = tabIdToPosition(startTab)
-        binding.mainViewPager.setCurrentItem(startPos, false)
-        binding.bottomNavigation.menu.findItem(startTab)?.isChecked = true
-        updateToolbarTitleForTab(startTab)
-
-        binding.mainViewPager.registerOnPageChangeCallback(object : androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback() {
-            override fun onPageSelected(position: Int) {
-                super.onPageSelected(position)
-                val tabId = positionToTabId(position)
-                if (binding.bottomNavigation.selectedItemId != tabId) {
-                    binding.bottomNavigation.menu.findItem(tabId)?.isChecked = true
-                }
-                updateToolbarTitleForTab(tabId)
-            }
-        })
-
-        supportFragmentManager.addOnBackStackChangedListener {
-            val isBackStackEmpty = supportFragmentManager.backStackEntryCount == 0
-            if (isBackStackEmpty) {
-                binding.navHostFragment.visibility = View.GONE
-                binding.mainViewPager.visibility = View.VISIBLE
-            } else {
-                binding.mainViewPager.visibility = View.GONE
-                binding.navHostFragment.visibility = View.VISIBLE
-            }
-            if (::drawerToggle.isInitialized) {
-                drawerToggle.isDrawerIndicatorEnabled = isBackStackEmpty
-                supportActionBar?.setDisplayHomeAsUpEnabled(!isBackStackEmpty)
-                if (isBackStackEmpty) {
-                    drawerToggle.syncState()
-                    updateToolbarTitleForTab(positionToTabId(binding.mainViewPager.currentItem))
-                } else {
-                    val currentFrag = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
-                    if (currentFrag is SettingsFragment) {
-                        setToolbarTitle("Settings")
-                    }
-                }
-            }
-        }
-
-        binding.bottomNavigation.setOnItemSelectedListener { item ->
-            if (supportFragmentManager.backStackEntryCount > 0) {
-                supportFragmentManager.popBackStack(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
-            }
-            val targetPos = tabIdToPosition(item.itemId)
-            if (binding.mainViewPager.currentItem != targetPos) {
-                binding.mainViewPager.setCurrentItem(targetPos, true)
-            }
-            updateToolbarTitleForTab(item.itemId)
-            true
-        }
-    }
-
-    fun selectTab(tabId: Int) {
-        if (supportFragmentManager.backStackEntryCount > 0) {
-            supportFragmentManager.popBackStack(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
-        }
-        val targetPos = tabIdToPosition(tabId)
-        binding.bottomNavigation.menu.findItem(tabId)?.isChecked = true
-        if (binding.mainViewPager.currentItem != targetPos) {
-            binding.mainViewPager.setCurrentItem(targetPos, true)
-        }
-        updateToolbarTitleForTab(tabId)
-    }
-
-    fun getSelectedTabId(): Int = binding.bottomNavigation.selectedItemId
-
-    fun setBottomNavVisible(visible: Boolean) {
-        binding.bottomNavigation.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.mainViewPager.isUserInputEnabled = visible
-    }
-
-    fun setToolbarVisible(visible: Boolean) {
-        binding.toolbar.visibility = if (visible) View.VISIBLE else View.GONE
-    }
-
-    fun setToolbarTitle(title: CharSequence) {
-        binding.toolbar.title = title
-        supportActionBar?.title = title
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val resolvedTab = resolveTabFromIntent(intent, -1)
-        if (resolvedTab != -1) {
-            selectTab(resolvedTab)
+        val expandId = intent.getLongExtra("extra_expand_item_id", -1L)
+        if (expandId != -1L) {
+            pendingExpandNotificationIdState.longValue = expandId
+        }
+        val route = resolveRouteFromIntent(intent)
+        if (route != null) {
+            pendingAdaptiveRouteState.value = route
         }
         handleDeepLink(intent)
     }
@@ -1074,7 +895,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
     }
-    
+
     override fun onResume() {
         super.onResume()
         val desiredTheme = ThemeUtils.resolveTheme(this)
@@ -1090,62 +911,9 @@ class MainActivity : AppCompatActivity() {
             .edit()
             .putLong("last_app_open_time", System.currentTimeMillis())
             .apply()
-        if (::binding.isInitialized) {
-            updateToolbarTitleForTab(binding.bottomNavigation.selectedItemId)
-            val activeDrawerId = when (binding.bottomNavigation.selectedItemId) {
-                R.id.navigation_advanced -> DrawerDraftCatalog.ID_ADVANCED
-                else -> DrawerDraftCatalog.ID_BLOCKS
-            }
-            drawerUiState.value = buildDrawerUiState(selectedItemId = activeDrawerId)
-        }
         syncAdaptiveProfileState()
         checkAppLock()
-        // Permissions will now be handled by PermissionsBottomSheet on first launch, 
-        // or user can access them through settings if needed.
-        // checkPermissions() // Removed old permission check
         maybeShowPremiumReminder()
-    }
-
-    override fun onCreateOptionsMenu(menu: android.view.Menu?): Boolean {
-        menuInflater.inflate(R.menu.main_menu, menu)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: android.view.MenuItem): Boolean {
-        if (::drawerToggle.isInitialized && drawerToggle.onOptionsItemSelected(item)) {
-            return true
-        }
-        return when (item.itemId) {
-            R.id.action_notifications -> {
-                // Bell icon opens the in-app notification inbox.
-                // Reminder/notification preferences live under Settings → Reminders.
-                val intent = Intent(this, NotificationsActivity::class.java)
-                val options = ActivityOptionsCompat.makeCustomAnimation(
-                    this,
-                    R.anim.fade_in,
-                    R.anim.fade_out
-                )
-                startActivity(intent, options.toBundle())
-                true
-            }
-            R.id.action_settings -> {
-                openSettingsScreen()
-                true
-            }
-            R.id.action_faq -> {
-                showFAQDialog()
-                true
-            }
-            R.id.action_feedback -> {
-                showFeedbackDialog()
-                true
-            }
-            R.id.action_about -> {
-                showAboutDialog()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
     }
 
     private fun setupActivityLaunchers() {
@@ -1157,329 +925,7 @@ class MainActivity : AppCompatActivity() {
                 finish()
             }
         }
-
-        selectPinnedAppsLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == RESULT_OK) {
-                val selectedApps = result.data?.getStringArrayListExtra("SELECTED_APPS")
-                selectedApps?.let {
-                    savedPreferencesLoader.savePinned(it.toSet())
-                }
-            }
-        }
-
-        selectBlockedAppsLauncher =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                if (result.resultCode == RESULT_OK) {
-                    val selectedApps = result.data?.getStringArrayListExtra("SELECTED_APPS")
-                    selectedApps?.let {
-                        savedPreferencesLoader.saveBlockedApps(it.toSet())
-                        sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER)
-                    }
-                }
-            }
-
-
-        selectFocusModeUnblockedAppsLauncher =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                if (result.resultCode == RESULT_OK) {
-                    val selectedApps = result.data?.getStringArrayListExtra("SELECTED_APPS")
-                    selectedApps?.let {
-                        savedPreferencesLoader.saveFocusModeSelectedApps(selectedApps)
-                        sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
-                    }
-                }
-            }
-
-        selectOverlayAppsLauncher =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                if (result.resultCode == RESULT_OK) {
-                    val selectedApps = result.data?.getStringArrayListExtra("SELECTED_APPS")
-                    selectedApps?.let {
-                        savedPreferencesLoader.setOverlayApps(it.toSet())
-                    }
-                }
-            }
-
-        selectBlockedKeywords =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                if (result.resultCode == RESULT_OK) {
-                    val blockedKeywords = result.data?.getStringArrayListExtra("SELECTED_KEYWORDS")
-                    blockedKeywords?.let {
-                        savedPreferencesLoader.saveBlockedKeywords(it.toSet())
-                        sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_BLOCKED_KEYWORD_LIST)
-                    }
-                }
-            }
-
-        addCheatHoursActivity =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ ->
-                sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER)
-            }
-
-        addAutoFocusHoursActivity =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ ->
-                sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
-            }
     }
-
-    // OLD: setupClickListeners removed - UI moved to fragments
-    /*
-    private fun setupClickListeners() {
-        // click listeners for configuration options
-        binding.selectPinnedApps.setOnClickListener {
-            val intent = Intent(this, SelectAppsActivity::class.java)
-            intent.putStringArrayListExtra(
-                "PRE_SELECTED_APPS",
-                ArrayList(savedPreferencesLoader.loadPinnedApps())
-            )
-
-            selectPinnedAppsLauncher.launch(intent, options)
-
-        }
-        binding.selectBlockedApps.setOnClickListener {
-            val intent = Intent(this, SelectAppsActivity::class.java)
-            intent.putStringArrayListExtra(
-                "PRE_SELECTED_APPS",
-                ArrayList(savedPreferencesLoader.loadBlockedApps())
-            )
-            selectBlockedAppsLauncher.launch(intent, options)
-        }
-        binding.selectBlockedKeywords.setOnClickListener {
-            val intent = Intent(this, ManageKeywordsActivity::class.java)
-            intent.putStringArrayListExtra(
-                "PRE_SAVED_KEYWORDS",
-                ArrayList(savedPreferencesLoader.loadBlockedKeywords())
-            )
-            selectBlockedKeywords.launch(intent, options)
-        }
-
-
-        binding.appBlockerSelectCheatHours.setOnClickListener {
-            val intent = Intent(this, TimedActionActivity::class.java)
-            intent.putExtra("selected_mode", TimedActionActivity.MODE_APP_BLOCKER_CHEAT_HOURS)
-            addCheatHoursActivity.launch(intent, options)
-        }
-        binding.btnConfigAppblockerWarning.setOnClickListener {
-            TweakAppBlockerWarning(savedPreferencesLoader).show(
-                supportFragmentManager,
-                "tweak_app_blocker_warning"
-            )
-        }
-        binding.btnConfigViewblockerWarning.setOnClickListener {
-            TweakViewBlockerWarning(savedPreferencesLoader).show(
-                supportFragmentManager,
-                "tweak_view_blocker_warning"
-            )
-        }
-        binding.btnConfigViewblockerCheatHours.setOnClickListener {
-            TweakViewBlockerCheatHours(savedPreferencesLoader).show(
-                supportFragmentManager,
-                "tweak_view_blocker_cheat_hours"
-            )
-        }
-        binding.btnConfigTracker.setOnClickListener{
-            TweakUsageTracker(savedPreferencesLoader).show(
-                supportFragmentManager,
-                "tweak_usage_tracker"
-            )
-        }
-        binding.btnUnlockAntiUninstall.setOnClickListener {
-            makeRemoveAntiUninstallDialog()
-        }
-        binding.btnManagePreinstalledKeywords.setOnClickListener {
-            TweakKeywordPack().show(supportFragmentManager, "tweak_keyword_pack")
-        }
-        binding.btnManageKeywordBlocker.setOnClickListener {
-            TweakKeywordBlocker(savedPreferencesLoader).show(
-                supportFragmentManager,
-                "tweak_keyword_blocker"
-            )
-        }
-        binding.selectAppUsageStats.setOnClickListener {
-            val intent = Intent(this, FragmentActivity::class.java)
-            intent.putExtra("fragment", AllAppsUsageFragment.FRAGMENT_ID)
-            startActivity(intent, options.toBundle())
-        }
-
-        binding.selectReelUsageStats.setOnClickListener {
-            val intent = Intent(this, UsageMetricsActivity::class.java)
-            startActivity(intent, options.toBundle())
-        }
-        binding.btnSelectAppsToShowOverlay.setOnClickListener {
-            val intent = Intent(this, SelectAppsActivity::class.java)
-            intent.putStringArrayListExtra(
-                "PRE_SELECTED_APPS",
-                ArrayList(savedPreferencesLoader.getOverlayApps())
-            )
-            selectOverlayAppsLauncher.launch(intent, options)
-        }
-        binding.selectFocusBlockedApps.setOnClickListener {
-            val intent = Intent(this, SelectAppsActivity::class.java)
-            intent.putStringArrayListExtra(
-                "PRE_SELECTED_APPS",
-                ArrayList(savedPreferencesLoader.getFocusModeSelectedApps())
-            )
-            selectFocusModeUnblockedAppsLauncher.launch(intent, options)
-        }
-        binding.autoFocus.setOnClickListener {
-            val intent = Intent(this, TimedActionActivity::class.java)
-            intent.putExtra("selected_mode", TimedActionActivity.MODE_AUTO_FOCUS)
-            addAutoFocusHoursActivity.launch(intent, options)
-        }
-
-
-        binding.startFocusMode.setOnClickListener {
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (ActivityCompat.checkSelfPermission(
-                        this, Manifest.permission.POST_NOTIFICATIONS
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS,options)
-                    return@setOnClickListener
-                }
-            }
-
-
-            createFocusModeShortcut()
-
-            StartFocusMode(savedPreferencesLoader, onPositiveButtonPressed = {
-                binding.selectFocusBlockedApps.isEnabled = false
-                binding.startFocusMode.isEnabled = false
-
-            }).show(
-                supportFragmentManager,
-                "start_focus_mode"
-            )
-
-        }
-
-        // listeners for turn on/ off buttons
-        binding.antiUninstallCardChip.setOnClickListener {
-            if (!isDeviceAdminOn) {
-                makeDeviceAdminPermissionDialog()
-            } else {
-                if (binding.antiUninstallWarning.visibility == View.GONE) {
-                    val intent = Intent(this, FragmentActivity::class.java)
-                    intent.putExtra("fragment", ChooseModeFragment.FRAGMENT_ID)
-                    startActivity(intent, options.toBundle())
-                } else {
-                    makeAccessibilityInfoDialog(
-                        "AmniShield",
-                        AmniShieldAccessibilityService::class.java
-                    )
-                }
-            }
-        }
-
-        // Monochrome feature removed - Shizuku dependency removed
-
-        binding.keywordBlockerStatusChip.setOnClickListener {
-            makeAccessibilityInfoDialog("Keyword Blocker", KeywordBlockerService::class.java)
-        }
-        binding.focusModeStatusChip.setOnClickListener {
-            makeAccessibilityInfoDialog("App Blocker", AppBlockerService::class.java)
-        }
-        binding.appBlockerStatusChip.setOnClickListener {
-            makeAccessibilityInfoDialog("App Blocker", AppBlockerService::class.java)
-        }
-        binding.viewBlockerStatusChip.setOnClickListener {
-            makeAccessibilityInfoDialog("View Blocker", ViewBlockerService::class.java)
-        }
-        binding.usageTrackerStatusChip.setOnClickListener {
-            if (!isDisplayOverOtherAppsOn) {
-                makeDrawOverOtherAppsDialog()
-            } else {
-                makeAccessibilityInfoDialog("Usage Tracker", UsageTrackingService::class.java)
-            }
-        }
-
-        // socials click listeners
-        binding.btnDiscord.setOnClickListener {
-            openUrl("https://discord.gg/zXz7pGVJY")
-        }
-
-        binding.btnTelegram.setOnClickListener {
-            openUrl("https://t.me/amnishield")
-        }
-        binding.btnGithub.setOnClickListener {
-            openUrl(Constants.AMNISHIELD_WEBSITE_URL)
-        }
-        binding.btnInstagram.setOnClickListener {
-            openUrl("https://www.instagram.com/alhaqinitiative")
-        }
-        binding.btnDonate.setOnClickListener {
-            openUrl("https://alhaq.uk/support.html")
-        }
-
-        binding.btnCredits.setOnClickListener {
-            openUrl(Constants.PRIVACY_POLICY_URL)
-        }
-        binding.btnBackup.setOnClickListener {
-            showBackupRestoreDialog()
-        }
-        binding.helpReelBlocker.setOnClickListener {
-            MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.about_view_blocker))
-                .setMessage(getString(R.string.this_option_has_the_ability_to_block_youtube_shorts_and_instagram_reels_while_allowing_access_to_other_app_features))
-                .setPositiveButton(getString(R.string.ok), null)
-                .show()
-        }
-        binding.btnShareErrors.setOnClickListener {
-            shareCrashLog(this)
-        }
-
-        // Card click listeners - make feature cards expandable/collapsible
-        binding.focusModeCard.setOnClickListener {
-            // Toggle visibility of focus mode configuration buttons
-            val buttonsVisible = binding.selectFocusBlockedApps.visibility == View.VISIBLE
-            binding.selectFocusBlockedApps.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-            binding.autoFocus.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-            binding.startFocusMode.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-        }
-
-        binding.appBlockerCard.setOnClickListener {
-            // Toggle visibility of app blocker configuration buttons
-            val buttonsVisible = binding.selectBlockedApps.visibility == View.VISIBLE
-            binding.selectBlockedApps.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-            binding.appBlockerSelectCheatHours.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-            binding.btnConfigAppblockerWarning.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-        }
-
-        binding.viewBlockerCard.setOnClickListener {
-            // Toggle visibility of view blocker configuration buttons
-            val buttonsVisible = binding.btnConfigViewblockerWarning.visibility == View.VISIBLE
-            binding.btnConfigViewblockerWarning.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-            binding.btnConfigViewblockerCheatHours.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-        }
-
-        binding.keywordBlockerCard.setOnClickListener {
-            // Toggle visibility of keyword blocker configuration buttons
-            val buttonsVisible = binding.selectBlockedKeywords.visibility == View.VISIBLE
-            binding.selectBlockedKeywords.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-            binding.btnManagePreinstalledKeywords.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-            binding.btnManageKeywordBlocker.visibility = if (buttonsVisible) View.GONE else View.VISIBLE
-        }
-
-        binding.usageTrackerCard.setOnClickListener {
-            // Navigate to AllAppsUsageFragment which shows usage stats with diagram
-            val intent = Intent(this, FragmentActivity::class.java)
-            intent.putExtra("fragment", "all_app_usage")
-            val options = ActivityOptionsCompat.makeCustomAnimation(
-                this,
-                R.anim.fade_in,
-                R.anim.fade_out
-            )
-            startActivity(intent, options.toBundle())
-        }
-
-        binding.antiUninstallCard.setOnClickListener {
-            // Show/hide anti-uninstall unlock button
-            val buttonVisible = binding.btnUnlockAntiUninstall.visibility == View.VISIBLE
-            binding.btnUnlockAntiUninstall.visibility = if (buttonVisible) View.GONE else View.VISIBLE
-        }
-    }
-    */ // END setupClickListeners - commented out
 
     private fun openUrl(url: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -1539,7 +985,7 @@ class MainActivity : AppCompatActivity() {
                         AmniShield is <b>100% open-source, free, and ad-free</b>. If you find it beneficial, you can support our mission:<br/>
                         • <a href="${Constants.GITHUB_REPO_URL}"><b>Star our repository on GitHub</b></a><br/>
                         • Share AmniShield with friends and community<br/>
-                        • Join our community on Telegram or Discord<br/>
+                        • Join our community on Discord<br/>
                         • Upgrade to the Supporter Pass in App Settings<br/><br/>
                         Website: <a href="${Constants.AMNISHIELD_WEBSITE_URL}"><b>amnishield.com</b></a><br/>
                         GitHub: <a href="${Constants.GITHUB_REPO_URL}"><b>github.com/alhaq-studio/amnishield-android</b></a><br/><br/>
@@ -1691,166 +1137,6 @@ class MainActivity : AppCompatActivity() {
         sendBroadcast(intent)
     }
 
-
-
-    private fun createFocusModeShortcut() {
-
-        val sp = getSharedPreferences("shortcuts",Context.MODE_PRIVATE)
-        if(sp.getBoolean("focus_mode",false)){
-            return
-        }
-        val intent = Intent(this, ShortcutActivity::class.java).apply {
-            action = Intent.ACTION_CREATE_SHORTCUT
-        }
-        val shortcutInfo = ShortcutInfoCompat.Builder(this, "amnishield_focus_mode")
-            .setShortLabel(getString(R.string.focus_mode))
-            .setLongLabel(getString(R.string.focus_mode))
-            .setIntent(intent)
-            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_focus_mode))
-            .build()
-
-
-        val supported = ShortcutManagerCompat.isRequestPinShortcutSupported(this)
-        val dynamicShortcuts = ShortcutManagerCompat.getDynamicShortcuts(this)
-
-        if(supported){
-            if(dynamicShortcuts.contains(shortcutInfo)){
-                return
-            }
-        }
-        MaterialAlertDialogBuilder(this).apply {
-            setTitle("Add Focus Mode to Home Screen")
-            setMessage("Would you like to add Focus Mode to your home screen for quick access?")
-            setPositiveButton("Ok") { dialog, _ ->
-                sp.edit().putBoolean("focus_mode",true).apply()
-                val pinnedShortcutCallbackIntent = Intent("example.intent.action.SHORTCUT_CREATED")
-
-                val successCallback = PendingIntent.getBroadcast(
-                    this@MainActivity,
-                    1000,
-                    pinnedShortcutCallbackIntent,
-                    FLAG_IMMUTABLE
-                )
-
-                ShortcutManagerCompat.requestPinShortcut(
-                    this@MainActivity,
-                    shortcutInfo,
-                    successCallback.intentSender
-                )
-
-            }
-            setNegativeButton("Cancel", { _,_ ->
-                sp.edit().putBoolean("focus_mode",false).apply()
-            })
-            show()
-        }
-
-    }
-
-    @SuppressLint("ApplySharedPref")
-    private fun makeRemoveAntiUninstallDialog() {
-        val antiUninstallInfo = getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
-        val mode = antiUninstallInfo.getInt("mode", -1)
-        when (mode) {
-
-            Constants.ANTI_UNINSTALL_TIMED_MODE -> {
-                val unlockAtMillis = antiUninstallInfo.getLong("unlock_at_millis", 0L)
-                val targetUnlockMillis = if (unlockAtMillis > 0L) {
-                    unlockAtMillis
-                } else {
-                    val dateString = antiUninstallInfo.getString("date", null)
-                    if (dateString != null) {
-                        try {
-                            val parts = dateString.split("/")
-                            val cal = Calendar.getInstance().apply {
-                                set(parts[2].toInt(), parts[0].toInt() - 1, parts[1].toInt(), 23, 59, 59)
-                                set(Calendar.MILLISECOND, 999)
-                            }
-                            cal.timeInMillis
-                        } catch (e: Exception) {
-                            0L
-                        }
-                    } else {
-                        0L
-                    }
-                }
-
-                val remainingMillis = targetUnlockMillis - System.currentTimeMillis()
-                if (targetUnlockMillis > 0L && remainingMillis <= 0L) {
-                    Snackbar.make(
-                        binding.root,
-                        getString(R.string.anti_uninstall_removed),
-                        Snackbar.LENGTH_SHORT
-                    ).show()
-                    antiUninstallInfo.edit()
-                        .putBoolean("is_anti_uninstall_on", false)
-                        .remove("unlock_at_millis")
-                        .remove("date")
-                        .commit()
-                    sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ANTI_UNINSTALL)
-                } else {
-                    val daysDiff = if (remainingMillis > 0L) {
-                        kotlin.math.ceil(remainingMillis / (1000.0 * 60.0 * 60.0 * 24.0)).toInt().coerceAtLeast(1)
-                    } else {
-                        1
-                    }
-
-                    MaterialAlertDialogBuilder(this)
-                        .setTitle(getString(R.string.failed))
-                        .setMessage(getString(R.string.remaining_time_anti_uninstall, daysDiff))
-                        .setPositiveButton("Ok", null)
-                        .show()
-                }
-            }
-
-            Constants.ANTI_UNINSTALL_PASSWORD_MODE -> {
-                val dialogRemoveAntiUninstall =
-                    DialogRemoveAntiUninstallBinding.inflate(layoutInflater)
-                MaterialAlertDialogBuilder(this)
-                    .setTitle(getString(R.string.remove_anti_uninstall))
-                    .setView(dialogRemoveAntiUninstall.root)
-                    .setPositiveButton(R.string.remove) { _, _ ->
-                        val entered = dialogRemoveAntiUninstall.password.text.toString()
-                        val stored = antiUninstallInfo.getString("password", null)
-                        if (com.alhaq.amnishield.utils.PasswordHasher.verify(entered, stored)) {
-                            // Upgrade legacy plaintext on the way out (defense in depth: even
-                            // though we are removing protection, leave no plaintext behind).
-                            if (com.alhaq.amnishield.utils.PasswordHasher.isPlainText(stored)) {
-                                antiUninstallInfo.edit()
-                                    .putString(
-                                        "password",
-                                        com.alhaq.amnishield.utils.PasswordHasher.hash(entered)
-                                    )
-                                    .apply()
-                            }
-                            antiUninstallInfo.edit().putBoolean("is_anti_uninstall_on", false)
-                                .commit()
-                            sendRefreshRequest(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ANTI_UNINSTALL)
-
-                            Snackbar.make(
-                                binding.root,
-                                "Anti Uninstall removed",
-                                Snackbar.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            Snackbar.make(
-                                binding.root,
-                                getString(R.string.incorrect_password_please_try_again),
-                                Snackbar.LENGTH_SHORT
-                            )
-                                .setAction(getString(R.string.retry)) {
-                                    makeRemoveAntiUninstallDialog()
-                                }
-                                .show()
-                        }
-                    }
-                    .setNegativeButton(getString(R.string.cancel), null)
-                    .show()
-            }
-        }
-
-    }
-
     data class WarningData(
         val message: String = "You can setup a custom message to appear here!",
         val timeInterval: Int = 120000, // default cooldown period
@@ -1885,7 +1171,6 @@ class MainActivity : AppCompatActivity() {
             <b>Source Code:</b> <a href="${Constants.GITHUB_REPO_URL}">github.com/alhaq-studio/amnishield-android</a><br/>
             <a href="${Constants.GITHUB_REPO_URL}">Star us on GitHub to show your support!</a><br/><br/>
             <b>Community:</b><br/>
-            • <a href="${Constants.TELEGRAM_URL}">Telegram: t.me/amnishield</a><br/>
             • <a href="${Constants.DISCORD_URL}">Discord: discord.gg/zXz7pGVJY</a><br/><br/>
             ${if (BuildConfig.IS_PLAYSTORE) """
             <b>Supporter Pass:</b><br/>
@@ -1926,216 +1211,6 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(getString(R.string.close), null)
             .show()
-    }
-
-    private fun setupNavigationDrawer() {
-        drawerLayout.drawerElevation = 0f
-        drawerLayout.setScrimColor(android.graphics.Color.argb(96, 0, 0, 0))
-
-        drawerToggle = ActionBarDrawerToggle(
-            this,
-            drawerLayout,
-            binding.toolbar,
-            R.string.navigation_drawer_open,
-            R.string.navigation_drawer_close
-        )
-        drawerToggle.setToolbarNavigationClickListener {
-            if (supportFragmentManager.backStackEntryCount > 0) {
-                supportFragmentManager.popBackStack()
-            }
-        }
-        drawerLayout.addDrawerListener(drawerToggle)
-        drawerToggle.syncState()
-        drawerToggle.drawerArrowDrawable.color =
-            com.google.android.material.color.MaterialColors.getColor(
-                binding.toolbar,
-                com.google.android.material.R.attr.colorOnSurface
-            )
-
-        val account = if (::googleSignInHelper.isInitialized) {
-            runCatching { googleSignInHelper.getLastSignedInAccount() }.getOrNull()
-        } else null
-        updateNavigationHeader(account)
-
-        adaptiveViewModel.updateTheme(ThemeUtils.resolveAppTheme(this))
-        binding.navComposeDrawer.setViewCompositionStrategy(
-            ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
-        )
-        binding.navComposeDrawer.setContent {
-            val adaptiveState by adaptiveViewModel.state.collectAsState()
-            val currentDrawerState by drawerUiState
-            val resolvedDrawerTheme = if (adaptiveState.currentTheme == AppTheme.SYSTEM_DEFAULT) {
-                ThemeUtils.resolveAppTheme(this@MainActivity)
-            } else {
-                adaptiveState.currentTheme
-            }
-            AmniShieldTheme(appTheme = resolvedDrawerTheme) {
-                AmniShieldFloatingDrawerSheet(
-                    uiState = currentDrawerState,
-                    onSelectDestination = { destId ->
-                        handleDrawerDestination(destId)
-                    },
-                    onAuthActionClick = {
-                        drawerLayout.closeDrawer(GravityCompat.START)
-                        if (currentDrawerState.isSignedIn) {
-                            signOut()
-                        } else {
-                            signInWithGoogle()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
-                )
-            }
-        }
-    }
-
-    private fun handleDrawerDestination(destId: String) {
-        when (destId) {
-            DrawerDraftCatalog.ID_PROFILE -> openProfileScreen()
-            DrawerDraftCatalog.ID_SUPPORTER_PASS -> openPremiumScreen()
-            DrawerDraftCatalog.ID_BLOCKS -> selectTab(R.id.navigation_blocks)
-            DrawerDraftCatalog.ID_ROADMAP -> {
-                val intent = Intent(this, FragmentActivity::class.java).apply {
-                    putExtra("feature_type", "roadmap")
-                }
-                startActivity(intent)
-            }
-            DrawerDraftCatalog.ID_SUPPORT -> showSupportOptionsDialog()
-            DrawerDraftCatalog.ID_ADVANCED -> selectTab(R.id.navigation_advanced)
-            DrawerDraftCatalog.ID_SETTINGS -> openSettingsScreen()
-            DrawerDraftCatalog.ID_WEBSITE -> openUrl(Constants.AMNISHIELD_WEBSITE_URL)
-            DrawerDraftCatalog.ID_GITHUB, DrawerDraftCatalog.ID_STAR -> openUrl(Constants.GITHUB_REPO_URL)
-            DrawerDraftCatalog.ID_FEEDBACK -> showFeedbackDialog()
-            DrawerDraftCatalog.ID_OTHER_PROJECTS -> openUrl(Constants.ALHAQ_STUDIO_URL)
-        }
-        if (::drawerLayout.isInitialized) {
-            drawerLayout.closeDrawer(GravityCompat.START)
-        }
-    }
-
-    private fun buildDrawerUiState(
-        account: AmniShieldAccount? = null,
-        selectedItemId: String = drawerUiState.value.selectedItemId
-    ): DrawerDraftUiState {
-        val resolvedAccount = account ?: if (::googleSignInHelper.isInitialized) {
-            runCatching { googleSignInHelper.getLastSignedInAccount() }.getOrNull()
-        } else null
-        val savedName = savedPreferencesLoader.getProfileName()
-        val savedEmail = savedPreferencesLoader.getProfileEmail()
-        val displayName = savedName.ifBlank {
-            resolvedAccount?.displayName
-                ?: resolvedAccount?.email?.substringBefore("@")
-                ?: getString(R.string.guest_user)
-        }
-        val email = savedEmail.ifBlank {
-            resolvedAccount?.email ?: getString(R.string.not_signed_in)
-        }
-        val keyStore = runCatching { com.alhaq.amnishield.data.sync.SecureKeyStore(applicationContext) }.getOrNull()
-        val hasCloudSession = keyStore != null &&
-            (!keyStore.accessToken.isNullOrBlank() || !keyStore.refreshToken.isNullOrBlank())
-        val isSignedIn = isGoogleSignedInState.value || resolvedAccount != null || hasCloudSession
-        val activeShields = runCatching {
-            savedPreferencesLoader.loadAlwaysOnShieldsConfig().activeShieldTypes().size
-        }.getOrDefault(0)
-        val isProtectionActive = runCatching {
-            PermissionsManager(this).isAccessibilityServiceEnabled()
-        }.getOrDefault(false)
-
-        return DrawerDraftUiState(
-            userName = displayName,
-            userEmail = email,
-            isSignedIn = isSignedIn,
-            isPremium = premiumManager.isPremium(),
-            isFounder = premiumManager.isFounderPassActive(),
-            isProtectionActive = isProtectionActive,
-            activeShieldsCount = activeShields,
-            isCloudConnected = !savedPreferencesLoader.isStandaloneMode(),
-            isVaultUnlocked = !keyStore?.dekB64.isNullOrBlank(),
-            selectedItemId = selectedItemId,
-            appVersion = BuildConfig.VERSION_NAME
-        )
-    }
-
-    private fun openSettingsScreen() {
-        val loader = savedPreferencesLoader
-        val pinEnabled = loader.isPinSecurityEnabled()
-        val pinCode = loader.getPinCode()
-
-        val needsPin = pinEnabled && pinCode.isNotEmpty() && !AmniShield.isBypassSessionActive()
-
-        if (needsPin) {
-            showBypassPinDialog(pinCode, onCancel = {
-                selectTab(R.id.navigation_stats)
-            }) {
-                binding.mainViewPager.visibility = View.GONE
-                binding.navHostFragment.visibility = View.VISIBLE
-                supportFragmentManager.beginTransaction()
-                    .setCustomAnimations(R.anim.fade_in, R.anim.fade_out, R.anim.fade_in, R.anim.fade_out)
-                    .replace(R.id.nav_host_fragment, SettingsFragment())
-                    .addToBackStack("settings")
-                    .commit()
-                setToolbarTitle("Settings")
-            }
-        } else {
-            binding.mainViewPager.visibility = View.GONE
-            binding.navHostFragment.visibility = View.VISIBLE
-            supportFragmentManager.beginTransaction()
-                .setCustomAnimations(R.anim.fade_in, R.anim.fade_out, R.anim.fade_in, R.anim.fade_out)
-                .replace(R.id.nav_host_fragment, SettingsFragment())
-                .addToBackStack("settings")
-                .commit()
-            setToolbarTitle("Settings")
-        }
-    }
-
-    private fun showBypassPinDialog(correctPinCode: String, onCancel: () -> Unit, onSuccess: () -> Unit) {
-        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-        
-        dialog.window?.let { window ->
-            window.decorView.setViewTreeLifecycleOwner(this)
-            window.decorView.setViewTreeViewModelStoreOwner(this)
-            window.decorView.setViewTreeSavedStateRegistryOwner(this)
-        }
-
-        val composeView = androidx.compose.ui.platform.ComposeView(this).apply {
-            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent {
-                AmniShieldTheme(appTheme = ThemeUtils.resolveAppTheme(this@MainActivity)) {
-                    com.alhaq.amnishield.ui.components.PinPromptContent(
-                        correctPin = correctPinCode,
-                        title = "Settings Locked",
-                        subtitle = "Enter your 4-digit PIN to modify blocker settings",
-                        allowForgotPin = true,
-                        onDismiss = {
-                            dialog.dismiss()
-                            onCancel()
-                        },
-                        onPinSuccess = {
-                            AmniShield.unlockBypassSession()
-                            dialog.dismiss()
-                            onSuccess()
-                        },
-                        onPinResetCompleted = {
-                            AmniShield.unlockBypassSession()
-                            dialog.dismiss()
-                            onSuccess()
-                        }
-                    )
-                }
-            }
-        }
-        
-        dialog.setContentView(composeView)
-        dialog.setCancelable(false)
-        dialog.show()
-    }
-    
-    private fun updateNavigationHeader(account: AmniShieldAccount?) {
-        drawerUiState.value = buildDrawerUiState(account = account)
     }
 
     /**
@@ -2296,20 +1371,11 @@ class MainActivity : AppCompatActivity() {
                         .apply()
                     isGoogleSignedInState.value = false
                     syncAdaptiveProfileState()
-                    if (::binding.isInitialized) {
-                        updateNavigationHeader(null)
-                    }
                     Toast.makeText(this, "Signed out successfully", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton(getString(R.string.cancel), null)
             .show()
-    }
-    
-    private fun openProfileScreen() {
-        val intent = Intent(this, FragmentActivity::class.java)
-        intent.putExtra("fragment", "profile")
-        startActivity(intent)
     }
     
     private fun showFAQDialog() {
@@ -2325,7 +1391,7 @@ class MainActivity : AppCompatActivity() {
             "Is AmniShield open source?" to "Yes! AmniShield is 100% open-source. You can view the full source code, report issues, and contribute on our GitHub repository:<br/><br/><a href=\"${Constants.GITHUB_REPO_URL}\"><b>github.com/alhaq-studio/amnishield-android</b></a><br/><br/>Please consider starring the repository to support us!",
             "Where can I find the source code?" to "AmniShield's source code is publicly available on GitHub:<br/><br/><a href=\"${Constants.GITHUB_REPO_URL}\"><b>github.com/alhaq-studio/amnishield-android</b></a><br/><br/>You can also explore our other open-source projects at <a href=\"${Constants.ALHAQ_STUDIO_URL}\"><b>alhaq.uk</b></a>",
             "How can I support AmniShield?" to if (BuildConfig.IS_PLAYSTORE) {
-                "You can support AmniShield development by:<br/><br/>• <a href=\"${Constants.GITHUB_REPO_URL}\"><b>Starring us on GitHub</b></a><br/>• Sharing AmniShield with friends and community<br/>• Joining our <a href=\"${Constants.TELEGRAM_URL}\"><b>Telegram</b></a> or <a href=\"${Constants.DISCORD_URL}\"><b>Discord</b></a><br/>• Upgrading to the Supporter Pass in App Settings"
+                "You can support AmniShield development by:<br/><br/>• <a href=\"${Constants.GITHUB_REPO_URL}\"><b>Starring us on GitHub</b></a><br/>• Sharing AmniShield with friends and community<br/>• Joining our <a href=\"${Constants.DISCORD_URL}\"><b>Discord</b></a><br/>• Upgrading to the Supporter Pass in App Settings"
             } else {
                 "There are many ways to support AmniShield development:<br/><br/>• <a href=\"${Constants.ALHAQ_INITIATIVE_DONATE_URL}\"><b>Al-Haq Central Funding Hub</b></a><br/>• <a href=\"${Constants.GITHUB_SPONSORS_INITIATIVE_URL}\"><b>GitHub Sponsors (Initiative)</b></a><br/>• <a href=\"${Constants.GITHUB_SPONSORS_PERSONAL_URL}\"><b>GitHub Sponsors (Developer)</b></a><br/>• <a href=\"${Constants.KOFI_URL}\"><b>Ko-fi</b></a><br/>• <a href=\"${Constants.BUY_ME_A_COFFEE_URL}\"><b>Buy Me a Coffee</b></a><br/>• <a href=\"${Constants.PATREON_URL}\"><b>Patreon</b></a><br/><br/>You can also <a href=\"${Constants.GITHUB_REPO_URL}\"><b>star us on GitHub</b></a> and share AmniShield with others!"
             }
@@ -2419,7 +1485,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.alhaq.deenshield")))
         } catch (e: ActivityNotFoundException) {
-            openUrl("https://play.google.com/apps/testing/com.alhaq.deenshield")
+            openUrl("https://play.google.com/store/apps/details?id=com.alhaq.deenshield")
         }
     }
     

@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +45,8 @@ import androidx.compose.ui.res.painterResource
 import com.alhaq.amnishield.R
 import com.alhaq.amnishield.ui.components.bounceClick
 import com.alhaq.amnishield.ui.state.ScreenTimeDay
-import com.alhaq.amnishield.utils.TimeTools
+import com.alhaq.amnishield.utils.FocusRecommendation
+import com.alhaq.amnishield.utils.DisplayTimeFormatter
 
 data class AppUsageItem(
     val name: String,
@@ -76,10 +78,14 @@ fun StatsScreen(
     isWebsiteUsageTrackingEnabled: Boolean = true,
     userName: String = "Guardian",
     userGoalMinutes: Int = 180,
+    recommendations: List<FocusRecommendation> = emptyList(),
+    onApplyRecommendation: (FocusRecommendation) -> Unit = {},
+    onDismissRecommendation: (String) -> Unit = {},
     onEnableAppUsageTracking: () -> Unit = {},
     onEnableWebsiteUsageTracking: () -> Unit = {},
     onRefresh: () -> Unit,
     onViewDetailedUsage: () -> Unit,
+    onViewWeeklyReport: () -> Unit = {},
     onViewWebUsageDetails: () -> Unit = {},
     onViewReelsMetrics: () -> Unit,
     onAppClick: (String) -> Unit
@@ -121,7 +127,6 @@ fun StatsScreen(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -189,15 +194,7 @@ fun StatsScreen(
         item {
             InteractiveOverviewCard(
                 todayScreenTimeMs = todayScreenTimeMs,
-                weeklyStats = if (weeklyStats.isNotEmpty()) weeklyStats else listOf(
-                    ScreenTimeDay("Mon", 45),
-                    ScreenTimeDay("Tue", 90),
-                    ScreenTimeDay("Wed", 60),
-                    ScreenTimeDay("Thu", 130),
-                    ScreenTimeDay("Fri", 85),
-                    ScreenTimeDay("Sat", 40),
-                    ScreenTimeDay("Sun", 15)
-                ),
+                weeklyStats = weeklyStats,
                 dailyLimitMs = dailyLimitMs,
                 isAppUsageTrackingEnabled = isAppUsageTrackingEnabled,
                 onEnableAppUsageTracking = onEnableAppUsageTracking
@@ -205,33 +202,60 @@ fun StatsScreen(
         }
 
         item {
-            Button(
-                onClick = onViewDetailedUsage,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                Button(
+                    onClick = onViewWeeklyReport,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("insights_weekly_report_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.BarChart,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        "Detailed Usage Data",
+                        "Weekly Report",
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1
                     )
+                }
+
+                Button(
+                    onClick = onViewDetailedUsage,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BarChart,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Detailed Usage",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -328,6 +352,85 @@ fun StatsScreen(
             }
         }
 
+        if (recommendations.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "FOCUS ADVISOR",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 1.sp
+                    )
+                    recommendations.forEach { rec ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("focus_recommendation_card_${rec.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lightbulb,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rec.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = rec.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(onClick = { onDismissRecommendation(rec.id) }) {
+                                        Text("Dismiss")
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    FilledTonalButton(
+                                        onClick = { onApplyRecommendation(rec) },
+                                        modifier = Modifier.testTag("focus_recommendation_apply_${rec.id}")
+                                    ) {
+                                        Text(rec.actionLabel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Web Browsing Activity Card
         item {
             Column {
@@ -370,8 +473,7 @@ fun StatsScreen(
                             if (isWebsiteUsageTrackingEnabled && !topWebDomain.isNullOrEmpty()) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f))
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -620,7 +722,15 @@ fun StatsScreen(
                             // Real 7-day scroll trend distribution
                             val trendList = if (reelsWeeklyTrend.isNotEmpty()) reelsWeeklyTrend.takeLast(7) else listOf(totalReelsWatched)
                             val maxScroll = trendList.maxOrNull()?.coerceAtLeast(1) ?: 1
-                            val dayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
+                            val todayDate = remember { java.time.LocalDate.now() }
+                            val dayLetters = remember(trendList.size, todayDate) {
+                                val count = trendList.size
+                                List(count) { idx ->
+                                    todayDate.minusDays((count - 1 - idx).toLong())
+                                        .dayOfWeek
+                                        .getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault())
+                                }
+                            }
 
                             Row(
                                 modifier = Modifier
@@ -909,7 +1019,7 @@ fun InteractiveOverviewCard(
                 ) {
                     Column {
                         Text(
-                            text = if (isAppUsageTrackingEnabled) TimeTools.formatHoursMinutes(displayTimeMs) else "–h –m",
+                            text = if (isAppUsageTrackingEnabled) DisplayTimeFormatter.formatHoursMinutes(displayTimeMs) else "–h –m",
                             style = MaterialTheme.typography.displayMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -955,7 +1065,7 @@ fun InteractiveOverviewCard(
                         )
                         Text(
                             text = if (isAppUsageTrackingEnabled) {
-                                "${TimeTools.formatHoursMinutes(displayTimeMs)} / ${TimeTools.formatHoursMinutes(dailyLimitMs)} ($progressPctText)"
+                                "${DisplayTimeFormatter.formatHoursMinutes(displayTimeMs)} / ${DisplayTimeFormatter.formatHoursMinutes(dailyLimitMs)} ($progressPctText)"
                             } else "Tracking Paused",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,

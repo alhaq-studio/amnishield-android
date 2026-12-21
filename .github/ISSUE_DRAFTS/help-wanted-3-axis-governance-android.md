@@ -35,4 +35,4 @@ We are inviting contributors to help implement **Pass 1** of AmniShield's **3-Ax
 ## Hard Invariants
 - Keep `applicationId = "com.alhaq.deenshield"` (namespace `com.alhaq.amnishield`).
 - Keep `fdroid` 100% FOSS (zero GMS/Firebase/Play Billing); ViewModels strictly in `app/src/main/`.
-- Zero UTF-8 emojis anywhere (`check_no_emojis.mjs` + `verify_flavor_sources.mjs` must pass).
+- Zero UTF-8 emojis anywhere (`python3 ~/.agents/plugins/amni-ecosystem/hooks/scripts/verify_flavor_sources.py` must pass alongside zero-emoji checks).

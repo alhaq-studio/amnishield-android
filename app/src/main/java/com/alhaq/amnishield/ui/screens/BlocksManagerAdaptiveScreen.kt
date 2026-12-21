@@ -1,7 +1,8 @@
 package com.alhaq.amnishield.ui.screens
 
-import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -10,30 +11,30 @@ import com.alhaq.amnishield.data.blockers.AppInterceptionLevel
 import com.alhaq.amnishield.data.blockers.BlockRuleStatus
 import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
 import com.alhaq.amnishield.security.AuthResolver
-import com.alhaq.amnishield.services.AmniShieldAccessibilityService
-import com.alhaq.amnishield.ui.activity.FragmentActivity
 import com.alhaq.amnishield.ui.state.AmniShieldState
 import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import java.util.UUID
 
 /**
- * Adaptive Blocks workspace hosted inside [com.alhaq.amnishield.ui.AmniShieldAdaptiveApp].
+ * Adaptive Shield / Blocks workspace hosted inside [com.alhaq.amnishield.ui.AmniShieldAdaptiveApp].
  * Uses the unified All-in-One Block Engine (`UnifiedBlocksDashboardScreen`,
- * `CreateOrEditBlockScreen`, `SelectTargetsScreen`, and `WeeklyUsageReportScreen`) so the
- * adaptive Compose shell maintains parity with the standard fragment shell.
+ * `CreateOrEditBlockScreen`, `SelectTargetsScreen`, and `WeeklyUsageReportScreen`)
+ * without redundant refresh broadcasts (persistence mutators already trigger engine sync).
  */
 @Composable
 fun BlocksManagerAdaptiveScreen(
     state: AmniShieldState,
     viewModel: AmniShieldViewModel,
+    onNavigateToPremium: () -> Unit = {},
+    onSubScreenChanged: (Boolean) -> Unit = {},
     onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val loader = remember { SavedPreferencesLoader(context.applicationContext) }
     val authResolver = remember { AuthResolver.getInstance(context.applicationContext) }
 
-    var currentSubScreen by remember { mutableStateOf("dashboard") }
+    var currentSubScreen by rememberSaveable { mutableStateOf("dashboard") }
     var unifiedRules by remember { mutableStateOf(loader.loadUnifiedBlockRules().toList()) }
     var alwaysOnConfig by remember { mutableStateOf(loader.loadAlwaysOnShieldsConfig()) }
     var reelsScrolledToday by remember { mutableIntStateOf(loader.getReelsScrolledToday()) }
@@ -46,19 +47,22 @@ fun BlocksManagerAdaptiveScreen(
     var pickerBlockNewlyInstalled by remember { mutableStateOf(false) }
     var pickerIncludeInBrowserShortform by remember { mutableStateOf(false) }
 
-    fun sendUnifiedRefreshBroadcasts() {
-        val actions = listOf(
-            AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_ALWAYS_ON_SHIELDS,
-            AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_UNIFIED_FEATURE_SCHEDULES,
-            AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_APP_BLOCKER,
-            AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_WEBSITE_BLOCKER,
-            AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_REEL_BLOCKER,
-            AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_BLOCKED_KEYWORD_LIST
-        )
-        actions.forEach { action ->
-            runCatching {
-                context.sendBroadcast(Intent(action).setPackage(context.packageName))
+    LaunchedEffect(currentSubScreen) {
+        onSubScreenChanged(currentSubScreen != "dashboard")
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onSubScreenChanged(false) }
+    }
+
+    BackHandler(enabled = currentSubScreen != "dashboard") {
+        when (currentSubScreen) {
+            "select_targets" -> currentSubScreen = "create_edit"
+            "create_edit" -> {
+                editingUnifiedRule = null
+                currentSubScreen = "dashboard"
             }
+            else -> onBack()
         }
     }
 
@@ -91,14 +95,8 @@ fun BlocksManagerAdaptiveScreen(
                 onUpdateAlwaysOnShieldsConfig = { updated ->
                     loader.saveAlwaysOnShieldsConfig(updated)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                 },
-                onNavigateToPremium = {
-                    val intent = Intent(context, FragmentActivity::class.java).apply {
-                        putExtra("feature_type", "premium_features")
-                    }
-                    context.startActivity(intent)
-                },
+                onNavigateToPremium = onNavigateToPremium,
                 onCreateNewBlock = {
                     editingUnifiedRule = null
                     currentSubScreen = "create_edit"
@@ -110,27 +108,22 @@ fun BlocksManagerAdaptiveScreen(
                 onActivateBlockNow = { rule ->
                     loader.setUnifiedBlockRuleStatus(rule.id, BlockRuleStatus.ACTIVE)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                 },
                 onDeactivateManualBlock = { rule ->
                     loader.setUnifiedBlockRuleStatus(rule.id, BlockRuleStatus.INACTIVE_MANUAL)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                 },
                 onPauseBlockForMinutes = { rule, mins ->
                     loader.pauseUnifiedBlockRule(rule.id, mins)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                 },
                 onArchiveBlock = { rule ->
                     loader.setUnifiedBlockRuleStatus(rule.id, BlockRuleStatus.ARCHIVED)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                 },
                 onRestoreArchivedBlock = { rule ->
                     loader.setUnifiedBlockRuleStatus(rule.id, BlockRuleStatus.ACTIVE)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                 },
                 onDuplicateBlock = { rule ->
                     val copyRule = rule.copy(
@@ -143,15 +136,10 @@ fun BlocksManagerAdaptiveScreen(
                     )
                     loader.upsertUnifiedBlockRule(copyRule)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                 },
                 onDeleteBlock = { rule ->
                     loader.deleteUnifiedBlockRule(rule.id)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
-                },
-                onOpenWeeklyReport = {
-                    currentSubScreen = "weekly_report"
                 }
             )
         }
@@ -171,7 +159,6 @@ fun BlocksManagerAdaptiveScreen(
                 onSave = { savedRule ->
                     loader.upsertUnifiedBlockRule(savedRule)
                     reloadUnifiedState()
-                    sendUnifiedRefreshBroadcasts()
                     editingUnifiedRule = null
                     currentSubScreen = "dashboard"
                 },
@@ -201,14 +188,6 @@ fun BlocksManagerAdaptiveScreen(
                 },
                 onBack = {
                     currentSubScreen = "create_edit"
-                }
-            )
-        }
-        "weekly_report" -> {
-            WeeklyUsageReportScreen(
-                savedPreferencesLoader = loader,
-                onBack = {
-                    currentSubScreen = "dashboard"
                 }
             )
         }

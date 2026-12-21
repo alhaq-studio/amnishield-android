@@ -4,16 +4,12 @@ import android.content.Context
 import com.alhaq.amnishield.premium.LicensePayload
 import com.alhaq.amnishield.premium.LicenseValidator
 import com.alhaq.amnishield.premium.PremiumManager
+import com.alhaq.amnishield.testing.TestEcdsaKeys
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
-import com.google.gson.Gson
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.lang.reflect.Proxy
-import java.security.KeyFactory
-import java.security.Signature
-import java.security.spec.PKCS8EncodedKeySpec
-import java.util.Base64
 
 /**
  * Comprehensive unit test suite for PremiumManager and the Al-Haq Community Access Program.
@@ -36,9 +32,6 @@ class PremiumManagerTest {
     private var simulatedWallClock = 1_700_000_000_000L
     private var simulatedElapsedRealtime = 100_000L
 
-    private val privateKeyBase64 =
-        "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCADPX9tuEQ27m1lup+nj/tar6XV7sqbp3IHCWE/7Yh1qQ=="
-
     @Before
     fun setup() {
         fakeCompassionatePrefs = InMemorySharedPreferences()
@@ -57,7 +50,7 @@ class PremiumManagerTest {
             wallClockProvider = { simulatedWallClock }
         )
 
-        premiumManager = PremiumManager(loader)
+        premiumManager = PremiumManager(loader) { LicenseValidator.verifyLicense(it, TestEcdsaKeys.keyring) }
     }
 
     private class FakeTestContext(
@@ -79,20 +72,7 @@ class PremiumManagerTest {
             app_id = appId,
             version = 1
         )
-        val payloadJson = Gson().toJson(payload)
-        val payloadBase64 = Base64.getEncoder().encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
-
-        val sig = Signature.getInstance("SHA256withECDSA")
-        val privateKeyBytes = Base64.getDecoder().decode(privateKeyBase64)
-        val keySpec = PKCS8EncodedKeySpec(privateKeyBytes)
-        val keyFactory = KeyFactory.getInstance("EC")
-        val privateKey = keyFactory.generatePrivate(keySpec)
-
-        sig.initSign(privateKey)
-        sig.update(Base64.getDecoder().decode(payloadBase64))
-        val signatureBase64 = Base64.getEncoder().encodeToString(sig.sign())
-
-        return "$payloadBase64.$signatureBase64"
+        return TestEcdsaKeys.signLicensePayload(payload)
     }
 
     @Test

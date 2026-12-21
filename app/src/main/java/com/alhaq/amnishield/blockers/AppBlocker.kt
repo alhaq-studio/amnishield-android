@@ -7,7 +7,6 @@ import com.alhaq.amnishield.data.blockers.BlockerType
 import com.alhaq.amnishield.security.SystemExclusionManager
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.alhaq.amnishield.utils.ScheduleUtils
-import com.alhaq.amnishield.utils.TimeTools
 import java.util.Calendar
 
 class AppBlocker : BaseBlocker() {

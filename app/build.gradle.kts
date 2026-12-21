@@ -7,10 +7,9 @@ plugins {
     alias(libs.plugins.secrets)
 }
 
-// Conditionally apply Google Services plugin for Play Store and Universal builds
+// Conditionally apply Google Services plugin for Play Store builds
 val isFdroidBuild = gradle.startParameter.taskNames.any { it.contains("fdroid", ignoreCase = true) }
 val hasGoogleServices = file("src/playstore/google-services.json").exists() ||
-    file("src/universal/google-services.json").exists() ||
     file("google-services.json").exists()
 if (!isFdroidBuild && hasGoogleServices) {
     pluginManager.apply(libs.plugins.google.gms.google.services.get().pluginId)
@@ -47,8 +46,8 @@ android {
         applicationId = "com.alhaq.deenshield"
         minSdk = 26
         targetSdk = 36
-        versionCode = 147
-        versionName = "0.4.1 (2026.12.06)"
+        versionCode = 148
+        versionName = "0.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Fix for 16 KB page size devices (Android 15+)
@@ -63,6 +62,11 @@ android {
             // Align native libraries to 16 KB for Android 15+ devices
             useLegacyPackaging = false
         }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildTypes {
@@ -95,11 +99,6 @@ android {
             buildConfigField("String", "PLAYSTORE_BASE64_PUBLIC_KEY", "\"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvXXPe/sroGr8FaVSMilwzOlWc6D7PaszfIjm1s5OAKFhNkqyKIBoMRTe8CRzxAv4uQ8EUsfoO0m41yORhqvGKQ6M7/MaVFrW1xiUvXokWGtyofrTXyDTEASxeuHWcFaeoPyYA6J9NzMTLAFkM/i0ubep1B0fboqndaejWE8t+dN+EjUWoD8aY8OAk95HRzhQyf8aK7GPuyxWunjTDG2KkLCmRazycs4/K1HjSbWmWaGeM4h40WuTlv6Ko75bpguxE0ytPJ0IVow3/a8QEPWAw8oQ3jtSL7xejiib7+cSt3xrtQuigKNtOwqtvqFPF3D1r05yhX47nFqMj/injJQEpwIDAQAB\"")
         }
         create("fdroid") {
-            dimension = "distribution"
-            buildConfigField("Boolean", "IS_PLAYSTORE", "false")
-            buildConfigField("String", "PLAYSTORE_BASE64_PUBLIC_KEY", "\"\"")
-        }
-        create("universal") {
             dimension = "distribution"
             buildConfigField("Boolean", "IS_PLAYSTORE", "false")
             buildConfigField("String", "PLAYSTORE_BASE64_PUBLIC_KEY", "\"\"")

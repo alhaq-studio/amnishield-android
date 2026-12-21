@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   # =========================================================================
-  # Target 1: Android Client CI (PlayStore, F-Droid, Universal)
+  # Target 1: Android Client CI (PlayStore, F-Droid FOSS)
   # =========================================================================
   android-ci:
     name: Android Test & Build Validation
@@ -55,17 +55,6 @@ jobs:
             exit 1
           }
 
-      - name: Run Unit Tests (Universal Flavor)
-        run: |
-          set -o pipefail
-          ./gradlew testUniversalDebugUnitTest --stacktrace 2>&1 | tee gradle-universal.log || {
-            echo "### Gradle Universal Test Failure" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            tail -n 120 gradle-universal.log >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            exit 1
-          }
-
       - name: Upload Test Reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -81,7 +70,6 @@ jobs:
         run: |
           ./gradlew assemblePlaystoreDebug --stacktrace
           ./gradlew assembleFdroidDebug --stacktrace
-          ./gradlew assembleUniversalDebug --stacktrace
 
       - name: Upload PlayStore Debug APK
         uses: actions/upload-artifact@v4
@@ -94,12 +82,6 @@ jobs:
         with:
           name: AmniShield-Fdroid-Debug
           path: app/build/outputs/apk/fdroid/debug/app-fdroid-debug.apk
-
-      - name: Upload Universal Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AmniShield-Universal-Debug
-          path: app/build/outputs/apk/universal/debug/app-universal-debug.apk
 
   # =========================================================================
   # Target 2: Supabase Backend CI (Deno Edge Functions & DB Migrations)

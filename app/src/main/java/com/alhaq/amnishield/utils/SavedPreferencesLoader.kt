@@ -475,6 +475,9 @@ open class SavedPreferencesLoader(
         if (focusModeData.selectedApps.isNotEmpty()) {
             saveFocusModeSelectedApps(focusModeData.selectedApps.toList())
         }
+        if (focusModeData.selectedWebsites.isNotEmpty()) {
+            saveFocusModeSelectedWebsites(focusModeData.selectedWebsites.toList())
+        }
     }
 
 
@@ -498,6 +501,7 @@ open class SavedPreferencesLoader(
         }
         
         data.selectedApps = getFocusModeSelectedApps().toHashSet()
+        data.selectedWebsites = getFocusModeSelectedWebsites().toHashSet()
 
         // Auto-expire session if end time has passed
         if (data.isTurnedOn && data.endTime > 0 && System.currentTimeMillis() >= data.endTime) {
@@ -505,7 +509,8 @@ open class SavedPreferencesLoader(
                 isTurnedOn = false,
                 endTime = 0L,
                 modeType = data.modeType,
-                selectedApps = data.selectedApps
+                selectedApps = data.selectedApps,
+                selectedWebsites = data.selectedWebsites
             )
             saveFocusModeData(expiredData)
             completeFocusSession()
@@ -534,7 +539,8 @@ open class SavedPreferencesLoader(
                 isTurnedOn = false,
                 endTime = 0L,
                 modeType = currentData.modeType,
-                selectedApps = currentData.selectedApps
+                selectedApps = currentData.selectedApps,
+                selectedWebsites = currentData.selectedWebsites
             )
         )
 
@@ -626,6 +632,29 @@ open class SavedPreferencesLoader(
         val type =
             object : TypeToken<List<String>>() {}.type
         return gson.fromJson(json, type)
+    }
+
+    fun saveFocusModeSelectedWebsites(websiteList: List<String>) {
+        val cleaned = websiteList
+            .map { FocusModeBlocker.normalizeDomain(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val sharedPreferences = context.getSharedPreferences("focus_mode", Context.MODE_PRIVATE)
+        sharedPreferences.edit()
+            .putString("selected_websites", Gson().toJson(cleaned))
+            .apply()
+    }
+
+    fun getFocusModeSelectedWebsites(): List<String> {
+        val sharedPreferences = context.getSharedPreferences("focus_mode", Context.MODE_PRIVATE)
+        val json = sharedPreferences.getString("selected_websites", null)
+        if (json.isNullOrEmpty()) return emptyList()
+        return try {
+            val type = object : TypeToken<List<String>>() {}.type
+            Gson().fromJson<List<String>>(json, type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     /**
@@ -3141,7 +3170,7 @@ open class SavedPreferencesLoader(
         setReelBlockerTiktokEnabled(ttEnabled)
         setReelBlockerBrowserEnabled(browserEnabled)
 
-        // Wire ReelsLimitMode directly into existing ReelBlocker mode & daily limit prefs
+        // Wire ReelsLimitMode and InterceptionStyle directly into existing ReelBlocker prefs
         if (reelsGuardOn) {
             val mode = when (alwaysOn.reels.limitMode) {
                 ReelsLimitMode.ALWAYS_BLOCK_24_7 -> ReelBlocker.MODE_BLOCK_ALL
@@ -3149,6 +3178,13 @@ open class SavedPreferencesLoader(
             }
             setReelBlockerMode(mode)
             setReelBlockerDailyLimit(alwaysOn.reels.dailyReelLimit)
+            val responseMode = when (alwaysOn.reels.interceptionStyle) {
+                com.alhaq.amnishield.data.blockers.ShortformInterceptionStyle.REDIRECT_TO_FEED -> ReelBlocker.BlockResponseMode.HOME_FEED_REDIRECT
+                com.alhaq.amnishield.data.blockers.ShortformInterceptionStyle.EXIT_TO_HOME -> ReelBlocker.BlockResponseMode.ANDROID_HOME
+                com.alhaq.amnishield.data.blockers.ShortformInterceptionStyle.WARNING_SCREEN -> ReelBlocker.BlockResponseMode.HARD_BLOCK
+                com.alhaq.amnishield.data.blockers.ShortformInterceptionStyle.MINDFUL_BREATHING_PAUSE -> ReelBlocker.BlockResponseMode.MINDFUL_PAUSE
+            }
+            setReelBlockerBlockResponseMode(responseMode)
         } else {
             setReelBlockerMode(ReelBlocker.MODE_BLOCK_ALL)
         }
@@ -3250,7 +3286,7 @@ open class SavedPreferencesLoader(
 
     fun isAdaptiveShellEnabled(): Boolean {
         return context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
-            .getBoolean("adaptive_compose_shell_enabled", false)
+            .getBoolean("adaptive_compose_shell_enabled", true)
     }
 
     fun setAdaptiveShellEnabled(enabled: Boolean) {

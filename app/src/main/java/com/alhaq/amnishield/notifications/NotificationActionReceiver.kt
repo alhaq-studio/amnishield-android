@@ -5,10 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import com.alhaq.amnishield.R
 import com.alhaq.amnishield.ui.activity.MainActivity
-import com.alhaq.amnishield.ui.activity.NotificationsActivity
-import com.alhaq.amnishield.ui.activity.RemindersActivity
 
 /**
  * Handles interactive action buttons clicked directly inside notifications.
@@ -27,7 +24,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        val expandItemId = intent.getLongExtra(NotificationsActivity.EXTRA_EXPAND_ITEM_ID, -1L)
+        val expandItemId = intent.getLongExtra("extra_expand_item_id", -1L)
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancelAll()
@@ -40,16 +37,17 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
                 val mainIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra("start_tab", R.id.navigation_blocks)
+                    putExtra("navigate_to", "blocks")
                 }
                 context.startActivity(mainIntent)
             }
 
             ACTION_OPEN_INBOX -> {
-                val inboxIntent = Intent(context, NotificationsActivity::class.java).apply {
+                val inboxIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra("navigate_to", "notifications")
                     if (expandItemId != -1L) {
-                        putExtra(NotificationsActivity.EXTRA_EXPAND_ITEM_ID, expandItemId)
+                        putExtra("extra_expand_item_id", expandItemId)
                     }
                 }
                 context.startActivity(inboxIntent)
@@ -58,7 +56,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             ACTION_OPEN_STATS, ACTION_OPEN_APP -> {
                 val mainIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra("start_tab", R.id.navigation_stats)
+                    putExtra("navigate_to", "stats")
                 }
                 context.startActivity(mainIntent)
             }
@@ -66,7 +64,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             ACTION_OPEN_BLOCKERS -> {
                 val mainIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra("start_tab", R.id.navigation_blocks)
+                    putExtra("navigate_to", "blocks")
                 }
                 context.startActivity(mainIntent)
             }
@@ -74,14 +72,15 @@ class NotificationActionReceiver : BroadcastReceiver() {
             ACTION_OPEN_FOCUS -> {
                 val mainIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra("start_tab", R.id.navigation_focus)
+                    putExtra("navigate_to", "focus")
                 }
                 context.startActivity(mainIntent)
             }
 
             ACTION_OPEN_REMINDERS -> {
-                val remindersIntent = Intent(context, RemindersActivity::class.java).apply {
+                val remindersIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra("navigate_to", "reminders")
                 }
                 context.startActivity(remindersIntent)
             }

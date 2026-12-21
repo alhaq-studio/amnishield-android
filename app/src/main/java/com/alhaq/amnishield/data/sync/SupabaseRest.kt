@@ -23,7 +23,7 @@ class SupabaseRest(
     private val gson = Gson()
     private val jsonType = "application/json".toMediaType()
 
-    /** Thrown when the auth endpoint itself rejects a request, carrying the HTTP status. */
+    /** Exception raised for non-2xx responses from Supabase Auth endpoints, retaining the HTTP status code. */
     class AuthHttpException(val code: Int, message: String) : IOException(message)
 
     data class Session(
@@ -133,67 +133,80 @@ class SupabaseRest(
         }.getOrNull()
     }
 
-    private fun parseSession(body: JsonObject): Session? {
-        val token = body.get("access_token")?.takeIf { !it.isJsonNull }?.asString ?: return null
-        val user = body.getAsJsonObject("user") ?: return null
-        val userId = user.get("id")?.takeIf { !it.isJsonNull }?.asString ?: return null
-        val expiresIn = body.get("expires_in")?.takeIf { !it.isJsonNull }?.asLong ?: 3600L
+    private fun JsonObject.str(key: String): String? =
+        get(key)?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
+
+    private fun JsonObject.long(key: String): Long? =
+        get(key)?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asLong
+
+    private fun JsonObject.bool(key: String): Boolean? =
+        get(key)?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asBoolean
+
+    private fun JsonObject.obj(key: String): JsonObject? =
+        get(key)?.takeIf { !it.isJsonNull && it.isJsonObject }?.asJsonObject
+
+    private fun parseObjectSafely(rawText: String): JsonObject {
+        if (rawText.isBlank()) return JsonObject()
+        return runCatching { JsonParser.parseString(rawText).takeIf { it.isJsonObject }?.asJsonObject }
+            .getOrNull() ?: JsonObject()
+    }
+
+    private fun extractAuthError(obj: JsonObject, statusCode: Int): String =
+        listOf("error_description", "msg", "message", "error")
+            .firstNotNullOfOrNull { field -> obj.str(field)?.takeIf { it.isNotBlank() } }
+            ?: "Request failed ($statusCode)"
+
+    private fun parseSession(payload: JsonObject): Session? {
+        val jwt = payload.str("access_token") ?: return null
+        val userNode = payload.obj("user") ?: return null
+        val uid = userNode.str("id") ?: return null
+        val ttlSeconds = payload.long("expires_in") ?: 3600L
         return Session(
-            accessToken = token,
-            refreshToken = body.get("refresh_token")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
-            userId = userId,
-            email = user.get("email")?.takeIf { !it.isJsonNull }?.asString,
-            expiresAt = System.currentTimeMillis() + expiresIn * 1000L,
+            accessToken = jwt,
+            refreshToken = payload.str("refresh_token").orEmpty(),
+            userId = uid,
+            email = userNode.str("email"),
+            expiresAt = System.currentTimeMillis() + ttlSeconds * 1_000L,
         )
     }
 
     private fun postAuth(path: String, payload: JsonObject): JsonObject {
-        val req = Request.Builder()
+        val request = Request.Builder()
             .url("$baseUrl/auth/v1/$path")
             .header("apikey", anonKey)
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(jsonType))
             .build()
-        client.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            val obj = if (text.isBlank()) JsonObject() else {
-                try {
-                    gson.fromJson(text, JsonObject::class.java) ?: JsonObject()
-                } catch (_: Exception) {
-                    JsonObject()
-                }
+        return client.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            val parsed = parseObjectSafely(rawBody)
+            if (!response.isSuccessful) {
+                throw AuthHttpException(response.code, extractAuthError(parsed, response.code))
             }
-            if (!resp.isSuccessful) {
-                val msg = obj.get("error_description")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
-                    ?: obj.get("msg")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
-                    ?: obj.get("message")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
-                    ?: obj.get("error")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
-                    ?: "Request failed (${resp.code})"
-                throw AuthHttpException(resp.code, msg)
-            }
-            return obj
+            parsed
         }
     }
 
+    private fun credentialsBody(email: String, password: String): JsonObject =
+        JsonObject().apply {
+            addProperty("email", email.trim().lowercase())
+            addProperty("password", password)
+        }
+
     fun signUp(email: String, password: String): Session? {
-        val cleanEmail = email.trim().lowercase()
-        val body = JsonObject().apply { addProperty("email", cleanEmail); addProperty("password", password) }
-        val res = postAuth("signup", body)
-        val session = parseSession(res)
-        if (session != null) return session
-        val identities = res.get("identities")
-        if (identities != null && identities.isJsonArray && identities.asJsonArray.size() == 0) {
+        val responseObj = postAuth("signup", credentialsBody(email, password))
+        parseSession(responseObj)?.let { return it }
+        val identitiesElem = responseObj.get("identities")
+        val noIdentities = identitiesElem != null && identitiesElem.isJsonArray && identitiesElem.asJsonArray.size() == 0
+        if (noIdentities) {
             throw AuthHttpException(409, "An account with this email already exists. Please sign in instead.")
         }
         return null
     }
 
-    fun signIn(email: String, password: String): Session {
-        val cleanEmail = email.trim().lowercase()
-        val body = JsonObject().apply { addProperty("email", cleanEmail); addProperty("password", password) }
-        return parseSession(postAuth("token?grant_type=password", body))
-            ?: throw IOException("sign in did not return a session")
-    }
+    fun signIn(email: String, password: String): Session =
+        parseSession(postAuth("token?grant_type=password", credentialsBody(email, password)))
+            ?: throw IOException("Authentication succeeded without returning a session payload.")
 
     fun signInWithGoogleIdToken(idToken: String): Session? {
         val body = JsonObject().apply {
@@ -206,7 +219,7 @@ class SupabaseRest(
     fun refresh(refreshToken: String): Session {
         val body = JsonObject().apply { addProperty("refresh_token", refreshToken) }
         return parseSession(postAuth("token?grant_type=refresh_token", body))
-            ?: throw IOException("could not refresh session")
+            ?: throw IOException("Session refresh response did not contain a valid token pair.")
     }
 
     fun sendEmailOtp(
@@ -297,38 +310,29 @@ class SupabaseRest(
     }
 
     fun verifyOtp(email: String, token: String, type: String = "email"): Session {
-        val cleanToken = token.replace("\\s+".toRegex(), "").trim()
-        val cleanEmail = email.trim().lowercase()
-
-        try {
-            val body = JsonObject().apply {
-                addProperty("email", cleanEmail)
-                addProperty("token", cleanToken)
-                addProperty("type", type)
+        val normalizedToken = token.filterNot { it.isWhitespace() }
+        val normalizedEmail = email.trim().lowercase()
+        val candidateTypes = buildList {
+            add(type)
+            when (type) {
+                "email" -> { add("signup"); add("magiclink"); add("recovery") }
+                "signup" -> { add("email"); add("magiclink") }
             }
-            val session = parseSession(postAuth("verify", body))
-            if (session != null) return session
-        } catch (e: AuthHttpException) {
-            val fallbacks = when (type) {
-                "email" -> listOf("signup", "magiclink", "recovery")
-                "signup" -> listOf("email", "magiclink")
-                else -> emptyList()
-            }
-            for (fb in fallbacks) {
-                try {
-                    val body = JsonObject().apply {
-                        addProperty("email", cleanEmail)
-                        addProperty("token", cleanToken)
-                        addProperty("type", fb)
-                    }
-                    val session = parseSession(postAuth("verify", body))
-                    if (session != null) return session
-                } catch (_: AuthHttpException) {
-                    // Try next fallback OTP type
-                }
-            }
-            throw e
         }
+        var primaryError: AuthHttpException? = null
+        for (otpType in candidateTypes) {
+            val requestBody = JsonObject().apply {
+                addProperty("email", normalizedEmail)
+                addProperty("token", normalizedToken)
+                addProperty("type", otpType)
+            }
+            try {
+                parseSession(postAuth("verify", requestBody))?.let { return it }
+            } catch (err: AuthHttpException) {
+                if (primaryError == null) primaryError = err
+            }
+        }
+        primaryError?.let { throw it }
         throw IOException("Invalid or expired verification code.")
     }
 
@@ -404,24 +408,33 @@ class SupabaseRest(
     }
 
     fun resend(email: String, type: String) {
-        val body = JsonObject().apply { addProperty("email", email.trim().lowercase()); addProperty("type", type) }
-        postAuth("resend", body)
+        val payload = JsonObject().apply {
+            addProperty("email", email.trim().lowercase())
+            addProperty("type", type)
+        }
+        postAuth("resend", payload)
     }
 
     fun recover(email: String) {
-        postAuth("recover", JsonObject().apply { addProperty("email", email.trim().lowercase()) })
+        val payload = JsonObject().apply {
+            addProperty("email", email.trim().lowercase())
+        }
+        postAuth("recover", payload)
     }
 
     fun updatePassword(session: Session, newPassword: String) {
-        val req = Request.Builder()
+        val payload = JsonObject().apply { addProperty("password", newPassword) }
+        val request = Request.Builder()
             .url("$baseUrl/auth/v1/user")
             .header("apikey", anonKey)
             .header("Authorization", "Bearer ${session.accessToken}")
             .header("Content-Type", "application/json")
-            .put(JsonObject().apply { addProperty("password", newPassword) }.toString().toRequestBody(jsonType))
+            .put(payload.toString().toRequestBody(jsonType))
             .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("could not update password (${resp.code})")
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Password update rejected (${response.code})")
+            }
         }
     }
 
@@ -446,57 +459,78 @@ class SupabaseRest(
         }
     }
 
-    private fun authedGet(session: Session, path: String): String {
-        val req = Request.Builder()
+    private fun executeRestRequest(
+        session: Session,
+        path: String,
+        method: String,
+        bodyJson: String? = null,
+        preferHeader: String? = null,
+        failureLabel: String,
+    ): String {
+        val builder = Request.Builder()
             .url("$baseUrl/rest/v1/$path")
             .header("apikey", anonKey)
             .header("Authorization", "Bearer ${session.accessToken}")
-            .get()
-            .build()
-        client.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("read failed (${resp.code}): $text")
-            return text
+        if (preferHeader != null) {
+            builder.header("Prefer", preferHeader)
+        }
+        when (method) {
+            "GET" -> builder.get()
+            "POST" -> builder
+                .header("Content-Type", "application/json")
+                .post((bodyJson ?: "").toRequestBody(jsonType))
+            "PATCH" -> builder
+                .header("Content-Type", "application/json")
+                .patch((bodyJson ?: "").toRequestBody(jsonType))
+            else -> throw IllegalArgumentException("Unsupported REST method: $method")
+        }
+        return client.newCall(builder.build()).execute().use { response ->
+            val responseText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException("$failureLabel (${response.code}): $responseText")
+            }
+            responseText
         }
     }
 
-    private fun authedPost(session: Session, path: String, jsonBody: String, prefer: String): String {
-        val req = Request.Builder()
-            .url("$baseUrl/rest/v1/$path")
-            .header("apikey", anonKey)
-            .header("Authorization", "Bearer ${session.accessToken}")
-            .header("Content-Type", "application/json")
-            .header("Prefer", prefer)
-            .post(jsonBody.toRequestBody(jsonType))
-            .build()
-        client.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("write failed (${resp.code}): $text")
-            return text
-        }
-    }
+    private fun authedGet(session: Session, path: String): String =
+        executeRestRequest(
+            session = session,
+            path = path,
+            method = "GET",
+            failureLabel = "read failed",
+        )
+
+    private fun authedPost(session: Session, path: String, jsonBody: String, prefer: String): String =
+        executeRestRequest(
+            session = session,
+            path = path,
+            method = "POST",
+            bodyJson = jsonBody,
+            preferHeader = prefer,
+            failureLabel = "write failed",
+        )
 
     fun getVault(session: Session): VaultRow? {
-        val encodedUserId = urlEncode(session.userId)
-        val text = authedGet(session, "vault?user_id=eq.$encodedUserId&select=kdf_salt,kdf_iterations,kdf_params,wrapped_dek")
-        val arr = parseJsonArrayOrNull(text) ?: return null
-        if (arr.size() == 0) return null
-        val row = arr[0].takeIf { it.isJsonObject }?.asJsonObject ?: return null
-        val iterations = row.get("kdf_iterations")?.takeIf { !it.isJsonNull }?.asInt
-            ?: runCatching {
-                row.getAsJsonObject("kdf_params")?.get("iterations")?.asInt
-            }.getOrNull()
+        val uid = urlEncode(session.userId)
+        val raw = authedGet(session, "vault?user_id=eq.$uid&select=kdf_salt,kdf_iterations,kdf_params,wrapped_dek")
+        val firstRow = parseJsonArrayOrNull(raw)?.takeIf { it.size() > 0 }?.get(0)
+            ?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val paramsNode = firstRow.obj("kdf_params")
+        val rawIterations = firstRow.get("kdf_iterations")?.takeIf { !it.isJsonNull }?.asInt
+            ?: paramsNode?.get("iterations")?.takeIf { !it.isJsonNull }?.asInt
             ?: SyncCryptoEngine.DEFAULT_KDF_ITERATIONS
-        val paramsJson = row.get("kdf_params")?.takeIf { !it.isJsonNull }?.toString()
-            ?: """{"alg":"PBKDF2-SHA256","iterations":$iterations}"""
+        val boundedIterations = rawIterations.coerceIn(
+            SyncCryptoEngine.MIN_KDF_ITERATIONS,
+            SyncCryptoEngine.MAX_KDF_ITERATIONS,
+        )
+        val serializedParams = paramsNode?.toString()
+            ?: """{"alg":"PBKDF2-SHA256","iterations":$rawIterations}"""
         return VaultRow(
-            saltB64 = row.get("kdf_salt").asString,
-            kdfIterations = iterations.coerceIn(
-                SyncCryptoEngine.MIN_KDF_ITERATIONS,
-                SyncCryptoEngine.MAX_KDF_ITERATIONS
-            ),
-            paramsJson = paramsJson,
-            wrappedB64 = row.get("wrapped_dek").asString,
+            saltB64 = firstRow.str("kdf_salt") ?: return null,
+            kdfIterations = boundedIterations,
+            paramsJson = serializedParams,
+            wrappedB64 = firstRow.str("wrapped_dek") ?: return null,
         )
     }
 
@@ -507,18 +541,24 @@ class SupabaseRest(
         kdfIterations: Int = SyncCryptoEngine.DEFAULT_KDF_ITERATIONS,
         paramsJson: String = """{"alg":"PBKDF2-SHA256","iterations":$kdfIterations}"""
     ) {
-        val obj = JsonObject().apply {
+        val boundedIterations = kdfIterations.coerceIn(
+            SyncCryptoEngine.MIN_KDF_ITERATIONS,
+            SyncCryptoEngine.MAX_KDF_ITERATIONS,
+        )
+        val record = JsonObject().apply {
             addProperty("user_id", session.userId)
             addProperty("kdf_salt", saltB64)
-            addProperty(
-                "kdf_iterations",
-                kdfIterations.coerceIn(SyncCryptoEngine.MIN_KDF_ITERATIONS, SyncCryptoEngine.MAX_KDF_ITERATIONS)
-            )
-            add("kdf_params", gson.fromJson(paramsJson, JsonObject::class.java))
+            addProperty("kdf_iterations", boundedIterations)
+            add("kdf_params", parseObjectSafely(paramsJson))
             addProperty("wrapped_dek", wrappedB64)
             addProperty("updated_at", java.time.Instant.now().toString())
         }
-        authedPost(session, "vault?on_conflict=user_id", "[$obj]", "resolution=merge-duplicates,return=minimal")
+        authedPost(
+            session = session,
+            path = "vault?on_conflict=user_id",
+            jsonBody = JsonArray().apply { add(record) }.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal",
+        )
     }
 
     fun upsertDevice(
@@ -529,71 +569,74 @@ class SupabaseRest(
         fcmToken: String? = null,
         policyPayload: JsonObject? = null
     ) {
-        val nowIso = java.time.Instant.now().toString()
-        val obj = JsonObject().apply {
+        val timestamp = java.time.Instant.now().toString()
+        val record = JsonObject().apply {
             addProperty("id", id)
             addProperty("user_id", session.userId)
             addProperty("owner_id", session.userId)
             addProperty("platform", platform)
             addProperty("label", label)
             addProperty("device_name", label)
-            addProperty("last_seen", nowIso)
-            addProperty("last_heartbeat", nowIso)
+            addProperty("last_seen", timestamp)
+            addProperty("last_heartbeat", timestamp)
             addProperty("is_online", true)
             addProperty("sync_enabled", true)
-            if (fcmToken != null) addProperty("fcm_token", fcmToken)
-            if (policyPayload != null) add("policy_payload", policyPayload)
+            fcmToken?.let { addProperty("fcm_token", it) }
+            policyPayload?.let { add("policy_payload", it) }
         }
-        authedPost(session, "devices?on_conflict=id", "[$obj]", "resolution=merge-duplicates,return=minimal")
+        authedPost(
+            session = session,
+            path = "devices?on_conflict=id",
+            jsonBody = JsonArray().apply { add(record) }.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal",
+        )
+    }
+
+    private fun parseDeviceRow(node: JsonObject): DeviceRow? {
+        val deviceId = node.str("id") ?: return null
+        val displayLabel = node.str("label") ?: node.str("device_name").orEmpty()
+        val resolvedName = node.str("device_name") ?: displayLabel
+        val seenAt = node.str("last_seen") ?: node.str("last_heartbeat")
+        val heartbeatAt = node.str("last_heartbeat") ?: seenAt
+        return DeviceRow(
+            id = deviceId,
+            platform = node.str("platform") ?: "device",
+            label = displayLabel,
+            lastSeen = seenAt,
+            deviceName = resolvedName,
+            ownerId = node.str("owner_id"),
+            userId = node.str("user_id"),
+            isManaged = node.bool("is_managed") ?: false,
+            isOnline = node.bool("is_online") ?: false,
+            syncEnabled = node.bool("sync_enabled") ?: true,
+            lastHeartbeat = heartbeatAt,
+            policyPayload = node.obj("policy_payload"),
+        )
     }
 
     fun devices(session: Session): List<DeviceRow> {
-        val encodedUserId = urlEncode(session.userId)
-        val selectCols = "id,owner_id,user_id,device_name,label,platform,is_managed,policy_payload,last_heartbeat,last_seen,is_online,sync_enabled"
-        val text = authedGet(
-            session,
-            "devices?or=(user_id.eq.$encodedUserId,owner_id.eq.$encodedUserId)&select=$selectCols&order=last_heartbeat.desc.nullslast"
-        )
-        val arr = parseJsonArrayOrNull(text) ?: return emptyList()
-        return arr.mapNotNull { el ->
-            val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-            val labelVal = o.get("label")?.takeIf { !it.isJsonNull }?.asString
-                ?: o.get("device_name")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-            val devNameVal = o.get("device_name")?.takeIf { !it.isJsonNull }?.asString ?: labelVal
-            val lastSeenVal = o.get("last_seen")?.takeIf { !it.isJsonNull }?.asString
-                ?: o.get("last_heartbeat")?.takeIf { !it.isJsonNull }?.asString
-            val heartbeatVal = o.get("last_heartbeat")?.takeIf { !it.isJsonNull }?.asString ?: lastSeenVal
-            val policyObj = if (o.has("policy_payload") && !o.get("policy_payload").isJsonNull && o.get("policy_payload").isJsonObject) {
-                o.getAsJsonObject("policy_payload")
-            } else null
-            DeviceRow(
-                id = o.get("id").asString,
-                platform = o.get("platform")?.takeIf { !it.isJsonNull }?.asString ?: "device",
-                label = labelVal,
-                lastSeen = lastSeenVal,
-                deviceName = devNameVal,
-                ownerId = o.get("owner_id")?.takeIf { !it.isJsonNull }?.asString,
-                userId = o.get("user_id")?.takeIf { !it.isJsonNull }?.asString,
-                isManaged = o.get("is_managed")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
-                isOnline = o.get("is_online")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
-                syncEnabled = o.get("sync_enabled")?.takeIf { !it.isJsonNull }?.asBoolean ?: true,
-                lastHeartbeat = heartbeatVal,
-                policyPayload = policyObj
-            )
+        val uid = urlEncode(session.userId)
+        val projection = "id,owner_id,user_id,device_name,label,platform,is_managed,policy_payload,last_heartbeat,last_seen,is_online,sync_enabled"
+        val query = "devices?or=(user_id.eq.$uid,owner_id.eq.$uid)&select=$projection&order=last_heartbeat.desc.nullslast"
+        val array = parseJsonArrayOrNull(authedGet(session, query)) ?: return emptyList()
+        return array.mapNotNull { element ->
+            element.takeIf { it.isJsonObject }?.asJsonObject?.let(::parseDeviceRow)
         }
     }
 
     fun clearDeviceToken(session: Session, id: String) {
-        val encodedId = urlEncode(id)
-        val req = Request.Builder()
-            .url("$baseUrl/rest/v1/devices?id=eq.$encodedId")
-            .header("apikey", anonKey)
-            .header("Authorization", "Bearer ${session.accessToken}")
-            .header("Content-Type", "application/json")
-            .header("Prefer", "return=minimal")
-            .patch(JsonObject().apply { add("fcm_token", JsonNull.INSTANCE) }.toString().toRequestBody(jsonType))
-            .build()
-        client.newCall(req).execute().use { }
+        val encodedDeviceId = urlEncode(id)
+        val patchBody = JsonObject().apply { add("fcm_token", JsonNull.INSTANCE) }.toString()
+        runCatching {
+            executeRestRequest(
+                session = session,
+                path = "devices?id=eq.$encodedDeviceId",
+                method = "PATCH",
+                bodyJson = patchBody,
+                preferHeader = "return=minimal",
+                failureLabel = "token clear failed",
+            )
+        }
     }
 
     fun fetchDevicePolicy(deviceId: String, accessToken: String?): JsonObject? {
@@ -1005,25 +1048,32 @@ class SupabaseRest(
         }
     }
 
+    private fun parseSyncRow(node: JsonObject): SyncRow? {
+        val namespace = node.str("namespace") ?: return null
+        val key = node.str("record_key") ?: return null
+        val cipher = node.str("ciphertext") ?: return null
+        val version = node.long("version") ?: return null
+        val deleted = node.bool("deleted") ?: return null
+        val updatedAt = node.str("updated_at") ?: return null
+        return SyncRow(
+            namespace = namespace,
+            recordKey = key,
+            deviceId = node.str("device_id"),
+            ciphertext = cipher,
+            version = version,
+            deleted = deleted,
+            updatedAt = updatedAt,
+        )
+    }
+
     fun pull(session: Session, cursor: String): List<SyncRow> {
-        val encodedUserId = urlEncode(session.userId)
-        val encodedCursor = urlEncode(cursor)
-        val path = "sync_records?user_id=eq.$encodedUserId&updated_at=gt.$encodedCursor" +
-            "&order=updated_at.asc&select=namespace,record_key,device_id,ciphertext,version,deleted,updated_at"
-        val text = authedGet(session, path)
-        val arr = parseJsonArrayOrNull(text) ?: return emptyList()
-        return arr.mapNotNull { el ->
-            if (!el.isJsonObject) return@mapNotNull null
-            val o = el.asJsonObject
-            SyncRow(
-                namespace = o.get("namespace").asString,
-                recordKey = o.get("record_key").asString,
-                deviceId = o.get("device_id")?.takeIf { !it.isJsonNull }?.asString,
-                ciphertext = o.get("ciphertext").asString,
-                version = o.get("version").asLong,
-                deleted = o.get("deleted").asBoolean,
-                updatedAt = o.get("updated_at").asString,
-            )
+        val uid = urlEncode(session.userId)
+        val since = urlEncode(cursor)
+        val projection = "namespace,record_key,device_id,ciphertext,version,deleted,updated_at"
+        val query = "sync_records?user_id=eq.$uid&updated_at=gt.$since&order=updated_at.asc&select=$projection"
+        val array = parseJsonArrayOrNull(authedGet(session, query)) ?: return emptyList()
+        return array.mapNotNull { element ->
+            element.takeIf { it.isJsonObject }?.asJsonObject?.let(::parseSyncRow)
         }
     }
 
@@ -1039,7 +1089,7 @@ class SupabaseRest(
         if (!deleted && !SyncCryptoEngine.isEncryptedEnvelope(ciphertextB64)) {
             throw SecurityException("Refusing unencrypted sync_records write; expected v1 AES-GCM envelope.")
         }
-        val obj = JsonObject().apply {
+        val entry = JsonObject().apply {
             addProperty("user_id", session.userId)
             addProperty("namespace", namespace)
             addProperty("record_key", recordKey)
@@ -1050,10 +1100,10 @@ class SupabaseRest(
             addProperty("updated_at", java.time.Instant.now().toString())
         }
         authedPost(
-            session,
-            "sync_records?on_conflict=user_id,namespace,record_key",
-            "[$obj]",
-            "resolution=merge-duplicates,return=minimal",
+            session = session,
+            path = "sync_records?on_conflict=user_id,namespace,record_key",
+            jsonBody = JsonArray().apply { add(entry) }.toString(),
+            prefer = "resolution=merge-duplicates,return=minimal",
         )
     }
 

@@ -14,7 +14,7 @@ import com.alhaq.amnishield.R
 import com.alhaq.amnishield.blockers.FocusModeBlocker
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.ui.activity.FragmentActivity
-import com.alhaq.amnishield.utils.NotificationTimerManager
+import com.alhaq.amnishield.utils.FocusTimerNotificationController
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 
 class QuickFocusWidgetProvider : AppWidgetProvider() {
@@ -103,7 +103,7 @@ class QuickFocusWidgetProvider : AppWidgetProvider() {
         }
         context.sendBroadcast(refreshIntent)
 
-        NotificationTimerManager(context).startTimer(durationMillis)
+        FocusTimerNotificationController(context).startSessionCountdown(durationMillis)
         updateAllWidgets(context)
     }
 
@@ -116,7 +116,7 @@ class QuickFocusWidgetProvider : AppWidgetProvider() {
         }
         context.sendBroadcast(refreshIntent)
 
-        NotificationTimerManager(context).stopTimer()
+        FocusTimerNotificationController(context).cancelSessionNotification()
         updateAllWidgets(context)
     }
 
@@ -168,9 +168,9 @@ class QuickFocusWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.btn_quick_focus_60, createActionIntent(context, widgetId, ACTION_START_FOCUS_P3))
 
             // Tap title/timer display to open Focus Space screen
-            val openIntent = Intent(context, FragmentActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                putExtra("feature_type", "focus_mode")
+            val openIntent = Intent(context, com.alhaq.amnishield.ui.activity.MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("navigate_to", "focus")
             }
             val pendingOpen = PendingIntent.getActivity(
                 context,

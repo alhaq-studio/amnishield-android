@@ -1,6 +1,5 @@
 package com.alhaq.amnishield.ui.activity
 
-import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.os.Bundle
@@ -19,387 +18,268 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.alhaq.amnishield.R
 import com.alhaq.amnishield.data.blockers.PackageWand
 import com.alhaq.amnishield.databinding.ActivitySelectAppsBinding
 import com.alhaq.amnishield.databinding.DialogAddKeywordBinding
 import com.alhaq.amnishield.security.SystemExclusionManager
-import java.util.Locale
+import com.alhaq.amnishield.utils.ThemeUtils
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SelectAppsActivity : AppCompatActivity() {
 
+    data class AppItem(
+        val packageName: String,
+        val appInfo: ApplicationInfo? = null,
+        val displayName: String = packageName,
+    )
+
+    private data class CategoryOption(
+        val label: String,
+        val categoryKey: String,
+        val packages: HashSet<String>,
+    )
+
     private lateinit var binding: ActivitySelectAppsBinding
-    private lateinit var selectedAppList: HashSet<String>
+    private lateinit var adapter: ApplicationAdapter
+    private val selectedPackages = HashSet<String>()
+    private val allEntries = mutableListOf<AppItem>()
+    private var currentQuery: String = ""
+    private var isAllVisibleSelected: Boolean = false
 
-    private var appItemList: MutableList<AppItem> = mutableListOf()
-    @SuppressLint("NotifyDataSetChanged")
-
-    //change selectAll's text from "Select all" to "Clear all" and vice-versa
-    private var allAppsSelected = false
-    private fun updateSelectAllButton() {
-
-        val adapter = binding.appList.adapter as? ApplicationAdapter
-
-        // Check if every app currently in the adapter's list is present in selectedAppList
-        allAppsSelected = adapter?.apps?.all { appItem ->
-            selectedAppList.contains(appItem.packageName)
-        } == true
-
-        if (allAppsSelected) {
-            binding.selectAll.text = getString(R.string.clear_all)
-            allAppsSelected = true
-        } else {
-            binding.selectAll.text = getString(R.string.select_all)
-            allAppsSelected = false
-        }
-    }
     override fun onCreate(savedInstanceState: Bundle?) {
-        com.alhaq.amnishield.utils.ThemeUtils.applyTheme(this)
+        ThemeUtils.applyTheme(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         binding = ActivitySelectAppsBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.main) { v, windowInsets ->
-            val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            v.setPadding(
-                systemBars.left,
-                systemBars.top,
-                systemBars.right,
-                maxOf(systemBars.bottom, imeInsets.bottom)
-            )
+        applySystemInsets()
+
+        intent.getStringArrayListExtra(EXTRA_PRE_SELECTED)?.let(selectedPackages::addAll)
+        populateEntries()
+
+        adapter = ApplicationAdapter(
+            onToggleRequested = ::handleToggleRequest,
+        )
+        binding.appList.layoutManager = LinearLayoutManager(this)
+        binding.appList.adapter = adapter
+
+        configureCategoryMenu()
+        configureSelectAllButton()
+        configureConfirmButton()
+        configureSearchBox()
+
+        refreshDisplayedList()
+    }
+
+    private fun applySystemInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.main) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             WindowInsetsCompat.CONSUMED
         }
+    }
 
-        selectedAppList =
-            intent.getStringArrayListExtra("PRE_SELECTED_APPS")?.toHashSet() ?: HashSet()
+    private fun populateEntries() {
+        allEntries.clear()
+        val explicitPackages = if (intent.hasExtra(EXTRA_APP_LIST)) {
+            intent.getStringArrayListExtra(EXTRA_APP_LIST)
+        } else {
+            null
+        }
 
-        binding.appList.layoutManager = LinearLayoutManager(this)
+        if (explicitPackages != null) {
+            explicitPackages.forEach { pkg -> allEntries.add(buildItemForPackage(pkg)) }
+            return
+        }
+
+        val launcher = getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps
+        val discovered = mutableSetOf<String>()
+        val ownHandle = Process.myUserHandle()
+
+        for (profile in launcher.profiles) {
+            val activities = launcher.getActivityList(null, profile)
+            for (activityInfo in activities) {
+                val info = activityInfo.applicationInfo
+                if (info.packageName == packageName) continue
+                discovered.add(info.packageName)
+                val suffix = if (profile == ownHandle) "" else " (Work)"
+                val label = info.loadLabel(packageManager).toString()
+                allEntries.add(AppItem(info.packageName, info, label + suffix))
+            }
+        }
+
+        for (pkg in selectedPackages) {
+            if (pkg !in discovered) {
+                allEntries.add(buildItemForPackage(pkg))
+            }
+        }
+        allEntries.sortBy { it.displayName.lowercase() }
+    }
+
+    private fun buildItemForPackage(pkg: String): AppItem = runCatching {
+        val info = packageManager.getApplicationInfo(pkg, 0)
+        AppItem(pkg, info, info.loadLabel(packageManager).toString())
+    }.getOrElse {
+        AppItem(pkg)
+    }
+
+    private fun configureCategoryMenu() {
+        val menuMap = mapOf(
+            R.id.select_social_media to CategoryOption("Social Media", "social_media", PackageWand.SOCIAL_MEDIA_APPS),
+            R.id.select_gaming_apps to CategoryOption("Gaming", "gaming", PackageWand.GAMING_APPS),
+            R.id.select_entertainment_apps to CategoryOption("Entertainment", "entertainment", PackageWand.ENTERTAINMENT_APPS),
+            R.id.select_dating_apps to CategoryOption("Dating", "dating", PackageWand.DATING_APPS),
+            R.id.select_shopping_apps to CategoryOption("Shopping", "shopping", PackageWand.SHOPPING_APPS),
+            R.id.select_news_apps to CategoryOption("News & Media", "news", PackageWand.NEWS_APPS),
+            R.id.select_productive_apps to CategoryOption("Productive", "productive", PackageWand.PRODUCTIVE_APPS),
+        )
 
         binding.selectAppsMagic.setOnClickListener {
-            val popupMenu = PopupMenu(this, binding.selectAppsMagic)
-            popupMenu.menuInflater.inflate(R.menu.app_wand, popupMenu.menu)
-            popupMenu.setOnMenuItemClickListener { menuItem ->
-                when (menuItem.itemId) {
-                    R.id.select_social_media -> {
-                        selectAppsFromCategory(PackageWand.SOCIAL_MEDIA_APPS, "Social Media")
-                        true
-                    }
-                    R.id.select_gaming_apps -> {
-                        selectAppsFromCategory(PackageWand.GAMING_APPS, "Gaming")
-                        true
-                    }
-                    R.id.select_entertainment_apps -> {
-                        selectAppsFromCategory(PackageWand.ENTERTAINMENT_APPS, "Entertainment")
-                        true
-                    }
-                    R.id.select_dating_apps -> {
-                        selectAppsFromCategory(PackageWand.DATING_APPS, "Dating")
-                        true
-                    }
-                    R.id.select_shopping_apps -> {
-                        selectAppsFromCategory(PackageWand.SHOPPING_APPS, "Shopping")
-                        true
-                    }
-                    R.id.select_news_apps -> {
-                        selectAppsFromCategory(PackageWand.NEWS_APPS, "News & Media")
-                        true
-                    }
-                    R.id.select_productive_apps -> {
-                        selectAppsFromCategory(PackageWand.PRODUCTIVE_APPS, "Productive")
-                        true
-                    }
-                    R.id.add_a_custom_package -> {
-                        makeAddCustomPackageDialog()
-                        true
-                    }
-                    else -> false
+            val menu = PopupMenu(this, binding.selectAppsMagic)
+            menu.menuInflater.inflate(R.menu.app_wand, menu.menu)
+            menu.setOnMenuItemClickListener { item ->
+                if (item.itemId == R.id.add_a_custom_package) {
+                    promptAddCustomPackage()
+                    return@setOnMenuItemClickListener true
                 }
+                val option = menuMap[item.itemId] ?: return@setOnMenuItemClickListener false
+                applyCategorySelection(option)
+                true
             }
-            popupMenu.show()
+            menu.show()
         }
+    }
 
-        //manages the behaviour of the select all button
+    private fun configureSelectAllButton() {
         binding.selectAll.setOnClickListener {
-            val currentListAdapter = binding.appList.adapter as? ApplicationAdapter
-            currentListAdapter?.let { adapter ->
-                adapter.apps.forEach { appItem ->
-                    if(allAppsSelected) {
-                        selectedAppList.remove(appItem.packageName)
-                    }
-                    else {
-                        if (!SystemExclusionManager.isSettingsApp(appItem.packageName)) {
-                            selectedAppList.add(appItem.packageName)
-                        }
+            val visible = adapter.currentList
+            if (isAllVisibleSelected) {
+                visible.forEach { selectedPackages.remove(it.packageName) }
+            } else {
+                visible.forEach { entry ->
+                    if (!SystemExclusionManager.isSettingsApp(entry.packageName)) {
+                        selectedPackages.add(entry.packageName)
                     }
                 }
-                adapter.notifyDataSetChanged() // To update checkboxes
             }
-            updateSelectAllButton()
+            refreshDisplayedList(forceRebind = true)
         }
-        if (intent.hasExtra("APP_LIST")) {
-            val appList = intent.getStringArrayListExtra("APP_LIST")
-            appList?.forEach { packageName ->
-                try {
-                    val appInfo = packageManager.getApplicationInfo(packageName, 0)
-                    appItemList.add(
-                        AppItem(
-                            packageName,
-                            appInfo,
-                            appInfo.loadLabel(packageManager).toString()
-                        )
-                    )
-                } catch (e: Exception) {
-                    appItemList.add(AppItem(packageName))
-                }
-            }
-        } else {
-            val launcherApps = getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps
-            val profiles = launcherApps.profiles
-            val installedPackages = mutableSetOf<String>()
+    }
 
-            // Load installed apps
-            for (profile in profiles) {
-                val apps = launcherApps.getActivityList(null, profile)
-                    .map { it.applicationInfo }
-                    .filter { it.packageName != packageName }
-                apps.forEach { appInfo ->
-                    installedPackages.add(appInfo.packageName)
-                    val profileType = if (profile == Process.myUserHandle()) "" else "(Work)"
-                    val appLabel = appInfo.loadLabel(packageManager).toString()
-                    val displayName = "$appLabel $profileType"
-                    appItemList.add(AppItem(appInfo.packageName, appInfo, displayName))
-                }
-            }
-
-            // Add uninstalled apps from selectedAppList that aren't already included
-            selectedAppList.forEach { packageName ->
-                if (!installedPackages.contains(packageName)) {
-                    try {
-                        val appInfo = packageManager.getApplicationInfo(packageName, 0)
-                        appItemList.add(
-                            AppItem(
-                                packageName,
-                                appInfo,
-                                appInfo.loadLabel(packageManager).toString()
-                            )
-                        )
-                    } catch (e: Exception) {
-                        appItemList.add(AppItem(packageName))
-                    }
-                }
-            }
-
-            appItemList.sortBy { it.displayName.lowercase() }
-            updateSelectAllButton()
-        }
-
+    private fun configureConfirmButton() {
         binding.confirmSelection.setOnClickListener {
-            val selectedAppsArrayList = ArrayList(selectedAppList)
-            val resultIntent = intent.apply {
-                putStringArrayListExtra("SELECTED_APPS", selectedAppsArrayList)
-            }
-            setResult(RESULT_OK, resultIntent)
+            intent.putStringArrayListExtra(EXTRA_SELECTED, ArrayList(selectedPackages))
+            setResult(RESULT_OK, intent)
             finish()
         }
+    }
 
-        val sortedAppItemList = sortSelectedItemsToTop(appItemList)
-        binding.appList.layoutManager = LinearLayoutManager(this)
-        binding.appList.adapter = ApplicationAdapter(sortedAppItemList.toMutableList(), selectedAppList)
-
+    private fun configureSearchBox() {
         binding.searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(query: String?): Boolean {
-                return false
-            }
+            override fun onQueryTextSubmit(query: String?): Boolean = false
 
-            @SuppressLint("NotifyDataSetChanged")
             override fun onQueryTextChange(newText: String?): Boolean {
-                val query = newText?.trim() ?: ""
-                val adapter = binding.appList.adapter as? ApplicationAdapter
-                val filteredApps = if (query.isEmpty()) {
-                    sortSelectedItemsToTop(appItemList)
-                } else {
-                    appItemList.filter {
-                        it.displayName.contains(query, ignoreCase = true) ||
-                        it.packageName.contains(query, ignoreCase = true)
-                    }
-                }
-                adapter?.updateData(filteredApps)
-                updateSelectAllButton()
+                currentQuery = newText?.trim().orEmpty()
+                refreshDisplayedList()
                 return true
             }
         })
-        updateSelectAllButton()
     }
 
-    fun sortSelectedItemsToTop(appItemList: List<AppItem>): List<AppItem> {
-        return appItemList.sortedWith(compareBy<AppItem> {
-            !selectedAppList.contains(it.packageName)
-        }.thenBy {
-            it.displayName.lowercase()
-        })
-    }
-
-    inner class ApplicationViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        val appIcon: ImageView = itemView.findViewById(R.id.app_icon)
-        val appName: TextView = itemView.findViewById(R.id.app_name)
-        val checkbox: CheckBox = itemView.findViewById(R.id.checkbox)
-    }
-
-    inner class ApplicationAdapter(
-        var apps: List<AppItem>,
-
-        private val selectedAppList: HashSet<String>
-    ) : RecyclerView.Adapter<ApplicationViewHolder>() {
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ApplicationViewHolder {
-            val view = LayoutInflater.from(parent.context).inflate(R.layout.select_apps_item, parent, false)
-            return ApplicationViewHolder(view)
+    private fun handleToggleRequest(
+        item: AppItem,
+        shouldSelect: Boolean,
+        onSettled: (Boolean) -> Unit,
+    ) {
+        if (shouldSelect && SystemExclusionManager.isSettingsApp(item.packageName)) {
+            showSettingsWarning(
+                onApprove = {
+                    selectedPackages.add(item.packageName)
+                    syncSelectAllLabel()
+                    onSettled(true)
+                },
+                onDismiss = {
+                    selectedPackages.remove(item.packageName)
+                    syncSelectAllLabel()
+                    onSettled(false)
+                },
+            )
+            return
         }
 
-        override fun onBindViewHolder(holder: ApplicationViewHolder, position: Int) {
-            val appItem = apps[position]
-
-            holder.appIcon.setImageDrawable(null)
-            holder.appName.text = appItem.displayName
-
-            if (appItem.appInfo != null) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val packageManager = holder.itemView.context.packageManager
-                    val icon = appItem.appInfo.loadIcon(packageManager)
-                    withContext(Dispatchers.Main) {
-                        holder.appIcon.setImageDrawable(icon)
-                    }
-                }
-            } else {
-                holder.appIcon.setImageResource(android.R.drawable.sym_def_app_icon)
-            }
-
-            holder.checkbox.setOnCheckedChangeListener(null)
-            holder.checkbox.isChecked = selectedAppList.contains(appItem.packageName)
-
-            val checkListener: (Boolean) -> Unit = { isChecked ->
-                if (isChecked) {
-                    if (SystemExclusionManager.isSettingsApp(appItem.packageName)) {
-                        showSettingsAppWarningDialog(
-                            onConfirm = {
-                                selectedAppList.add(appItem.packageName)
-                                updateSelectAllButton()
-                            },
-                            onCancel = {
-                                holder.checkbox.setOnCheckedChangeListener(null)
-                                holder.checkbox.isChecked = false
-                                selectedAppList.remove(appItem.packageName)
-                                updateSelectAllButton()
-                                holder.checkbox.setOnCheckedChangeListener { _, rechecked ->
-                                    // re-attach listener
-                                }
-                            }
-                        )
-                    } else {
-                        selectedAppList.add(appItem.packageName)
-                        updateSelectAllButton()
-                    }
-                } else {
-                    selectedAppList.remove(appItem.packageName)
-                    updateSelectAllButton()
-                }
-            }
-
-            holder.checkbox.setOnCheckedChangeListener { _, isChecked ->
-                checkListener(isChecked)
-            }
-
-            holder.itemView.setOnClickListener {
-                val newState = !holder.checkbox.isChecked
-                if (newState && SystemExclusionManager.isSettingsApp(appItem.packageName)) {
-                    showSettingsAppWarningDialog(
-                        onConfirm = {
-                            holder.checkbox.setOnCheckedChangeListener(null)
-                            holder.checkbox.isChecked = true
-                            selectedAppList.add(appItem.packageName)
-                            updateSelectAllButton()
-                            holder.checkbox.setOnCheckedChangeListener { _, isChecked ->
-                                checkListener(isChecked)
-                            }
-                        },
-                        onCancel = {
-                            holder.checkbox.setOnCheckedChangeListener(null)
-                            holder.checkbox.isChecked = false
-                            selectedAppList.remove(appItem.packageName)
-                            updateSelectAllButton()
-                            holder.checkbox.setOnCheckedChangeListener { _, isChecked ->
-                                checkListener(isChecked)
-                            }
-                        }
-                    )
-                } else {
-                    holder.checkbox.isChecked = newState
-                    updateSelectAllButton()
-                }
-            }
-        }
-
-        override fun getItemCount(): Int = apps.size
-
-        @SuppressLint("NotifyDataSetChanged")
-        fun updateData(newList: List<AppItem>) {
-            apps = newList
-            notifyDataSetChanged()
-        }
-    }
-
-
-    data class AppItem(
-        val packageName: String,
-        val appInfo: ApplicationInfo? = null,
-        val displayName: String = packageName
-    )
-
-    private fun selectAppsFromCategory(categorySet: HashSet<String>, categoryName: String) {
-        var count = 0
-        appItemList.forEach { item ->
-            // Check hardcoded list first
-            if (categorySet.contains(item.packageName)) {
-                selectedAppList.add(item.packageName)
-                count++
-            } else if (item.appInfo != null) {
-                // Check system category as fallback
-                val category = PackageWand.getCategoryForPackage(item.packageName, item.appInfo)
-                val targetCategory = when {
-                    categorySet == PackageWand.GAMING_APPS -> "gaming"
-                    categorySet == PackageWand.SOCIAL_MEDIA_APPS -> "social_media"
-                    categorySet == PackageWand.ENTERTAINMENT_APPS -> "entertainment"
-                    categorySet == PackageWand.DATING_APPS -> "dating"
-                    categorySet == PackageWand.SHOPPING_APPS -> "shopping"
-                    categorySet == PackageWand.NEWS_APPS -> "news"
-                    categorySet == PackageWand.PRODUCTIVE_APPS -> "productive"
-                    else -> null
-                }
-                if (category == targetCategory) {
-                    selectedAppList.add(item.packageName)
-                    count++
-                }
-            }
-        }
-        val slist = sortSelectedItemsToTop(appItemList)
-        (binding.appList.adapter as ApplicationAdapter).updateData(slist)
-        
-        if (count > 0) {
-            Toast.makeText(this, "Selected $count $categoryName apps", Toast.LENGTH_SHORT).show()
+        if (shouldSelect) {
+            selectedPackages.add(item.packageName)
         } else {
-            Toast.makeText(this, "No $categoryName apps found installed", Toast.LENGTH_SHORT).show()
+            selectedPackages.remove(item.packageName)
         }
+        syncSelectAllLabel()
+        onSettled(shouldSelect)
     }
-    
-    private fun makeAddCustomPackageDialog() {
+
+    private fun refreshDisplayedList(forceRebind: Boolean = false) {
+        val visibleItems = if (currentQuery.isEmpty()) {
+            sortSelectedItemsToTop(allEntries)
+        } else {
+            allEntries.filter { entry ->
+                entry.displayName.contains(currentQuery, ignoreCase = true) ||
+                    entry.packageName.contains(currentQuery, ignoreCase = true)
+            }
+        }
+        adapter.submitList(visibleItems) {
+            if (forceRebind) {
+                adapter.notifyItemRangeChanged(0, visibleItems.size)
+            }
+            syncSelectAllLabel()
+        }
+        syncSelectAllLabel()
+    }
+
+    private fun syncSelectAllLabel() {
+        val visible = adapter.currentList
+        isAllVisibleSelected = visible.isNotEmpty() && visible.all { it.packageName in selectedPackages }
+        binding.selectAll.text = getString(
+            if (isAllVisibleSelected) R.string.clear_all else R.string.select_all,
+        )
+    }
+
+    fun sortSelectedItemsToTop(appItemList: List<AppItem>): List<AppItem> =
+        appItemList.sortedWith(
+            compareBy<AppItem> { it.packageName !in selectedPackages }
+                .thenBy { it.displayName.lowercase() },
+        )
+
+    private fun applyCategorySelection(option: CategoryOption) {
+        var addedCount = 0
+        for (item in allEntries) {
+            val matchesExplicit = item.packageName in option.packages
+            val matchesCategory = item.appInfo != null &&
+                PackageWand.getCategoryForPackage(item.packageName, item.appInfo) == option.categoryKey
+            if (matchesExplicit || matchesCategory) {
+                selectedPackages.add(item.packageName)
+                addedCount++
+            }
+        }
+        refreshDisplayedList(forceRebind = true)
+        val feedback = if (addedCount > 0) {
+            "Selected $addedCount ${option.label} apps"
+        } else {
+            "No ${option.label} apps found installed"
+        }
+        Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun promptAddCustomPackage() {
         val dialogBinding = DialogAddKeywordBinding.inflate(layoutInflater)
         dialogBinding.wHint.hint = "com.real.android.app"
 
@@ -407,59 +287,128 @@ class SelectAppsActivity : AppCompatActivity() {
             .setTitle("Add a custom package")
             .setView(dialogBinding.root)
             .setPositiveButton(getString(R.string.add)) { dialog, _ ->
-                val packageName = dialogBinding.keywordInput.text.toString().trim()
-                if (packageName.isNotEmpty()) {
-                    // Check if package already exists in the list
-                    if (appItemList.none { it.packageName == packageName }) {
-                        try {
-                            // Try to get app info if it's installed
-                            val appInfo = packageManager.getApplicationInfo(packageName, 0)
-                            val appItem = AppItem(
-                                packageName,
-                                appInfo,
-                                appInfo.loadLabel(packageManager).toString()
-                            )
-                            appItemList.add(appItem)
-                        } catch (e: Exception) {
-                            // Add as uninstalled package if not found
-                            appItemList.add(AppItem(packageName))
-                        }
-
-                        // Update the adapter with the new sorted list
-                        val sortedList = sortSelectedItemsToTop(appItemList)
-                        val adapter = binding.appList.adapter as ApplicationAdapter
-                        adapter.updateData(sortedList)
-
-                        // Optionally add to selected list
-                        selectedAppList.add(packageName)
-
+                val pkg = dialogBinding.keywordInput.text?.toString()?.trim().orEmpty()
+                if (pkg.isNotEmpty()) {
+                    if (allEntries.none { it.packageName == pkg }) {
+                        allEntries.add(buildItemForPackage(pkg))
+                        selectedPackages.add(pkg)
+                        refreshDisplayedList(forceRebind = true)
                         Toast.makeText(this, "Added Successfully", Toast.LENGTH_SHORT).show()
                     } else {
-                        // Show a message if package already exists
                         Toast.makeText(this, "Package already exists", Toast.LENGTH_SHORT).show()
                     }
                 }
                 dialog.dismiss()
             }
-            .setNegativeButton(getString(R.string.cancel)) { dialog, _ ->
-                dialog.dismiss()
-            }
+            .setNegativeButton(getString(R.string.cancel)) { dialog, _ -> dialog.dismiss() }
             .show()
     }
 
-    private fun showSettingsAppWarningDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
+    private fun showSettingsWarning(onApprove: () -> Unit, onDismiss: () -> Unit) {
         MaterialAlertDialogBuilder(this)
             .setTitle("System Settings Warning")
-            .setMessage("Blocking System Settings can prevent you from configuring Wi-Fi, Bluetooth, network connections, or screen brightness.\n\nTo prevent AmniShield from being stopped or uninstalled without locking yourself out of Settings, we recommend enabling Anti-Uninstall Protection instead.")
-            .setPositiveButton("Block Settings Anyway") { _, _ ->
-                onConfirm()
-            }
-            .setNegativeButton(getString(R.string.cancel)) { _, _ ->
-                onCancel()
-            }
-            .setOnCancelListener {
-                onCancel()
-            }
+            .setMessage(
+                "Blocking System Settings can prevent you from configuring Wi-Fi, Bluetooth, network connections, or screen brightness.\n\n" +
+                    "To prevent AmniShield from being stopped or uninstalled without locking yourself out of Settings, we recommend enabling Anti-Uninstall Protection instead.",
+            )
+            .setPositiveButton("Block Settings Anyway") { _, _ -> onApprove() }
+            .setNegativeButton(getString(R.string.cancel)) { _, _ -> onDismiss() }
+            .setOnCancelListener { onDismiss() }
             .show()
+    }
+
+    private inner class AppRowHolder(root: View) : RecyclerView.ViewHolder(root) {
+        val iconView: ImageView = root.findViewById(R.id.app_icon)
+        val nameView: TextView = root.findViewById(R.id.app_name)
+        val checkBox: CheckBox = root.findViewById(R.id.checkbox)
+        var iconLoadJob: Job? = null
+        var boundPackage: String? = null
+    }
+
+    private inner class ApplicationAdapter(
+        private val onToggleRequested: (AppItem, Boolean, (Boolean) -> Unit) -> Unit,
+    ) : ListAdapter<AppItem, AppRowHolder>(AppItemDiffCallback) {
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppRowHolder {
+            val row = LayoutInflater.from(parent.context)
+                .inflate(R.layout.select_apps_item, parent, false)
+            return AppRowHolder(row)
+        }
+
+        override fun onBindViewHolder(holder: AppRowHolder, position: Int) {
+            val entry = getItem(position)
+            holder.boundPackage = entry.packageName
+            holder.nameView.text = entry.displayName
+            bindIcon(holder, entry)
+            bindCheckbox(holder, entry)
+        }
+
+        override fun onViewRecycled(holder: AppRowHolder) {
+            holder.iconLoadJob?.cancel()
+            holder.iconLoadJob = null
+            holder.boundPackage = null
+            super.onViewRecycled(holder)
+        }
+
+        private fun bindIcon(holder: AppRowHolder, entry: AppItem) {
+            holder.iconLoadJob?.cancel()
+            val appInfo = entry.appInfo
+            if (appInfo == null) {
+                holder.iconView.setImageResource(android.R.drawable.sym_def_app_icon)
+                return
+            }
+            holder.iconView.setImageDrawable(null)
+            val expectedPackage = entry.packageName
+            val pm = holder.itemView.context.packageManager
+            holder.iconLoadJob = lifecycleScope.launch(Dispatchers.IO) {
+                val drawable = runCatching { appInfo.loadIcon(pm) }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    if (holder.boundPackage == expectedPackage && drawable != null) {
+                        holder.iconView.setImageDrawable(drawable)
+                    }
+                }
+            }
+        }
+
+        private fun bindCheckbox(holder: AppRowHolder, entry: AppItem) {
+            val applyState: (Boolean) -> Unit = { checked ->
+                holder.checkBox.setOnCheckedChangeListener(null)
+                holder.checkBox.isChecked = checked
+                holder.checkBox.setOnCheckedChangeListener { _, isChecked ->
+                    onToggleRequested(entry, isChecked) { settled ->
+                        if (holder.boundPackage == entry.packageName && holder.checkBox.isChecked != settled) {
+                            holder.checkBox.setOnCheckedChangeListener(null)
+                            holder.checkBox.isChecked = settled
+                            bindCheckbox(holder, entry)
+                        }
+                    }
+                }
+            }
+
+            applyState(entry.packageName in selectedPackages)
+
+            holder.itemView.setOnClickListener {
+                val desired = !holder.checkBox.isChecked
+                onToggleRequested(entry, desired) { settled ->
+                    if (holder.boundPackage == entry.packageName) {
+                        applyState(settled)
+                    }
+                }
+            }
+        }
+    }
+
+    private object AppItemDiffCallback : DiffUtil.ItemCallback<AppItem>() {
+        override fun areItemsTheSame(oldItem: AppItem, newItem: AppItem): Boolean =
+            oldItem.packageName == newItem.packageName
+
+        override fun areContentsTheSame(oldItem: AppItem, newItem: AppItem): Boolean =
+            oldItem.packageName == newItem.packageName && oldItem.displayName == newItem.displayName
+    }
+
+    private companion object {
+        private const val EXTRA_PRE_SELECTED = "PRE_SELECTED_APPS"
+        private const val EXTRA_APP_LIST = "APP_LIST"
+        private const val EXTRA_SELECTED = "SELECTED_APPS"
     }
 }

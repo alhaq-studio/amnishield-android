@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
+import android.content.pm.SigningInfo
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import com.alhaq.amnishield.api.ApiAuthStore
@@ -16,7 +17,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowPackageManager
+import org.robolectric.shadows.ShadowSigningInfo
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -60,6 +63,9 @@ class GuardianContentProviderVerificationTest {
             this.packageName = packageName
             this.applicationInfo = appInfo
             this.signatures = arrayOf(signature)
+            this.signingInfo = SigningInfo().also { si ->
+                Shadow.extract<ShadowSigningInfo>(si).setSignatures(arrayOf(signature))
+            }
         }
         shadowPm.installPackage(pkgInfo)
         shadowPm.setPackagesForUid(uid, packageName)
@@ -124,5 +130,18 @@ class GuardianContentProviderVerificationTest {
         ApiAuthStore.grant(context, "com.alhaq.amniquest")
 
         assertTrue(provider.verifyCaller(context, callerUid, isDebugBuild = false, ::uidSignatureCheck))
+    }
+
+    @Test
+    fun verifyCaller_resignedGrantedPackage_deniedInReleaseBuild() {
+        val callerUid = Process.myUid() + 104
+        installCaller("com.alhaq.amniquest", callerUid, debuggable = false, signature = otherSignature)
+        ApiAuthStore.setApiEnabled(context, enabled = true)
+        ApiAuthStore.grant(context, "com.alhaq.amniquest")
+
+        val attackerSignature = Signature("3333333333333333")
+        installCaller("com.alhaq.amniquest", callerUid, debuggable = false, signature = attackerSignature)
+
+        assertFalse(provider.verifyCaller(context, callerUid, isDebugBuild = false, ::uidSignatureCheck))
     }
 }

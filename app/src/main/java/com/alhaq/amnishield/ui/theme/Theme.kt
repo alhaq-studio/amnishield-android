@@ -41,6 +41,39 @@ private val EmeraldColorScheme = lightColorScheme(
     outlineVariant = EmeraldOutlineVariant
 )
 
+// 1b. EMERALD DARK (Canonical Amni Dark Default)
+private val EmeraldDarkColorScheme = darkColorScheme(
+    primary = EmeraldDarkPrimary,
+    onPrimary = EmeraldDarkOnPrimary,
+    primaryContainer = EmeraldDarkPrimaryContainer,
+    onPrimaryContainer = EmeraldDarkOnPrimaryContainer,
+    secondary = EmeraldDarkSecondary,
+    onSecondary = EmeraldDarkOnSecondary,
+    secondaryContainer = EmeraldDarkSecondaryContainer,
+    onSecondaryContainer = EmeraldDarkOnSecondaryContainer,
+    tertiary = EmeraldDarkTertiary,
+    onTertiary = EmeraldDarkOnTertiary,
+    tertiaryContainer = EmeraldDarkTertiaryContainer,
+    onTertiaryContainer = EmeraldDarkOnTertiaryContainer,
+    error = EmeraldDarkError,
+    onError = EmeraldDarkOnError,
+    errorContainer = EmeraldDarkErrorContainer,
+    onErrorContainer = EmeraldDarkOnErrorContainer,
+    background = EmeraldDarkBg,
+    onBackground = EmeraldDarkOnSurface,
+    surface = EmeraldDarkSurface,
+    onSurface = EmeraldDarkOnSurface,
+    surfaceVariant = EmeraldDarkSurfaceVariant,
+    onSurfaceVariant = EmeraldDarkTextMuted,
+    surfaceContainerLowest = EmeraldDarkSurfaceContainerLowest,
+    surfaceContainerLow = EmeraldDarkSurfaceContainerLow,
+    surfaceContainer = EmeraldDarkSurfaceContainer,
+    surfaceContainerHigh = EmeraldDarkSurfaceContainerHigh,
+    surfaceContainerHighest = EmeraldDarkSurfaceContainerHighest,
+    outline = EmeraldDarkOutline,
+    outlineVariant = EmeraldDarkOutlineVariant
+)
+
 // 2. SUNSET GLOW (Warm Sand & Terracotta Option)
 private val SunsetColorScheme = lightColorScheme(
     primary = SunsetPrimary,
@@ -143,16 +176,17 @@ fun AmniShieldTheme(
 ) {
     val isSystemDark = isSystemInDarkTheme()
     val effectiveTheme = when (appTheme) {
-        AppTheme.SYSTEM_DEFAULT -> if (isSystemDark) AppTheme.COSMIC_NIGHT else AppTheme.EMERALD_CALM
+        AppTheme.SYSTEM_DEFAULT -> if (isSystemDark) AppTheme.EMERALD_DARK else AppTheme.EMERALD_CALM
         else -> appTheme
     }
 
     val colorScheme = when (effectiveTheme) {
         AppTheme.EMERALD_CALM -> EmeraldColorScheme
+        AppTheme.EMERALD_DARK -> EmeraldDarkColorScheme
         AppTheme.SUNSET_GLOW -> SunsetColorScheme
         AppTheme.COSMIC_NIGHT -> CosmicColorScheme
         AppTheme.FOUNDER_OBSIDIAN -> FounderColorScheme
-        AppTheme.SYSTEM_DEFAULT -> if (isSystemDark) CosmicColorScheme else EmeraldColorScheme
+        AppTheme.SYSTEM_DEFAULT -> if (isSystemDark) EmeraldDarkColorScheme else EmeraldColorScheme
     }
 
     val view = LocalView.current
@@ -161,7 +195,9 @@ fun AmniShieldTheme(
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val insetsController = WindowCompat.getInsetsController(window, view)
-                val isDarkTheme = effectiveTheme == AppTheme.COSMIC_NIGHT || effectiveTheme == AppTheme.FOUNDER_OBSIDIAN
+                val isDarkTheme = effectiveTheme == AppTheme.EMERALD_DARK ||
+                    effectiveTheme == AppTheme.COSMIC_NIGHT ||
+                    effectiveTheme == AppTheme.FOUNDER_OBSIDIAN
                 insetsController.isAppearanceLightStatusBars = !isDarkTheme
                 insetsController.isAppearanceLightNavigationBars = !isDarkTheme
             }

@@ -5,166 +5,120 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.alhaq.amnishield.R
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import com.alhaq.amnishield.R
 
 class HorizontalNumberPicker @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
+    defStyleAttr: Int = 0,
 ) : LinearLayout(context, attrs, defStyleAttr) {
 
     var minValue: Int = 0
     var maxValue: Int = 100
 
-    private var incrementJob: Job? = null
-    private var decrementJob: Job? = null
-    private val coroutineScope = CoroutineScope(Dispatchers.Main)
+    private val viewScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var repeatJob: Job? = null
 
-    private lateinit var valueText: EditText
-    private lateinit var incrementButton: MaterialButton
-    private lateinit var decrementButton: MaterialButton
-    private lateinit var unitText: TextView
+    private lateinit var inputField: EditText
+    private lateinit var plusButton: MaterialButton
+    private lateinit var minusButton: MaterialButton
+    private lateinit var unitLabel: TextView
 
     init {
         orientation = HORIZONTAL
-        initView()
+        inflateControls()
     }
 
-    @SuppressLint("SetTextI18n")
-    private fun initView() {
-        val view =
-            LayoutInflater.from(context).inflate(R.layout.horizontal_number_picker, this, true)
+    private fun inflateControls() {
+        val root = LayoutInflater.from(context).inflate(R.layout.horizontal_number_picker, this, true)
+        inputField = root.findViewById(R.id.valueTxt)
+        unitLabel = root.findViewById(R.id.unit)
+        plusButton = root.findViewById(R.id.incrementButton)
+        minusButton = root.findViewById(R.id.decrementButton)
 
-        valueText = view.findViewById(R.id.valueTxt)
-        unitText = view.findViewById(R.id.unit)
-        incrementButton = view.findViewById(R.id.incrementButton)
-        decrementButton = view.findViewById(R.id.decrementButton)
+        bindStepButton(plusButton, delta = 1)
+        bindStepButton(minusButton, delta = -1)
+    }
 
-
-        incrementButton.apply {
-
-            isClickable = true
-            isFocusable = true
-            isFocusableInTouchMode = true
-
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        // Start incrementing when button is pressed
-                        incrementButton.performClick()
-                        startIncrementing()
-
-                        true
-                    }
-
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        // Stop incrementing when button is released
-                        stopIncrementing()
-                        true
-                    }
-
-                    else -> false
+    @SuppressLint("ClickableViewAccessibility")
+    private fun bindStepButton(button: MaterialButton, delta: Int) {
+        button.isClickable = true
+        button.isFocusable = true
+        button.isFocusableInTouchMode = true
+        button.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    stepValue(delta, view)
+                    beginContinuousStep(delta, view)
+                    true
                 }
-            }
-
-            decrementButton.apply {
-
-                isClickable = true
-                isFocusable = true
-                isFocusableInTouchMode = true
-
-                setOnTouchListener { _, event ->
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            // Start incrementing when button is pressed
-                            decrementButton.performClick()
-                            startDecrementing()
-                            true
-                        }
-
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            // Stop incrementing when button is released
-                            stopDecrementing()
-                            true
-                        }
-
-                        else -> false
-                    }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    stopContinuousStep()
+                    true
                 }
+                else -> false
             }
-
-
         }
     }
 
-    private fun startIncrementing() {
-        incrementJob?.cancel()
+    private fun stepValue(delta: Int, triggerView: View) {
+        val current = getValue()
+        val updated = (current + delta).coerceIn(minValue, maxValue)
+        if (updated != current) {
+            setValue(updated)
+        }
+        triggerView.performClick()
+    }
 
-        incrementJob = coroutineScope.launch {
+    private fun beginContinuousStep(delta: Int, triggerView: View) {
+        stopContinuousStep()
+        repeatJob = viewScope.launch {
             while (isActive) {
-                val currentValue = getValue()
-                if (currentValue < maxValue) {
-                    setValue(currentValue + 1)
-                }
-                incrementButton.performClick()
-                delay(100) // Increment every 100 milliseconds
+                delay(REPEAT_INTERVAL_MS)
+                stepValue(delta, triggerView)
             }
         }
     }
 
-    private fun stopIncrementing() {
-        incrementJob?.cancel()
-        incrementJob = null
+    private fun stopContinuousStep() {
+        repeatJob?.cancel()
+        repeatJob = null
     }
 
-
-    private fun startDecrementing() {
-        decrementJob?.cancel()
-
-        decrementJob = coroutineScope.launch {
-            while (isActive) {
-                val currentValue = getValue()
-                if (currentValue > minValue) {
-                    setValue(currentValue - 1)
-                }
-                decrementButton.performClick()
-                delay(100) // Increment every 100 milliseconds
-            }
-        }
-    }
-
-    private fun stopDecrementing() {
-        decrementJob?.cancel()
-        decrementJob = null
-    }
-
-    // Cleanup method to be called when the view is detached
     override fun onDetachedFromWindow() {
+        stopContinuousStep()
+        viewScope.cancel()
         super.onDetachedFromWindow()
-        coroutineScope.cancel()
     }
 
-    @SuppressLint("SetTextI18n")
     fun setValue(value: Int) {
-        valueText.setText(value.toString())
+        val bounded = value.coerceIn(minValue, maxValue)
+        inputField.setText(bounded.toString())
     }
 
     fun getValue(): Int {
-        return valueText.text.toString().toInt()
+        val parsed = inputField.text?.toString()?.trim()?.toIntOrNull() ?: minValue
+        return parsed.coerceIn(minValue, maxValue)
     }
 
     fun setUnit(unit: String) {
-        unitText.text = unit
+        unitLabel.text = unit
+    }
+
+    private companion object {
+        private const val REPEAT_INTERVAL_MS = 100L
     }
 }

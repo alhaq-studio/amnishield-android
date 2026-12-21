@@ -1,9 +1,13 @@
 package com.alhaq.amnishield.data.sync
 
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -20,177 +24,251 @@ class RealtimeClient(
     private val anonKey: String = SupabaseRest.ANON_KEY,
     private val baseWss: String = defaultWssUrl(),
 ) {
-    private val client = OkHttpClient()
-    @Volatile private var ws: WebSocket? = null
-    private val topic = "realtime:amnishield:$userId"
-    private val running = AtomicBoolean(false)
-    private val reconnecting = AtomicBoolean(false)
-    private val ref = AtomicInteger(0)
-    private val reconnectAttempts = AtomicInteger(0)
+    private val httpClient = OkHttpClient()
+    private val activeSocket = AtomicReference<WebSocket?>(null)
+    private val channelTopic = "realtime:amnishield:$userId"
+    private val isActive = AtomicBoolean(false)
+    private val messageCounter = AtomicInteger(0)
+    private val retryCount = AtomicInteger(0)
+    private val schedulerLock = Any()
+
+    @Volatile
+    private var scheduler: ScheduledExecutorService? = null
+
+    @Volatile
+    private var heartbeatTask: ScheduledFuture<*>? = null
+
+    @Volatile
+    private var reconnectTask: ScheduledFuture<*>? = null
 
     fun start() {
-        if (anonKey.isBlank() || accessToken.isBlank() || userId.isBlank()) return
-        if (!running.compareAndSet(false, true)) return
-        activeInstances.add(this)
-        connect()
+        if (!hasRequiredCredentials()) return
+        if (!isActive.compareAndSet(false, true)) return
+        registry[this] = true
+        ensureScheduler()
+        openSocket()
     }
 
     fun stop() {
-        activeInstances.remove(this)
-        running.set(false)
-        reconnecting.set(false)
-        reconnectAttempts.set(0)
+        registry.remove(this)
+        isActive.set(false)
+        retryCount.set(0)
+        cancelScheduledTasks(shutdownPool = true)
         onConnected(false)
-        runCatching { ws?.close(1000, null) }
-        ws = null
+        val socket = activeSocket.getAndSet(null)
+        runCatching { socket?.close(CLOSE_NORMAL, null) }
         runCatching {
-            client.dispatcher.cancelAll()
-            client.dispatcher.executorService.shutdown()
-            client.connectionPool.evictAll()
+            httpClient.dispatcher.cancelAll()
+            httpClient.dispatcher.executorService.shutdown()
+            httpClient.connectionPool.evictAll()
         }
     }
 
     fun updateToken(token: String) {
         accessToken = token
-        val w = ws ?: return
-        runCatching {
-            w.send(
-                JSONObject()
-                    .put("topic", topic)
-                    .put("event", "access_token")
-                    .put("payload", JSONObject().put("access_token", token))
-                    .put("ref", ref.incrementAndGet().toString())
-                    .toString(),
-            )
-        }
-    }
-
-    private fun connect() {
-        if (!running.get()) return
-        val req = Request.Builder().url("$baseWss?apikey=$anonKey&vsn=1.0.0").build()
-        ws = client.newWebSocket(
-            req,
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    reconnectAttempts.set(0)
-                    onConnected(true)
-                    join(webSocket)
-                    startHeartbeat(webSocket)
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    val event = runCatching { JSONObject(text).optString("event") }.getOrNull()
-                    if (event == "postgres_changes") runCatching { onChange() }
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    onConnected(false)
-                    reconnectLater()
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    onConnected(false)
-                    reconnectLater()
-                }
-            },
-        )
+        val socket = activeSocket.get() ?: return
+        val payload = JSONObject().put("access_token", token)
+        runCatching { transmitFrame(socket, channelTopic, EVENT_ACCESS_TOKEN, payload) }
     }
 
     internal fun buildJoinPayloadJson(): String {
-        val syncRecordsChange = JSONObject()
-            .put("event", "*")
-            .put("schema", "public")
-            .put("table", "sync_records")
-            .put("filter", "user_id=eq.$userId")
-        val devicesChange = JSONObject()
-            .put("event", "*")
-            .put("schema", "public")
-            .put("table", "devices")
-            .put("filter", "owner_id=eq.$userId")
-        val changes = JSONArray()
-            .put(syncRecordsChange)
-            .put(devicesChange)
-        val payload = JSONObject()
-            .put("config", JSONObject().put("postgres_changes", changes))
+        val filters = listOf(
+            TableSubscription(table = "sync_records", filterColumn = "user_id"),
+            TableSubscription(table = "devices", filterColumn = "owner_id"),
+        )
+        val changeSpecs = JSONArray()
+        for (spec in filters) {
+            changeSpecs.put(
+                JSONObject()
+                    .put("event", "*")
+                    .put("schema", "public")
+                    .put("table", spec.table)
+                    .put("filter", "${spec.filterColumn}=eq.$userId"),
+            )
+        }
+        val body = JSONObject()
+            .put("config", JSONObject().put("postgres_changes", changeSpecs))
             .put("access_token", accessToken)
-        return JSONObject()
-            .put("topic", topic)
-            .put("event", "phx_join")
-            .put("payload", payload)
-            .put("ref", ref.incrementAndGet().toString())
-            .toString()
-    }
-
-    private fun join(webSocket: WebSocket) {
-        webSocket.send(buildJoinPayloadJson())
-    }
-
-    private fun startHeartbeat(webSocket: WebSocket) {
-        Thread {
-            try {
-                while (running.get() && ws === webSocket) {
-                    Thread.sleep(25_000)
-                    val ok = webSocket.send(
-                        JSONObject()
-                            .put("topic", "phoenix")
-                            .put("event", "heartbeat")
-                            .put("payload", JSONObject())
-                            .put("ref", ref.incrementAndGet().toString())
-                            .toString(),
-                    )
-                    if (!ok) break
-                }
-            } catch (_: InterruptedException) {
-            } catch (_: Exception) {
-            }
-        }.apply { isDaemon = true }.start()
+        return encodeFrame(channelTopic, EVENT_JOIN, body)
     }
 
     internal fun computeBackoffDelayMs(attempt: Int): Long {
-        val exp = (1L shl attempt.coerceIn(0, 5)) * 1_000L
-        return exp.coerceAtMost(MAX_RECONNECT_DELAY_MS)
+        val exponent = attempt.coerceIn(0, MAX_BACKOFF_EXPONENT)
+        val rawDelay = BASE_RECONNECT_DELAY_MS shl exponent
+        return rawDelay.coerceAtMost(MAX_RECONNECT_DELAY_MS)
     }
 
-    private fun reconnectLater() {
-        if (!running.get()) return
-        if (!reconnecting.compareAndSet(false, true)) return
-        ws = null
-        val attempt = reconnectAttempts.getAndIncrement()
-        val delayMs = computeBackoffDelayMs(attempt)
-        Thread {
-            try {
-                Thread.sleep(delayMs)
-            } catch (_: InterruptedException) {
-            }
-            reconnecting.set(false)
-            if (running.get()) connect()
-        }.apply { isDaemon = true }.start()
+    private fun hasRequiredCredentials(): Boolean =
+        anonKey.isNotBlank() && accessToken.isNotBlank() && userId.isNotBlank()
+
+    private fun ensureScheduler(): ScheduledExecutorService = synchronized(schedulerLock) {
+        val existing = scheduler
+        if (existing != null && !existing.isShutdown) {
+            existing
+        } else {
+            Executors.newSingleThreadScheduledExecutor { runnable ->
+                Thread(runnable, "amnishield-realtime-timer").apply { isDaemon = true }
+            }.also { scheduler = it }
+        }
     }
+
+    private fun cancelScheduledTasks(shutdownPool: Boolean) {
+        synchronized(schedulerLock) {
+            heartbeatTask?.cancel(false)
+            heartbeatTask = null
+            reconnectTask?.cancel(false)
+            reconnectTask = null
+            if (shutdownPool) {
+                scheduler?.shutdownNow()
+                scheduler = null
+            }
+        }
+    }
+
+    private fun openSocket() {
+        if (!isActive.get()) return
+        val endpoint = "$baseWss?apikey=$anonKey&vsn=1.0.0"
+        val request = Request.Builder().url(endpoint).build()
+        val socket = httpClient.newWebSocket(request, ChannelSocketCallback())
+        activeSocket.set(socket)
+    }
+
+    private fun scheduleHeartbeat(socket: WebSocket) {
+        if (!isActive.get()) return
+        val executor = ensureScheduler()
+        synchronized(schedulerLock) {
+            heartbeatTask?.cancel(false)
+            heartbeatTask = runCatching {
+                executor.scheduleAtFixedRate(
+                    {
+                        if (!isActive.get() || activeSocket.get() !== socket) {
+                            cancelHeartbeatOnly()
+                            return@scheduleAtFixedRate
+                        }
+                        val sent = runCatching {
+                            transmitFrame(socket, TOPIC_HEARTBEAT, EVENT_HEARTBEAT, JSONObject())
+                        }.getOrDefault(false)
+                        if (!sent) {
+                            cancelHeartbeatOnly()
+                        }
+                    },
+                    HEARTBEAT_INTERVAL_MS,
+                    HEARTBEAT_INTERVAL_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+            }.getOrNull()
+        }
+    }
+
+    private fun cancelHeartbeatOnly() {
+        synchronized(schedulerLock) {
+            heartbeatTask?.cancel(false)
+            heartbeatTask = null
+        }
+    }
+
+    private fun scheduleReconnect(failedSocket: WebSocket) {
+        activeSocket.compareAndSet(failedSocket, null)
+        cancelHeartbeatOnly()
+        if (!isActive.get()) return
+        val executor = ensureScheduler()
+        synchronized(schedulerLock) {
+            val pending = reconnectTask
+            if (pending != null && !pending.isDone) return
+            val delayMs = computeBackoffDelayMs(retryCount.getAndIncrement())
+            reconnectTask = runCatching {
+                executor.schedule(
+                    {
+                        synchronized(schedulerLock) { reconnectTask = null }
+                        if (isActive.get()) openSocket()
+                    },
+                    delayMs,
+                    TimeUnit.MILLISECONDS,
+                )
+            }.getOrNull()
+        }
+    }
+
+    private fun encodeFrame(topic: String, event: String, payload: JSONObject): String =
+        JSONObject()
+            .put("topic", topic)
+            .put("event", event)
+            .put("payload", payload)
+            .put("ref", messageCounter.incrementAndGet().toString())
+            .toString()
+
+    private fun transmitFrame(
+        socket: WebSocket,
+        topic: String,
+        event: String,
+        payload: JSONObject,
+    ): Boolean = socket.send(encodeFrame(topic, event, payload))
+
+    private inner class ChannelSocketCallback : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (!isActive.get()) {
+                runCatching { webSocket.close(CLOSE_NORMAL, null) }
+                return
+            }
+            retryCount.set(0)
+            onConnected(true)
+            webSocket.send(buildJoinPayloadJson())
+            scheduleHeartbeat(webSocket)
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val eventType = runCatching { JSONObject(text).optString("event") }.getOrNull()
+            if (eventType == EVENT_DB_CHANGE) {
+                runCatching { onChange() }
+            }
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            onConnected(false)
+            scheduleReconnect(webSocket)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            onConnected(false)
+            scheduleReconnect(webSocket)
+        }
+    }
+
+    private data class TableSubscription(val table: String, val filterColumn: String)
 
     companion object {
+        private const val CLOSE_NORMAL = 1000
+        private const val BASE_RECONNECT_DELAY_MS = 1_000L
         private const val MAX_RECONNECT_DELAY_MS = 30_000L
+        private const val MAX_BACKOFF_EXPONENT = 5
+        private const val HEARTBEAT_INTERVAL_MS = 25_000L
 
-        private val activeInstances: MutableSet<RealtimeClient> =
-            Collections.newSetFromMap(ConcurrentHashMap<RealtimeClient, Boolean>())
+        private const val TOPIC_HEARTBEAT = "phoenix"
+        private const val EVENT_JOIN = "phx_join"
+        private const val EVENT_HEARTBEAT = "heartbeat"
+        private const val EVENT_ACCESS_TOKEN = "access_token"
+        private const val EVENT_DB_CHANGE = "postgres_changes"
+
+        private val registry = ConcurrentHashMap<RealtimeClient, Boolean>()
 
         fun defaultWssUrl(): String {
-            val base = SupabaseRest.BASE_URL.trimEnd('/')
-            val wssBase = when {
-                base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
-                base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
-                else -> base
+            val normalized = SupabaseRest.BASE_URL.trimEnd('/')
+            val socketOrigin = when {
+                normalized.startsWith("https://") -> "wss://" + normalized.removePrefix("https://")
+                normalized.startsWith("http://") -> "ws://" + normalized.removePrefix("http://")
+                else -> normalized
             }
-            return "$wssBase/realtime/v1/websocket"
+            return "$socketOrigin/realtime/v1/websocket"
         }
 
         fun disconnectAll() {
-            val snapshot = synchronized(activeInstances) { activeInstances.toList() }
-            for (client in snapshot) {
-                runCatching { client.stop() }
+            val currentClients = registry.keys.toList()
+            for (instance in currentClients) {
+                runCatching { instance.stop() }
             }
-            activeInstances.clear()
+            registry.clear()
         }
 
-        fun getActiveClientCount(): Int = activeInstances.size
+        fun getActiveClientCount(): Int = registry.size
     }
 }

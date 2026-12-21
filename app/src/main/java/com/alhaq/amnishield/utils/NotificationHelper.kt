@@ -14,7 +14,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.alhaq.amnishield.R
 import com.alhaq.amnishield.ui.activity.MainActivity
-import com.alhaq.amnishield.ui.activity.NotificationsActivity
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -84,9 +83,10 @@ class NotificationHelper(private val context: Context) {
     }
 
     private fun createInboxPendingIntent(requestCode: Int, itemId: Long): PendingIntent {
-        val intent = Intent(context, NotificationsActivity::class.java).apply {
+        val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(NotificationsActivity.EXTRA_EXPAND_ITEM_ID, itemId)
+            putExtra("navigate_to", "notifications")
+            putExtra("extra_expand_item_id", itemId)
         }
         return PendingIntent.getActivity(
             context,

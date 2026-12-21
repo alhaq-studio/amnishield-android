@@ -9,15 +9,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import com.alhaq.amnishield.R
 import com.alhaq.amnishield.ui.fragments.anti_uninstall.ChooseModeFragment
-import com.alhaq.amnishield.ui.fragments.installation.AccessibilityGuide
-
 import com.alhaq.amnishield.ui.fragments.installation.WelcomeFragment
-import com.alhaq.amnishield.ui.fragments.installation.PermissionsFragment
 import com.alhaq.amnishield.ui.fragments.features.PremiumFeaturesFragment
 import com.alhaq.amnishield.ui.fragments.usage.AllAppsUsageFragment
 import com.alhaq.amnishield.ui.fragments.BlocksManagerFragment
-import com.alhaq.amnishield.ui.fragments.ManageLaunchLimitsFragment
-import com.alhaq.amnishield.ui.fragments.ProfileFragment
 import com.alhaq.amnishield.ui.navigation.FragmentDestination
 
 import androidx.compose.runtime.*
@@ -67,10 +62,7 @@ class FragmentActivity : AppCompatActivity() {
         }
 
         val destination = FragmentDestination.fromIntent(intent)
-        val fragment: Fragment? = destination?.createFragment() ?: when (intent.getStringExtra("fragment")) {
-            com.alhaq.amnishield.ui.fragments.installation.PermissionsFragment.FRAGMENT_ID -> PermissionsFragment()
-            else -> null
-        }
+        val fragment: Fragment? = destination?.createFragment()
 
         if (fragment != null) {
             fragment.arguments = Bundle().apply {
@@ -82,7 +74,7 @@ class FragmentActivity : AppCompatActivity() {
                 val fragId = intent.getStringExtra("fragment")
                 fragId == ChooseModeFragment.FRAGMENT_ID ||
                     fragId == BlocksManagerFragment.FRAGMENT_ID ||
-                    fragId == ManageLaunchLimitsFragment.FRAGMENT_ID
+                    fragId == "manage_launch_limits"
             }
 
             val loader = SavedPreferencesLoader(this)

@@ -1,5 +1,6 @@
 package com.alhaq.amnishield.ui.overlay
 
+import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -17,292 +18,286 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.alhaq.amnishield.databinding.OverlayUsageStatBinding
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 
-private const val TAG = "UsageStatOverlayManager"
-
 /**
- * Manages the floating on-screen doom-scrolling counter and elapsed time overlay.
- *
- * Displays real-time doom-scrolling metrics (reels/shorts count in current session,
- * active watch duration ticker) directly on top of target social media applications.
- *
- * Attribution:
- * Overlay WindowManager lifecycle and positioning architecture inspired by Curbox by Nethical (GPL-3.0-or-later).
- * Reference: https://github.com/curbox-app/curbox-android
+ * Coordinates the lifecycle and layout of the floating short-form video session pill.
+ * Uses TYPE_ACCESSIBILITY_OVERLAY when hosted by an [AccessibilityService], otherwise
+ * falls back to application overlay window placement.
  */
 class UsageStatOverlayManager(private val context: Context) {
 
-    private var overlayView: View? = null
     var binding: OverlayUsageStatBinding? = null
-    var isOverlayVisible = false
+    var isOverlayVisible: Boolean = false
         private set
+    var reelsScrolledThisSession: Int = 0
+    var sessionWatchSeconds: Long = 0L
 
-    private var windowManager: WindowManager? = null
-    private var currentLayoutParams: LayoutParams? = null
-    private var currentGravity: Int = Gravity.TOP or Gravity.END
-    private var isConfigReceiverRegistered = false
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainThread = Handler(Looper.getMainLooper())
+    private var attachedWindow: WindowManager? = null
+    private var activeRootView: View? = null
+    private var activeParams: LayoutParams? = null
+    private var anchorGravity: Int = Gravity.TOP or Gravity.END
+    private var configReceiverRegistered: Boolean = false
 
-    var reelsScrolledThisSession = 0
-    var sessionWatchSeconds = 0L
-
-    private val configChangeReceiver = object : BroadcastReceiver() {
+    private val orientationListener = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_CONFIGURATION_CHANGED) {
-                runOnMain {
-                    val view = overlayView ?: return@runOnMain
-                    val params = currentLayoutParams ?: return@runOnMain
-                    applyAdaptiveWindowOffsets(view, params, null)
-                    try {
-                        windowManager?.updateViewLayout(view, params)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed to update overlay layout on configuration change", e)
-                    }
-                }
-            }
+            if (intent?.action != Intent.ACTION_CONFIGURATION_CHANGED) return
+            postToMain { repositionIfVisible(insets = null) }
         }
     }
 
-    private fun runOnMain(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            block()
-        } else {
-            mainHandler.post(block)
-        }
-    }
-
-    private fun applyAdaptiveWindowOffsets(
-        view: View,
-        params: LayoutParams,
-        insetsCompat: WindowInsetsCompat?
-    ) {
-        val density = context.resources.displayMetrics.density
-        val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val systemAndCutoutInsets = (insetsCompat ?: ViewCompat.getRootWindowInsets(view))
-            ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-
-        val safeHorizontalInset = maxOf(systemAndCutoutInsets?.left ?: 0, systemAndCutoutInsets?.right ?: 0)
-        val safeTopInset = systemAndCutoutInsets?.top ?: 0
-
-        val baseHorizontalMarginPx = (16 * density).toInt()
-        val baseVerticalMarginPx = if (isLandscape) {
-            (24 * density).toInt()
-        } else {
-            (72 * density).toInt()
-        }
-
-        params.gravity = currentGravity
-        params.x = baseHorizontalMarginPx + safeHorizontalInset
-        params.y = maxOf(baseVerticalMarginPx, safeTopInset + (12 * density).toInt())
-    }
-
-    /**
-     * Attaches the floating wrap_content pill view to the WindowManager.
-     * Tries TYPE_ACCESSIBILITY_OVERLAY first, falling back to TYPE_APPLICATION_OVERLAY if permitted.
-     */
-    @SuppressLint("InlinedApi", "UnspecifiedRegisterReceiverFlag")
+    @SuppressLint("InlinedApi")
     fun startDisplaying(
         positionGravity: Int = Gravity.TOP or Gravity.END,
         initialCount: Int = 0,
         initialWatchTimeSeconds: Long = 0L,
-        mode: Int = SavedPreferencesLoader.OVERLAY_MODE_BOTH
+        mode: Int = SavedPreferencesLoader.OVERLAY_MODE_BOTH,
     ) {
         reelsScrolledThisSession = initialCount
         sessionWatchSeconds = initialWatchTimeSeconds
-        currentGravity = positionGravity
+        anchorGravity = positionGravity
 
-        runOnMain {
-            if (overlayView != null || isOverlayVisible) {
-                binding?.let { applyCounterDisplay(it, reelsScrolledThisSession, sessionWatchSeconds, mode) }
-                return@runOnMain
+        postToMain {
+            if (activeRootView != null && isOverlayVisible) {
+                binding?.let { renderMetrics(it, reelsScrolledThisSession, sessionWatchSeconds, mode) }
+                return@postToMain
             }
-
-            try {
-                binding = OverlayUsageStatBinding.inflate(LayoutInflater.from(context))
-                val rootView = binding?.root ?: return@runOnMain
-                overlayView = rootView
-                isOverlayVisible = true
-
-                val overlayType = if (context is android.accessibilityservice.AccessibilityService) {
-                    LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    LayoutParams.TYPE_PHONE
-                }
-
-                val layoutParams = LayoutParams(
-                    LayoutParams.WRAP_CONTENT,
-                    LayoutParams.WRAP_CONTENT,
-                    overlayType,
-                    LayoutParams.FLAG_NOT_FOCUSABLE or
-                            LayoutParams.FLAG_NOT_TOUCHABLE or
-                            LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                            LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    }
-                }
-                applyAdaptiveWindowOffsets(rootView, layoutParams, null)
-                currentLayoutParams = layoutParams
-
-                ViewCompat.setOnApplyWindowInsetsListener(rootView) { v, windowInsets ->
-                    val params = currentLayoutParams
-                    if (params != null && isOverlayVisible) {
-                        val prevX = params.x
-                        val prevY = params.y
-                        applyAdaptiveWindowOffsets(v, params, windowInsets)
-                        if (prevX != params.x || prevY != params.y) {
-                            try {
-                                windowManager?.updateViewLayout(v, params)
-                            } catch (_: Exception) {}
-                        }
-                    }
-                    windowInsets
-                }
-
-                windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                windowManager?.addView(rootView, layoutParams)
-                binding?.let { applyCounterDisplay(it, reelsScrolledThisSession, sessionWatchSeconds, mode) }
-
-                if (!isConfigReceiverRegistered) {
-                    try {
-                        val filter = IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED)
-                        androidx.core.content.ContextCompat.registerReceiver(
-                            context,
-                            configChangeReceiver,
-                            filter,
-                            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
-                        )
-                        isConfigReceiverRegistered = true
-                    } catch (_: Exception) {}
-                }
-
-                Log.d(TAG, "Floating doom-scrolling overlay attached successfully (type: $overlayType)")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to attach floating doom-scrolling overlay", e)
-                overlayView = null
-                binding = null
-                currentLayoutParams = null
-                isOverlayVisible = false
-            }
+            attachOverlayWindow(mode)
         }
     }
 
-    /**
-     * Updates the counter text, time elapsed ticker, and warning color on the live overlay pill.
-     */
     fun updateCounter(
         reelsCount: Int,
         watchTimeSeconds: Long,
-        mode: Int = SavedPreferencesLoader.OVERLAY_MODE_BOTH
+        mode: Int = SavedPreferencesLoader.OVERLAY_MODE_BOTH,
     ) {
         reelsScrolledThisSession = reelsCount
         sessionWatchSeconds = watchTimeSeconds
-
-        runOnMain {
-            val b = binding ?: return@runOnMain
-            applyCounterDisplay(b, reelsCount, watchTimeSeconds, mode)
+        postToMain {
+            binding?.let { renderMetrics(it, reelsCount, watchTimeSeconds, mode) }
         }
     }
 
-    private fun applyCounterDisplay(
-        b: OverlayUsageStatBinding,
+    fun removeOverlay() {
+        postToMain {
+            unregisterConfigReceiver()
+            detachOverlayWindow()
+            resetSessionState()
+        }
+    }
+
+    private fun attachOverlayWindow(mode: Int) {
+        val inflated = runCatching {
+            OverlayUsageStatBinding.inflate(LayoutInflater.from(context))
+        }.getOrElse { err ->
+            Log.e(TAG, "Failed inflating usage stat overlay layout", err)
+            return
+        }
+
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val windowType = resolveOverlayWindowType()
+        val layoutParams = createWindowParams(windowType)
+        updateWindowOffsets(inflated.root, layoutParams, insets = null)
+
+        ViewCompat.setOnApplyWindowInsetsListener(inflated.root) { view, insets ->
+            val params = activeParams
+            if (params != null && isOverlayVisible) {
+                val oldX = params.x
+                val oldY = params.y
+                updateWindowOffsets(view, params, insets)
+                if (oldX != params.x || oldY != params.y) {
+                    runCatching { wm.updateViewLayout(view, params) }
+                }
+            }
+            insets
+        }
+
+        runCatching {
+            wm.addView(inflated.root, layoutParams)
+        }.onSuccess {
+            attachedWindow = wm
+            activeRootView = inflated.root
+            activeParams = layoutParams
+            binding = inflated
+            isOverlayVisible = true
+            renderMetrics(inflated, reelsScrolledThisSession, sessionWatchSeconds, mode)
+            registerConfigReceiver()
+            Log.d(TAG, "Usage stat overlay attached (windowType=$windowType)")
+        }.onFailure { err ->
+            Log.e(TAG, "Unable to attach usage stat overlay", err)
+            resetSessionState()
+        }
+    }
+
+    private fun detachOverlayWindow() {
+        val root = activeRootView
+        val wm = attachedWindow
+        if (root != null && wm != null) {
+            runCatching {
+                wm.removeView(root)
+                Log.d(TAG, "Usage stat overlay detached")
+            }.onFailure { err ->
+                Log.e(TAG, "Error detaching usage stat overlay", err)
+            }
+        }
+    }
+
+    private fun resetSessionState() {
+        attachedWindow = null
+        activeRootView = null
+        activeParams = null
+        binding = null
+        isOverlayVisible = false
+        reelsScrolledThisSession = 0
+        sessionWatchSeconds = 0L
+    }
+
+    private fun registerConfigReceiver() {
+        if (configReceiverRegistered) return
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                orientationListener,
+                IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }.isSuccess
+        configReceiverRegistered = registered
+    }
+
+    private fun unregisterConfigReceiver() {
+        if (!configReceiverRegistered) return
+        runCatching { context.unregisterReceiver(orientationListener) }
+        configReceiverRegistered = false
+    }
+
+    private fun repositionIfVisible(insets: WindowInsetsCompat?) {
+        val root = activeRootView ?: return
+        val params = activeParams ?: return
+        updateWindowOffsets(root, params, insets)
+        runCatching {
+            attachedWindow?.updateViewLayout(root, params)
+        }.onFailure { err ->
+            Log.w(TAG, "Overlay reposition failed", err)
+        }
+    }
+
+    private fun resolveOverlayWindowType(): Int = when {
+        context is AccessibilityService -> LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> LayoutParams.TYPE_APPLICATION_OVERLAY
+        else -> {
+            @Suppress("DEPRECATION")
+            LayoutParams.TYPE_PHONE
+        }
+    }
+
+    private fun createWindowParams(windowType: Int): LayoutParams = LayoutParams(
+        LayoutParams.WRAP_CONTENT,
+        LayoutParams.WRAP_CONTENT,
+        windowType,
+        LayoutParams.FLAG_NOT_FOCUSABLE or
+            LayoutParams.FLAG_NOT_TOUCHABLE or
+            LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
+    private fun updateWindowOffsets(
+        view: View,
+        params: LayoutParams,
+        insets: WindowInsetsCompat?,
+    ) {
+        val density = context.resources.displayMetrics.density
+        val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val safeBounds = (insets ?: ViewCompat.getRootWindowInsets(view))
+            ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val horizontalCutout = maxOf(safeBounds?.left ?: 0, safeBounds?.right ?: 0)
+        val topInset = safeBounds?.top ?: 0
+
+        val baseX = (16f * density).toInt()
+        val baseY = ((if (landscape) 24f else 72f) * density).toInt()
+
+        params.gravity = anchorGravity
+        params.x = baseX + horizontalCutout
+        params.y = maxOf(baseY, topInset + (12f * density).toInt())
+    }
+
+    private fun renderMetrics(
+        viewBinding: OverlayUsageStatBinding,
         reelsCount: Int,
         watchTimeSeconds: Long,
-        mode: Int
+        mode: Int,
     ) {
-        // 1. Text badge formatting
-        val countText = when {
-            reelsCount == 1 -> "1 Reel"
-            reelsCount > 0 -> "$reelsCount Reels"
-            else -> "0 Reels"
-        }
+        val countLabel = if (reelsCount == 1) "1 Reel" else "${reelsCount.coerceAtLeast(0)} Reels"
+        val elapsedLabel = formatElapsed(watchTimeSeconds)
 
-        val hours = watchTimeSeconds / 3600
-        val minutes = (watchTimeSeconds % 3600) / 60
-        val seconds = watchTimeSeconds % 60
-        val timeText = if (hours > 0) {
-            String.format("%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format("%02d:%02d", minutes, seconds)
-        }
+        val showCount = mode != SavedPreferencesLoader.OVERLAY_MODE_TIME
+        val showTime = mode != SavedPreferencesLoader.OVERLAY_MODE_COUNT
+        viewBinding.overlayCounterText.visibility = if (showCount) View.VISIBLE else View.GONE
+        viewBinding.overlayDivider.visibility = if (showCount && showTime) View.VISIBLE else View.GONE
+        viewBinding.timeElapsedTxt.visibility = if (showTime) View.VISIBLE else View.GONE
 
-        when (mode) {
-            SavedPreferencesLoader.OVERLAY_MODE_COUNT -> {
-                b.overlayCounterText.visibility = View.VISIBLE
-                b.overlayCounterText.text = countText
-                b.overlayDivider.visibility = View.GONE
-                b.timeElapsedTxt.visibility = View.GONE
-            }
-            SavedPreferencesLoader.OVERLAY_MODE_TIME -> {
-                b.overlayCounterText.visibility = View.GONE
-                b.overlayDivider.visibility = View.GONE
-                b.timeElapsedTxt.visibility = View.VISIBLE
-                b.timeElapsedTxt.text = timeText
-            }
-            else -> {
-                b.overlayCounterText.visibility = View.VISIBLE
-                b.overlayCounterText.text = countText
-                b.overlayDivider.visibility = View.VISIBLE
-                b.timeElapsedTxt.visibility = View.VISIBLE
-                b.timeElapsedTxt.text = timeText
-            }
-        }
+        if (showCount) viewBinding.overlayCounterText.text = countLabel
+        if (showTime) viewBinding.timeElapsedTxt.text = elapsedLabel
 
-        // 2. Dynamic warning color scheme progression
-        val (accentColor, textColor) = when {
-            reelsCount >= 15 || watchTimeSeconds >= 600 -> {
-                // Critical threshold (Red)
-                Pair(Color.parseColor("#FF5252"), Color.parseColor("#FF8A80"))
-            }
-            reelsCount >= 6 || watchTimeSeconds >= 180 -> {
-                // Warning threshold (Amber)
-                Pair(Color.parseColor("#FFB300"), Color.parseColor("#FFE082"))
-            }
-            else -> {
-                // Mild threshold (Cyan/White)
-                Pair(Color.parseColor("#00E5FF"), Color.parseColor("#FFFFFF"))
-            }
-        }
-
-        b.overlayCounterText.setTextColor(textColor)
-        b.overlayIcon.setColorFilter(accentColor)
+        val palette = resolveThresholdPalette(reelsCount, watchTimeSeconds)
+        viewBinding.overlayCounterText.setTextColor(palette.textColor)
+        viewBinding.overlayIcon.setColorFilter(palette.accentColor)
     }
 
-    /**
-     * Safely removes the overlay from the WindowManager.
-     */
-    fun removeOverlay() {
-        runOnMain {
-            if (isConfigReceiverRegistered) {
-                try {
-                    context.unregisterReceiver(configChangeReceiver)
-                } catch (_: Exception) {}
-                isConfigReceiverRegistered = false
-            }
-            try {
-                if (overlayView != null && windowManager != null) {
-                    windowManager?.removeView(overlayView)
-                    Log.d(TAG, "Floating doom-scrolling overlay removed")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error removing overlay", e)
-            } finally {
-                overlayView = null
-                binding = null
-                currentLayoutParams = null
-                isOverlayVisible = false
-                reelsScrolledThisSession = 0
-                sessionWatchSeconds = 0L
-            }
+    private fun formatElapsed(totalSeconds: Long): String {
+        val safeSeconds = totalSeconds.coerceAtLeast(0L)
+        val hrs = safeSeconds / 3600L
+        val mins = (safeSeconds % 3600L) / 60L
+        val secs = safeSeconds % 60L
+        return if (hrs > 0L) {
+            String.format("%d:%02d:%02d", hrs, mins, secs)
+        } else {
+            String.format("%02d:%02d", mins, secs)
         }
+    }
+
+    private fun resolveThresholdPalette(reelsCount: Int, watchTimeSeconds: Long): ThresholdPalette =
+        when {
+            reelsCount >= CRITICAL_REELS || watchTimeSeconds >= CRITICAL_SECONDS ->
+                ThresholdPalette(COLOR_CRITICAL_ACCENT, COLOR_CRITICAL_TEXT)
+            reelsCount >= WARNING_REELS || watchTimeSeconds >= WARNING_SECONDS ->
+                ThresholdPalette(COLOR_WARNING_ACCENT, COLOR_WARNING_TEXT)
+            else ->
+                ThresholdPalette(COLOR_MILD_ACCENT, COLOR_MILD_TEXT)
+        }
+
+    private fun postToMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainThread.post(action)
+        }
+    }
+
+    private data class ThresholdPalette(val accentColor: Int, val textColor: Int)
+
+    private companion object {
+        private const val TAG = "UsageStatOverlayManager"
+        private const val CRITICAL_REELS = 15
+        private const val CRITICAL_SECONDS = 600L
+        private const val WARNING_REELS = 6
+        private const val WARNING_SECONDS = 180L
+
+        private val COLOR_CRITICAL_ACCENT = Color.parseColor("#FF5252")
+        private val COLOR_CRITICAL_TEXT = Color.parseColor("#FF8A80")
+        private val COLOR_WARNING_ACCENT = Color.parseColor("#FFB300")
+        private val COLOR_WARNING_TEXT = Color.parseColor("#FFE082")
+        private val COLOR_MILD_ACCENT = Color.parseColor("#00E5FF")
+        private val COLOR_MILD_TEXT = Color.parseColor("#FFFFFF")
     }
 }

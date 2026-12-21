@@ -65,7 +65,6 @@ import com.alhaq.amnishield.ui.activity.WarningActivity
 import com.alhaq.amnishield.utils.BlockingStatsManager
 import com.alhaq.amnishield.utils.NotificationHelper
 import com.alhaq.amnishield.utils.ScheduleUtils
-import com.alhaq.amnishield.utils.TimeTools
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -476,30 +475,26 @@ class AmniShieldAccessibilityService : BaseBlockingService() {
 
                 if (focusModeResult.isBlocked) {
                     blockingStatsManager.recordAppBlock(rootPackage, "Blocked by Focus Mode")
-                    val focusStyle = savedPreferencesLoader.getFocusModeInterceptionStyle()
-                    when (focusStyle) {
-                        Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE -> {
-                            val intent = Intent(this, AmniSpaceActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                putExtra(Constants.AMNISPACE_EXTRA_MODE, Constants.AMNISPACE_MODE_FOCUS_LAUNCHER)
-                                putExtra(Constants.AMNISPACE_EXTRA_TRIGGER_REASON, "Focus Session Active")
-                                putExtra(Constants.AMNISPACE_EXTRA_TRIGGER_APP, rootPackage)
-                            }
-                            startActivity(intent)
-                            return
+                    dispatchFocusModeInterception(targetId = rootPackage, triggerApp = rootPackage)
+                    return
+                }
+
+                if (rootNode != null && websiteBlockerDetector.isKnownBrowserPackage(rootPackage)) {
+                    val activeHost = websiteBlockerDetector.extractCurrentHost(rootNode, rootPackage)
+                    if (!activeHost.isNullOrBlank()) {
+                        val websiteFocusResult = focusModeBlocker.doesWebsiteNeedToBeBlocked(
+                            host = activeHost,
+                            savedPreferencesLoader = savedPreferencesLoader,
+                            isScheduleActive = isAutoFocusScheduleActive,
+                            activeScheduleRule = activeFocusRule
+                        )
+                        if (websiteFocusResult.isRequestingToUpdateSPData) {
+                            savedPreferencesLoader.completeFocusSession()
+                            savedPreferencesLoader.saveFocusModeData(focusModeBlocker.focusModeData)
                         }
-                        Constants.FOCUS_INTERCEPTION_STYLE_SILENT -> {
-                            pressHome()
-                            return
-                        }
-                        else -> { // Constants.FOCUS_INTERCEPTION_STYLE_DIALOG (Default)
-                            val intent = Intent(this, WarningActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                putExtra("mode", Constants.WARNING_SCREEN_MODE_FOCUS_MODE)
-                                putExtra("result_id", rootPackage)
-                                putExtra("blocked_by_feature", "Focus Mode")
-                            }
-                            startActivity(intent)
+                        if (websiteFocusResult.isBlocked) {
+                            blockingStatsManager.recordAppBlock(rootPackage, "Website Blocked by Focus Mode: $activeHost")
+                            dispatchFocusModeInterception(targetId = activeHost, triggerApp = activeHost)
                             return
                         }
                     }
@@ -991,6 +986,33 @@ class AmniShieldAccessibilityService : BaseBlockingService() {
             pressHome()
         } else {
             pressBack()
+        }
+    }
+
+    private fun dispatchFocusModeInterception(targetId: String, triggerApp: String) {
+        val focusStyle = savedPreferencesLoader.getFocusModeInterceptionStyle()
+        when (focusStyle) {
+            Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE -> {
+                val intent = Intent(this, AmniSpaceActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(Constants.AMNISPACE_EXTRA_MODE, Constants.AMNISPACE_MODE_FOCUS_LAUNCHER)
+                    putExtra(Constants.AMNISPACE_EXTRA_TRIGGER_REASON, "Focus Session Active")
+                    putExtra(Constants.AMNISPACE_EXTRA_TRIGGER_APP, triggerApp)
+                }
+                startActivity(intent)
+            }
+            Constants.FOCUS_INTERCEPTION_STYLE_SILENT -> {
+                pressHome()
+            }
+            else -> {
+                val intent = Intent(this, WarningActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    putExtra("mode", Constants.WARNING_SCREEN_MODE_FOCUS_MODE)
+                    putExtra("result_id", targetId)
+                    putExtra("blocked_by_feature", "Focus Mode")
+                }
+                startActivity(intent)
+            }
         }
     }
 

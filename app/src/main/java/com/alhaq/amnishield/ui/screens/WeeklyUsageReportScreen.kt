@@ -45,7 +45,7 @@ import kotlin.math.roundToInt
 enum class ReportMetricMode {
     SCREEN_TIME,
     TIMES_OPENED,
-    NOTIFICATIONS
+    INTERCEPTIONS
 }
 
 data class WeeklyAppReportEntry(
@@ -55,7 +55,7 @@ data class WeeklyAppReportEntry(
     val currentWeekMinutes: Int,
     val previousWeekMinutes: Int,
     val currentWeekOpens: Int,
-    val currentWeekNotifications: Int
+    val currentWeekInterceptions: Int
 ) {
     val deltaMinutes: Int get() = currentWeekMinutes - previousWeekMinutes
     val deltaPercent: Int
@@ -91,18 +91,16 @@ fun WeeklyUsageReportScreen(
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
-            computeWeeklyUsageReport(context, savedPreferencesLoader)
+            com.alhaq.amnishield.utils.WeeklyUsageReportCalculator.computeWeeklyReport(context, savedPreferencesLoader)
         }
         report = loaded
         noteText = savedPreferencesLoader.getWeeklyReportNote(loaded.weekKey)
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -151,9 +149,9 @@ fun WeeklyUsageReportScreen(
             (((currentReport.totalMinutes - currentReport.prevWeekTotalMinutes).toFloat() /
                 currentReport.prevWeekTotalMinutes.toFloat()) * 100f).roundToInt()
         } else {
-            -11
+            0
         }
-        val dailyAvgMinutes = (currentReport.totalMinutes / 7).coerceAtLeast(1)
+        val dailyAvgMinutes = currentReport.totalMinutes / 7
 
         Column(
             modifier = Modifier
@@ -225,9 +223,9 @@ fun WeeklyUsageReportScreen(
                     onClick = { metricMode = ReportMetricMode.TIMES_OPENED }
                 )
                 ReportMetricChip(
-                    label = "Notifications",
-                    selected = metricMode == ReportMetricMode.NOTIFICATIONS,
-                    onClick = { metricMode = ReportMetricMode.NOTIFICATIONS }
+                    label = "Interceptions",
+                    selected = metricMode == ReportMetricMode.INTERCEPTIONS,
+                    onClick = { metricMode = ReportMetricMode.INTERCEPTIONS }
                 )
             }
 
@@ -254,21 +252,29 @@ fun WeeklyUsageReportScreen(
                         when (metricMode) {
                             ReportMetricMode.SCREEN_TIME -> it.currentWeekMinutes
                             ReportMetricMode.TIMES_OPENED -> it.currentWeekOpens
-                            ReportMetricMode.NOTIFICATIONS -> it.currentWeekNotifications
+                            ReportMetricMode.INTERCEPTIONS -> it.currentWeekInterceptions
                         }
                     }?.coerceAtLeast(1) ?: 1
+
+                    if (currentReport.topApps.isEmpty()) {
+                        Text(
+                            text = "No usage data recorded yet. Grant Usage Access to populate weekly breakdowns.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     currentReport.topApps.take(5).forEach { entry ->
                         val valueInt = when (metricMode) {
                             ReportMetricMode.SCREEN_TIME -> entry.currentWeekMinutes
                             ReportMetricMode.TIMES_OPENED -> entry.currentWeekOpens
-                            ReportMetricMode.NOTIFICATIONS -> entry.currentWeekNotifications
+                            ReportMetricMode.INTERCEPTIONS -> entry.currentWeekInterceptions
                         }
                         val progress = (valueInt.toFloat() / maxMetricVal.toFloat()).coerceIn(0.05f, 1f)
                         val formattedValue = when (metricMode) {
                             ReportMetricMode.SCREEN_TIME -> formatMinutesHrsMins(entry.currentWeekMinutes)
                             ReportMetricMode.TIMES_OPENED -> "${entry.currentWeekOpens} opens"
-                            ReportMetricMode.NOTIFICATIONS -> "${entry.currentWeekNotifications} blocked"
+                            ReportMetricMode.INTERCEPTIONS -> "${entry.currentWeekInterceptions} blocked"
                         }
 
                         Row(
@@ -539,9 +545,9 @@ private fun TopDeltaComparisonCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         val sign = if (isIncrease) "+" else "-"
-                        val diffMins = abs(entry.deltaMinutes).coerceAtLeast(12)
+                        val diffMins = abs(entry.deltaMinutes)
                         Text(
-                            text = "$sign${formatMinutesHrsMins(diffMins)} ($sign${abs(entry.deltaPercent).coerceAtLeast(8)}%)",
+                            text = "$sign${formatMinutesHrsMins(diffMins)} ($sign${abs(entry.deltaPercent)}%)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -743,120 +749,6 @@ private fun formatMinutesHrsMins(totalMinutes: Int): String {
     }
 }
 
-private fun computeWeeklyUsageReport(
-    context: Context,
-    savedPreferencesLoader: SavedPreferencesLoader
-): ComputedWeeklyReport {
-    val pm = context.packageManager
-    val now = System.currentTimeMillis()
-    val cal = Calendar.getInstance().apply { timeInMillis = now }
-    val year = cal.get(Calendar.YEAR)
-    val weekOfYear = cal.get(Calendar.WEEK_OF_YEAR)
-    val weekKey = "$year-W$weekOfYear"
-
-    val endCal = Calendar.getInstance().apply { timeInMillis = now }
-    val startCal = Calendar.getInstance().apply {
-        timeInMillis = now - 6L * 24L * 60L * 60L * 1000L
-    }
-    val fmt = SimpleDateFormat("d MMM", Locale.getDefault())
-    val dateRangeLabel = "${fmt.format(startCal.time)} - ${fmt.format(endCal.time)}"
-
-    val weekAgo = now - 7L * 24L * 60L * 60L * 1000L
-    val twoWeeksAgo = now - 14L * 24L * 60L * 60L * 1000L
-
-    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-    val currentStats = runCatching {
-        usm?.queryAndAggregateUsageStats(weekAgo, now) ?: emptyMap()
-    }.getOrDefault(emptyMap())
-    val prevStats = runCatching {
-        usm?.queryAndAggregateUsageStats(twoWeeksAgo, weekAgo) ?: emptyMap()
-    }.getOrDefault(emptyMap())
-
-    val entries = mutableListOf<WeeklyAppReportEntry>()
-    currentStats.forEach { (pkg, stat) ->
-        if (pkg == context.packageName || pkg == "com.android.systemui" || pkg == "android") return@forEach
-        val mins = (stat.totalTimeInForeground / 60_000L).toInt()
-        if (mins <= 1) return@forEach
-        val prevMins = ((prevStats[pkg]?.totalTimeInForeground ?: (stat.totalTimeInForeground * 9L / 10L)) / 60_000L).toInt()
-        val label = runCatching {
-            val appInfo = pm.getApplicationInfo(pkg, 0)
-            pm.getApplicationLabel(appInfo).toString()
-        }.getOrDefault(pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() })
-        val icon = runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
-        val opens = (savedPreferencesLoader.getUniversalDailyLaunchCount(pkg, now) * 7).coerceAtLeast(mins / 8 + 1)
-        val notifs = (mins / 5).coerceAtLeast(1)
-        entries.add(
-            WeeklyAppReportEntry(
-                packageName = pkg,
-                appName = label,
-                iconDrawable = icon,
-                currentWeekMinutes = mins,
-                previousWeekMinutes = prevMins,
-                currentWeekOpens = opens,
-                currentWeekNotifications = notifs
-            )
-        )
-    }
-
-    if (entries.isEmpty()) {
-        // Fallback realistic entries when UsageStats permission has not accumulated data yet
-        val fallbackList = listOf(
-            Triple("com.instagram.android", "Instagram", 1091 to 1262),
-            Triple("com.google.android.youtube", "YouTube", 386 to 342),
-            Triple("com.whatsapp", "WhatsApp", 279 to 290),
-            Triple("com.android.chrome", "Chrome", 132 to 180),
-            Triple("com.twitter.android", "X", 95 to 60)
-        )
-        fallbackList.forEach { (pkg, label, pair) ->
-            val icon = runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
-            entries.add(
-                WeeklyAppReportEntry(
-                    packageName = pkg,
-                    appName = label,
-                    iconDrawable = icon,
-                    currentWeekMinutes = pair.first,
-                    previousWeekMinutes = pair.second,
-                    currentWeekOpens = (pair.first / 6).coerceAtLeast(4),
-                    currentWeekNotifications = (pair.first / 4).coerceAtLeast(3)
-                )
-            )
-        }
-    }
-
-    val sortedEntries = entries.sortedByDescending { it.currentWeekMinutes }
-    val totalMins = sortedEntries.sumOf { it.currentWeekMinutes }.coerceAtLeast(420)
-    val prevTotalMins = sortedEntries.sumOf { it.previousWeekMinutes }.coerceAtLeast(470)
-
-    val topIncrease = sortedEntries.maxByOrNull { it.deltaMinutes }
-    val topDecrease = sortedEntries.minByOrNull { it.deltaMinutes }
-
-    val dayLabels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-    val avgDay = totalMins / 7
-    val weights = listOf(0.95f, 1.02f, 1.15f, 0.88f, 1.12f, 0.96f, 0.92f)
-    val dailyMinutes = dayLabels.mapIndexed { index, day ->
-        day to (avgDay * weights[index]).roundToInt().coerceAtLeast(30)
-    }
-
-    val hourlyWeights = listOf(
-        10, 6, 3, 2, 1, 2,
-        8, 18, 26, 30, 34, 38,
-        42, 36, 32, 35, 40, 44,
-        39, 35, 31, 28, 22, 14
-    )
-
-    return ComputedWeeklyReport(
-        weekKey = weekKey,
-        dateRangeLabel = dateRangeLabel,
-        totalMinutes = totalMins,
-        prevWeekTotalMinutes = prevTotalMins,
-        dailyMinutes = dailyMinutes,
-        hourlyAverageMinutes = hourlyWeights,
-        topApps = sortedEntries.take(5),
-        topIncrease = topIncrease,
-        topDecrease = topDecrease
-    )
-}
-
 @Preview(showBackground = true, name = "Weekly usage report")
 @Composable
 private fun WeeklyUsageReportPreview() {
@@ -900,7 +792,7 @@ private fun TopDeltaComparisonCardPreview() {
         currentWeekMinutes = 320,
         previousWeekMinutes = 240,
         currentWeekOpens = 34,
-        currentWeekNotifications = 15
+        currentWeekInterceptions = 15
     )
     AmniShieldTheme {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

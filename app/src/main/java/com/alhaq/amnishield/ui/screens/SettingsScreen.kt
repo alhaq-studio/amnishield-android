@@ -1,5 +1,6 @@
 package com.alhaq.amnishield.ui.screens
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -7,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.alhaq.amnishield.Constants
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import androidx.compose.foundation.*
@@ -40,6 +43,8 @@ import com.alhaq.amnishield.ui.state.AmniShieldState
 import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 import com.alhaq.amnishield.ui.state.AppTheme
 import com.alhaq.amnishield.ui.components.AmniShieldToggleButton
+import com.alhaq.amnishield.ui.components.CooldownSelectionDialog
+import com.alhaq.amnishield.ui.components.PinPromptDialog
 import com.alhaq.amnishield.ui.components.RestoreBypassChallengeDialog
 import com.alhaq.amnishield.ui.components.bounceClick
 
@@ -57,20 +62,33 @@ fun SettingsScreen(
     onAbout: () -> Unit,
     onLanguage: () -> Unit,
     onSignOut: () -> Unit,
-    onToggleUsageLimit: (Boolean) -> Unit,
+    onToggleUsageLimit: (Boolean) -> Unit = {},
     onToggleAppUsageTracking: (Boolean) -> Unit = {},
     onToggleWebsiteUsageTracking: (Boolean) -> Unit = {},
     onToggleReelsTracking: (Boolean) -> Unit = {},
     onUpdatePinResetCooldown: (Int) -> Unit = {},
     onUpdateEmergencyCooldown: (Int) -> Unit = {},
     showTopAppBar: Boolean = false,
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    onNavigateToJourney: (() -> Unit)? = null,
+    onNavigateToAntiUninstall: () -> Unit = {},
+    onTogglePinSecurity: (Boolean, String) -> Unit = { _, _ -> },
+    onToggleAppLock: (Boolean) -> Unit = {},
+    onToggleBypassPinLock: (Boolean) -> Unit = {},
+    onNavigateToPremium: () -> Unit = {},
+    onNavigateToRoadmap: () -> Unit = {},
+    onNavigateToSupport: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val preferencesLoader = remember { com.alhaq.amnishield.utils.SavedPreferencesLoader(context.applicationContext) }
     val isFounderThemeUnlocked = remember { preferencesLoader.isFounderThemeUnlocked() }
     var showPinCooldownDialog by remember { mutableStateOf(false) }
     var showEmergencyCooldownDialog by remember { mutableStateOf(false) }
+    var appLockMode by remember { mutableStateOf(preferencesLoader.getAppLockMode()) }
+    var showAppLockPinSetupDialog by remember { mutableStateOf(false) }
+    var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showPinVerifyDialog by remember { mutableStateOf(false) }
+    var showPinResetDialog by remember { mutableStateOf(false) }
     var pendingSyncChallenges by remember { mutableStateOf<List<BypassProtectionChallenge>?>(null) }
     var pendingProtectedSyncAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -126,6 +144,72 @@ fun SettingsScreen(
         )
     }
 
+    if (showAppLockPinSetupDialog) {
+        PinPromptDialog(
+            isSettingUp = true,
+            title = "Set App Launch PIN",
+            subtitle = "Choose a separate 4-digit PIN used only to open AmniShield",
+            onDismiss = { showAppLockPinSetupDialog = false },
+            onPinSuccess = { appPin ->
+                showAppLockPinSetupDialog = false
+                preferencesLoader.setAppLockCustomPin(appPin)
+                preferencesLoader.setAppLockMode(SavedPreferencesLoader.APP_LOCK_MODE_APP_PIN)
+                appLockMode = SavedPreferencesLoader.APP_LOCK_MODE_APP_PIN
+                onToggleAppLock(true)
+            }
+        )
+    }
+
+    if (showPinSetupDialog) {
+        PinPromptDialog(
+            isSettingUp = true,
+            title = "Setup Global Anti-Bypass PIN",
+            subtitle = "Protects Settings, Always-On Shields (Global PIN), and Anti-Uninstall",
+            onDismiss = { showPinSetupDialog = false },
+            onPinSuccess = { pin ->
+                showPinSetupDialog = false
+                preferencesLoader.saveGlobalAntiBypassPin(pin, linkAntiUninstall = true)
+                onTogglePinSecurity(true, pin)
+            }
+        )
+    }
+
+    if (showPinVerifyDialog) {
+        PinPromptDialog(
+            correctPin = state.profilePin,
+            title = "Verify Existing PIN",
+            subtitle = "Enter current PIN to disable PIN security",
+            allowForgotPin = true,
+            onDismiss = { showPinVerifyDialog = false },
+            onPinSuccess = {
+                showPinVerifyDialog = false
+                onTogglePinSecurity(false, "")
+            },
+            onPinResetCompleted = { newPin ->
+                showPinVerifyDialog = false
+                onTogglePinSecurity(true, newPin)
+            }
+        )
+    }
+
+    if (showPinResetDialog) {
+        PinPromptDialog(
+            correctPin = state.profilePin,
+            title = "Reset Security PIN",
+            subtitle = "Initiate delayed PIN reset sequence",
+            allowForgotPin = true,
+            onDismiss = { showPinResetDialog = false },
+            onPinSuccess = { newPin ->
+                showPinResetDialog = false
+                onTogglePinSecurity(true, newPin)
+            },
+            onPinResetCompleted = { newPin ->
+                showPinResetDialog = false
+                onTogglePinSecurity(true, newPin)
+            }
+        )
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -150,11 +234,24 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .testTag("settings_lazy_column")
                 .padding(paddingValues)
+                .then(if (!showTopAppBar) Modifier.statusBarsPadding() else Modifier)
                 .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
             contentPadding = PaddingValues(top = 16.dp, bottom = 40.dp)
         ) {
+            if (!showTopAppBar) {
+                item {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
             // USER PROFILE & ACCOUNT
             item {
                 Text(
@@ -380,8 +477,9 @@ fun SettingsScreen(
                                             com.alhaq.amnishield.utils.ThemeUtils.THEME_FOUNDER, "founder_obsidian" -> "Founder Obsidian (Champagne Gold • Prestige)"
                                             com.alhaq.amnishield.utils.ThemeUtils.THEME_PURPLE -> "Cosmic Night (Deep Violet • Dark)"
                                             com.alhaq.amnishield.utils.ThemeUtils.THEME_EMERALD -> "Emerald Calm (Pearl Teal • Light)"
+                                            com.alhaq.amnishield.utils.ThemeUtils.THEME_EMERALD_DARK -> "Emerald Dark (Deep Forest • Dark)"
                                             com.alhaq.amnishield.utils.ThemeUtils.THEME_SUNSET -> "Sunset Glow (Warm Sand • Light)"
-                                            else -> "System Default (Auto: ${if (isSystemDark) "Cosmic Night" else "Emerald Calm"})"
+                                            else -> "System Default (Auto: ${if (isSystemDark) "Emerald Dark" else "Emerald Calm"})"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -412,21 +510,31 @@ fun SettingsScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Cosmic Night (Deep Violet • Dark)") },
-                                        onClick = {
-                                            viewModel.updateTheme(AppTheme.COSMIC_NIGHT)
-                                            val prefs = context.getSharedPreferences("theme_prefs", android.content.Context.MODE_PRIVATE)
-                                            prefs.edit().putString("theme_style", com.alhaq.amnishield.utils.ThemeUtils.THEME_PURPLE).apply()
-                                            expandedThemeMenu = false
-                                            (context as? android.app.Activity)?.recreate()
-                                        }
-                                    )
-                                    DropdownMenuItem(
                                         text = { Text("Emerald Calm (Pearl Teal • Light)") },
                                         onClick = {
                                             viewModel.updateTheme(AppTheme.EMERALD_CALM)
                                             val prefs = context.getSharedPreferences("theme_prefs", android.content.Context.MODE_PRIVATE)
                                             prefs.edit().putString("theme_style", com.alhaq.amnishield.utils.ThemeUtils.THEME_EMERALD).apply()
+                                            expandedThemeMenu = false
+                                            (context as? android.app.Activity)?.recreate()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Emerald Dark (Deep Forest • Dark)") },
+                                        onClick = {
+                                            viewModel.updateTheme(AppTheme.EMERALD_DARK)
+                                            val prefs = context.getSharedPreferences("theme_prefs", android.content.Context.MODE_PRIVATE)
+                                            prefs.edit().putString("theme_style", com.alhaq.amnishield.utils.ThemeUtils.THEME_EMERALD_DARK).apply()
+                                            expandedThemeMenu = false
+                                            (context as? android.app.Activity)?.recreate()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Cosmic Night (Deep Violet • Optional)") },
+                                        onClick = {
+                                            viewModel.updateTheme(AppTheme.COSMIC_NIGHT)
+                                            val prefs = context.getSharedPreferences("theme_prefs", android.content.Context.MODE_PRIVATE)
+                                            prefs.edit().putString("theme_style", com.alhaq.amnishield.utils.ThemeUtils.THEME_PURPLE).apply()
                                             expandedThemeMenu = false
                                             (context as? android.app.Activity)?.recreate()
                                         }
@@ -579,20 +687,107 @@ fun SettingsScreen(
                         )
 
                         // Feature Toggle: Reels Doom-Scroll Tracker
+                        val trackerPrefsLoader = remember { SavedPreferencesLoader(context.applicationContext) }
+                        var overlayCounterEnabled by remember { mutableStateOf(trackerPrefsLoader.isReelsOverlayCounterEnabled()) }
+                        var overlayDisplayMode by remember { mutableIntStateOf(trackerPrefsLoader.getOverlayCounterDisplayMode()) }
+                        var overlayTargetApps by remember { mutableStateOf(trackerPrefsLoader.getReelsOverlayApps()) }
+                        val overlayAppsLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.StartActivityForResult()
+                        ) { result ->
+                            if (result.resultCode == Activity.RESULT_OK) {
+                                val selected = result.data?.getStringArrayListExtra("SELECTED_APPS")?.toSet() ?: emptySet()
+                                overlayTargetApps = selected
+                                trackerPrefsLoader.setReelsOverlayApps(selected)
+                                context.applicationContext.sendBroadcast(
+                                    Intent(com.alhaq.amnishield.services.AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_REEL_BLOCKER).apply {
+                                        setPackage(context.packageName)
+                                    }
+                                )
+                            }
+                        }
+
                         SettingsToggleRow(
                             icon = Icons.Default.PlayCircle,
                             title = "Reels & Shorts Tracker",
                             checked = state.isReelsTrackingEnabled,
                             onCheckedChange = { onToggleReelsTracking(it) }
                         )
+
+                        if (state.isReelsTrackingEnabled) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            )
+
+                            SettingsToggleRow(
+                                icon = Icons.Outlined.Layers,
+                                title = "Floating Reels Counter Overlay",
+                                checked = overlayCounterEnabled,
+                                onCheckedChange = { enabled ->
+                                    overlayCounterEnabled = enabled
+                                    trackerPrefsLoader.setReelsOverlayCounterEnabled(enabled)
+                                    context.applicationContext.sendBroadcast(
+                                        Intent(com.alhaq.amnishield.services.AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_REEL_BLOCKER).apply {
+                                            setPackage(context.packageName)
+                                        }
+                                    )
+                                }
+                            )
+
+                            if (overlayCounterEnabled) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 56.dp, end = 16.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Counter Badge Format",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val modes = listOf(
+                                            SavedPreferencesLoader.OVERLAY_MODE_BOTH to "Both",
+                                            SavedPreferencesLoader.OVERLAY_MODE_COUNT to "Count",
+                                            SavedPreferencesLoader.OVERLAY_MODE_TIME to "Time"
+                                        )
+                                        modes.forEach { (modeVal, modeLabel) ->
+                                            FilterChip(
+                                                selected = overlayDisplayMode == modeVal,
+                                                onClick = {
+                                                    overlayDisplayMode = modeVal
+                                                    trackerPrefsLoader.setOverlayCounterDisplayMode(modeVal)
+                                                },
+                                                label = { Text(modeLabel) }
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val pickIntent = Intent(context, com.alhaq.amnishield.ui.activity.SelectAppsActivity::class.java).apply {
+                                                putStringArrayListExtra("PRE_SELECTED_APPS", ArrayList(overlayTargetApps))
+                                            }
+                                            overlayAppsLauncher.launch(pickIntent)
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Overlay Target Apps (${overlayTargetApps.size})")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // SECURITY & COOLDOWNS
+            // SECURITY & ANTI-BYPASS
             item {
                 Text(
-                    text = "SECURITY & COOLDOWNS",
+                    text = "SECURITY & ANTI-BYPASS",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -610,6 +805,116 @@ fun SettingsScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column {
+                        SettingsNavigationRow(
+                            icon = Icons.Outlined.AdminPanelSettings,
+                            title = "Anti-Uninstall Protection",
+                            subtitle = if (state.isAntiUninstallEnabled) {
+                                "Active — Device Admin uninstall defense enabled"
+                            } else {
+                                "Inactive — prevent app removal during blocks"
+                            },
+                            onClick = onNavigateToAntiUninstall
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                        )
+
+                        SettingsToggleRow(
+                            icon = Icons.Outlined.AppShortcut,
+                            title = "App Lock",
+                            subtitle = when (appLockMode) {
+                                SavedPreferencesLoader.APP_LOCK_MODE_APP_PIN -> "Requires separate App Launch PIN"
+                                SavedPreferencesLoader.APP_LOCK_MODE_GLOBAL_PIN -> "Requires Global Anti-Bypass PIN"
+                                else -> "Uses native Device Lock / Biometrics"
+                            },
+                            checked = state.isAppLockEnabled,
+                            onCheckedChange = { onToggleAppLock(it) }
+                        )
+
+                        if (state.isAppLockEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 56.dp, end = 16.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val modeOptions = listOf(
+                                    SavedPreferencesLoader.APP_LOCK_MODE_DEVICE to "Device Lock",
+                                    SavedPreferencesLoader.APP_LOCK_MODE_APP_PIN to "App PIN",
+                                    SavedPreferencesLoader.APP_LOCK_MODE_GLOBAL_PIN to "Global PIN"
+                                )
+                                modeOptions.forEach { (modeKey, label) ->
+                                    FilterChip(
+                                        selected = appLockMode == modeKey,
+                                        onClick = {
+                                            if (modeKey == SavedPreferencesLoader.APP_LOCK_MODE_APP_PIN &&
+                                                preferencesLoader.getAppLockCustomPin().isEmpty()
+                                            ) {
+                                                showAppLockPinSetupDialog = true
+                                            } else if (modeKey == SavedPreferencesLoader.APP_LOCK_MODE_GLOBAL_PIN &&
+                                                !state.isPinProtectionEnabled &&
+                                                preferencesLoader.getPinCode().isEmpty()
+                                            ) {
+                                                showPinSetupDialog = true
+                                            } else {
+                                                preferencesLoader.setAppLockMode(modeKey)
+                                                appLockMode = modeKey
+                                            }
+                                        },
+                                        label = { Text(label, maxLines = 1) }
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                        )
+
+                        SettingsToggleRow(
+                            icon = Icons.Outlined.Lock,
+                            title = "Global Anti-Bypass PIN",
+                            subtitle = "Protects Settings, Always-On Shields, and Anti-Uninstall",
+                            checked = state.isPinProtectionEnabled,
+                            onCheckedChange = { checked ->
+                                if (checked) showPinSetupDialog = true else showPinVerifyDialog = true
+                            }
+                        )
+
+                        if (state.isPinProtectionEnabled) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            )
+
+                            SettingsToggleRow(
+                                icon = Icons.Outlined.Security,
+                                title = "Lock Settings & Anti-Uninstall",
+                                subtitle = "Require Global PIN for settings, blockers & defense",
+                                checked = state.isBypassPinLockEnabled,
+                                onCheckedChange = { onToggleBypassPinLock(it) }
+                            )
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            )
+
+                            SettingsNavigationRow(
+                                icon = Icons.Outlined.LockReset,
+                                title = "Reset Global PIN",
+                                subtitle = "Trigger delayed reset sequence if PIN is forgotten",
+                                onClick = { showPinResetDialog = true }
+                            )
+                        }
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                        )
+
                         // PIN Reset Cooldown
                         Row(
                             modifier = Modifier
@@ -816,11 +1121,6 @@ fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                         )
-                        SettingsNavigationRow(icon = Icons.Outlined.Language, title = "Language", subtitle = "Choose your preferred language", onClick = onLanguage)
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
                         SettingsNavigationRow(
                             icon = Icons.Outlined.Notifications,
                             title = "Notifications & Reminders",
@@ -868,18 +1168,54 @@ fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                         )
-                        SettingsNavigationRow(
-                            icon = Icons.Outlined.DeleteSweep,
-                            title = "Account & Data Deletion Portal",
-                            subtitle = "How to request permanent cloud and account erasure",
-                            onClick = {
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Constants.DATA_DELETION_URL)))
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onNavigateToProfile() }
+                                .padding(16.dp)
+                                .testTag("settings_account_deletion_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteSweep,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Account & Data Deletion",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Manage protected account erasure in Profile",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
-                        )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Profile for account deletion",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -940,11 +1276,45 @@ fun SettingsScreen(
                             title = "Our Journey & Founders",
                             subtitle = "Mission narrative and Founding Supporters Wall",
                             onClick = {
-                                val intent = android.content.Intent(context, com.alhaq.amnishield.ui.activity.FragmentActivity::class.java).apply {
-                                    putExtra("feature_type", "journey")
+                                if (onNavigateToJourney != null) {
+                                    onNavigateToJourney()
+                                } else {
+                                    val intent = android.content.Intent(context, com.alhaq.amnishield.ui.activity.FragmentActivity::class.java).apply {
+                                        putExtra("feature_type", "journey")
+                                    }
+                                    context.startActivity(intent)
                                 }
-                                context.startActivity(intent)
                             }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                        )
+                        SettingsNavigationRow(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "Supporter Pass & Pro Plans",
+                            subtitle = "Optional cross-device sync & supporter benefits",
+                            onClick = onNavigateToPremium
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                        )
+                        SettingsNavigationRow(
+                            icon = Icons.Outlined.Map,
+                            title = "Roadmap & Vision",
+                            subtitle = "Upcoming milestones and ecosystem plans",
+                            onClick = onNavigateToRoadmap
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                        )
+                        SettingsNavigationRow(
+                            icon = Icons.Outlined.FavoriteBorder,
+                            title = "Support Amni Initiative",
+                            subtitle = "Community support and open-source backing",
+                            onClick = onNavigateToSupport
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),

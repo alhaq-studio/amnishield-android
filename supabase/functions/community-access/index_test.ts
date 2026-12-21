@@ -10,10 +10,21 @@ import {
   handleRequest
 } from "./index.ts";
 
-const TEST_PRIVATE_KEY_PEM = `-----BEGIN PRIVATE KEY-----
-MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCADPX9tuEQ27m1lup+n
-j/tar6XV7sqbp3IHCWE/7Yh1qQ==
------END PRIVATE KEY-----`;
+async function generateEphemeralP256PrivateKeyPem(): Promise<string> {
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pkcs8Bytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+  let binary = "";
+  for (const byte of pkcs8Bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  const b64 = btoa(binary);
+  const lines = b64.match(/.{1,64}/g)?.join("\n") ?? b64;
+  return `-----BEGIN PRIVATE KEY-----\n${lines}\n-----END PRIVATE KEY-----`;
+}
 
 Deno.test("Disposable Domains: Fallback list contains known disposable domains", () => {
   assertEquals(FALLBACK_DISPOSABLE_DOMAINS.has("mailinator.com"), true);
@@ -42,7 +53,8 @@ Deno.test("Cryptographic Signing: signCommunityLicense produces valid ECDSA toke
   const appId = "CAP-TEST-99999";
   const expires = Date.now() + 365 * 24 * 60 * 60 * 1000;
 
-  const token = await signCommunityLicense(email, appId, expires, TEST_PRIVATE_KEY_PEM);
+  const ephemeralKeyPem = await generateEphemeralP256PrivateKeyPem();
+  const token = await signCommunityLicense(email, appId, expires, ephemeralKeyPem);
   assertNotEquals(token, "");
 
   const parts = token.split(".");

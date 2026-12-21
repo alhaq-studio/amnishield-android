@@ -10,18 +10,20 @@ AmniShield is an open-source, privacy-first digital wellness and content-blockin
 
 ```
 +------------------------------------------------------------------------+
-|               Dual-Host & Adaptive Compose Architecture                |
+|                 Single-Shell Compose Architecture (v0.5)               |
 |  +------------------------------+    +------------------------------+  |
 |  | MainActivity.kt              |    | FragmentActivity.kt          |  |
-|  | 4 Bottom Nav Tabs (XML)      |    | Sub-Screen Router (Bridge)   |  |
-|  | + mountAdaptiveComposeShell()|    | via FragmentDestination      |  |
+|  | Compose Host (4 bottom tabs) |    | Thin Trampoline (widgets &   |  |
+|  | via mountAdaptiveComposeShell|    | remaining Fragment routes)   |  |
 |  +--------------+---------------+    +------------------------------+  |
 |                 |                                                      |
 |  +--------------v---------------------------------------------------+  |
 |  | AmniShieldAdaptiveApp.kt & Unified Blocks Manager                |  |
-|  | NavigationSuiteScaffold, BlocksManagerAdaptiveScreen,            |  |
+|  | NavigationSuiteScaffold (Insights, Shield, Focus, Settings),     |  |
+|  | no global TopAppBar/Drawer, StatsAdaptiveScreen + FocusHabit     |  |
+|  | Advisor, WeeklyUsageReportScreen, BlocksManagerAdaptiveScreen,   |  |
 |  | UnifiedBlocksDashboardScreen, CreateOrEditBlockScreen,           |  |
-|  | SelectTargetsScreen, AlwaysOnShieldsComponents, Config Screens   |  |
+|  | SelectTargetsScreen, AlwaysOnShieldsComponents, FocusModeConfigScreen|  |
 |  +------------------------------------------------------------------+  |
 +-----------------------------------+------------------------------------+
                                     |
@@ -57,8 +59,8 @@ AmniShield is an open-source, privacy-first digital wellness and content-blockin
         |              |              |              |
 +-------v------+ +-----v--------+ +---v----------+ +-v---------+ +---------v------------+
 |AntiUninstall | | FocusMode    | |WebsiteBlock  | |AppBlocker | |Keyword & Reel Blocker|
-|Interceptor   | | Blocker      | |  Detector    | |Interceptor| |Deferred Channel (P4) |
-| (Priority 0) | | (Priority 1) | | (Priority 2) | |(Priority3)| |(Off-thread Worker)   |
+|Detector      | | Blocker      | |  Detector    | | (P3)      | |Deferred Channel (P4) |
+| (Priority 0) | | (Priority 1) | | (Priority 2) | |           | |(Off-thread Worker)   |
 +--------------+ +--------------+ +--------------+ +-----------+ +----------------------+
 ```
 
@@ -82,7 +84,7 @@ AmniShield provides optional multi-platform policy synchronization across Androi
    - **Local / Private Mode UI Lockdown:** Explicit `Local / Private` (100% offline default) vs `Cloud Connected` mode switch in `ProfileScreen.kt` and clean minimalist Onboarding Step 4 (`OnboardingCloudAccountStep.kt` inside the 6-step `OnboardingScreen.kt` flow, summarized on Step 6). Whenever `isStandaloneMode()` is true, `Sync Hub` is collapsed/grayed out, `Personal cloud sync` switch is OFF/disabled, and `SettingsScreen` Pull/Push controls are disabled.
    - **Security & Account Safeguards (`AccountEmailLinkPolicy.kt`, `PremiumManager.kt`):**
      - Global Anti-Bypass Protection (`AccountEmailLinkPolicy.resolveGlobalSyncChallenges` + `RestoreBypassChallengeDialog`) guards remote Pull/Force-Apply, Merge, Push, Pre-Sync Snapshot Restore, Unlink, Cloud-to-Local downgrade, and Account Deletion.
-     - Google Account linking enforces email-consistency against any existing signed-in/verified account email (`ProfileFragment.kt`, `MainActivity.kt`), rejecting mismatches with sign-out & recovery guidance.
+     - Google Account linking enforces email-consistency against any existing signed-in/verified account email (`MainActivity.kt`, `ProfileScreen.kt`), rejecting mismatches with sign-out & recovery guidance.
      - Account Deletion warns users of permanent data loss and blocks deletion while `PremiumManager.hasActivePaidSubscription()` is true until the recurring subscription is cancelled first.
    - Live pairing flows via 6-digit PIN, local SVG QR codes, direct `https://app.amnishield.com` Sync Hub link (developer-gated under `FeatureGates.kt` + `profiles.is_developer_admin` per `FEATURE_GATES.md`), unified sign-out teardown (`PolicySyncManager.clearSessionOnSignOut`), and real-time cloud sync status badges in `AmniShieldAdaptiveApp.kt`.
    - **Target 3-Axis Governance & Decoupled Protection Plan:** See [`docs/ADMIN_CONSOLE_PLAN.md`](docs/ADMIN_CONSOLE_PLAN.md) for the approved Pass 1 & Pass 2 architecture (`GlobalBypassConfig`, `AppLockConfig`, `AntiUninstallConfig`, foreground-only Realtime + PlayStore FCM `SYNC_POLICY_PING`, and tamper-proof Portal Guard).
@@ -117,7 +119,7 @@ The `AmniShieldAccessibilityService` orchestrates accessibility window inspectio
 | :--- | :--- | :--- | :--- | :--- |
 | **0 (Highest)** | `AntiUninstallDetector` | Play Store, OEM Security Centers, Device Admin, App Info | `GLOBAL_ACTION_HOME`, `AntiUninstallPasswordActivity` | Synchronous (Main Binder) |
 | **1** | `FocusModeBlocker` | Active Focus Sessions & Whitelist Enforcements | Full-screen Focus Space (`AmniSpaceActivity`), `pressHome()`, or `WarningActivity` | Synchronous (Main Binder) |
-| **2** | `WebsiteBlockerDetector` | Chrome, Samsung Internet, Firefox, Brave (15+ browsers) & Social Apps | Mindful Breathing (`AmniSpaceActivity`), `pressHome()`, or `WarningActivity` redirect | Synchronous (Cached blocklists + `DomainBlocklistEngine` 64-bit FNV-1a sorted hash matcher over gzipped `adult_domains.gz` / `gambling_domains.gz` assets, no disk I/O) |
+| **2** | `WebsiteBlockerDetector` | Chrome, Samsung Internet, Firefox, Brave (15+ browsers) & Social Apps | Mindful Breathing (`AmniSpaceActivity`), `pressHome()`, or `WarningActivity` redirect | Synchronous (Cached blocklists + `DomainBlocklistEngine` 64-bit FNV-1a sorted hash matcher over gzipped `assets/blocklists/adult_domains.gz` / `assets/blocklists/gambling_domains.gz` assets, no disk I/O) |
 | **3** | `AppBlocker` | Blocked Applications, Launch Limits, Daily Usage Limits | Mindful Breathing (`AmniSpaceActivity`), `pressHome()`, or `WarningActivity` overlay | Synchronous (O(1) cached schedule checks, async UsageStats refresh on `Dispatchers.IO`) |
 | **4** | `KeywordBlocker` & `ReelBlocker` | Search bars, query inputs, and Short-form Video feeds (YouTube, IG, FB, TikTok) | Text erasure, scroll limit counter (`LIMIT_BY_COUNT` or 24/7 block), feed suppression | Deferred Coroutine Worker (`Channel.CONFLATED` on `Dispatchers.Default`) |
 
@@ -133,10 +135,16 @@ The `AmniShieldAccessibilityService` orchestrates accessibility window inspectio
    - Combines App Blocking, Daily/Hourly Launch Limits (`LimitPeriod`), Weekly Schedules (`WeeklyScheduleTrigger`), and Focus Mode presets into a single rule model.
    - Domain normalization (`WebsiteGuardConfig.normalizeDomainInput`) and keyword filtering remain strictly isolated across storage, UI validation, and runtime enforcement.
    - Saved `UnifiedBlockRule` lists are synchronized into legacy engine prefs, `@Volatile` accessibility caches, and `AmniShieldRuleDatabase` (`syncUnifiedBlockRules`).
-3. **Unified UI & Compose Sub-Screen Flows**:
-   - `BlocksManagerAdaptiveScreen.kt` (within `NavigationSuiteScaffold`) and `BlocksManagerFragment.kt` (via `FragmentDestination.BlocksManager`) host `UnifiedBlocksDashboardScreen`, `CreateOrEditBlockScreen`, `SelectTargetsScreen`, and `WeeklyUsageReportScreen`.
+3. **Unified UI & Compose Sub-Screen Flows (v0.5):**
+   - `BlocksManagerAdaptiveScreen.kt` (within `NavigationSuiteScaffold`) and `BlocksManagerFragment.kt` (via `FragmentDestination.BlocksManager`) host `UnifiedBlocksDashboardScreen`, `CreateOrEditBlockScreen`, and `SelectTargetsScreen`.
+   - `WeeklyUsageReportScreen` lives under `Insights` (`AppRoutes.WEEKLY_REPORT` via `StatsAdaptiveScreen.kt`) backed by real session/interception data in `WeeklyUsageReportCalculator.kt`.
+   - `FocusHabitAdvisor.kt` runs 100% on-device inside `StatsAdaptiveScreen.kt` (respecting `isSmartRecommendationsEnabled()`) to surface 1-tap `UnifiedBlockRule` cards (`"FOCUS ADVISOR"` in `StatsScreen.kt`).
    - `CreateOrEditBlockScreen` preserves draft state across configuration changes via Gson-backed `rememberSaveable`, validates non-empty targets and blank QR/barcode payloads, and enforces `AuthType.RULE_PIN` / Global PIN without double-prompting.
-   - Dedicated feature config Compose screens (`AppBlockerConfigScreen`, `ReelBlockerConfigScreen`, `WebsiteBlockerConfigScreen`, `KeywordBlockerConfigScreen`, `FocusModeConfigScreen`) serve as direct configuration surfaces backed by `SavedPreferencesLoader` and `ServiceBroadcastManager` package-scoped refreshes.
+   - Former micro-config screens (`AppBlockerConfigScreen`, `ReelBlockerConfigScreen`, `WebsiteBlockerConfigScreen`, `KeywordBlockerConfigScreen`, `UsageTrackerConfigScreen`) and `AdvancedScreen` have been retired; their live controls are consolidated inside `AlwaysOnShieldsComponents.kt` and `SettingsScreen.kt` (`SECURITY & ANTI-BYPASS`). Only `FocusModeConfigScreen.kt` remains as a dedicated config screen.
+4. **Tracker Disk I/O Throttling & Service Survivability (v0.5):**
+   - `BrowserSessionTracker.kt` buffers website engagement in memory (`FLUSH_THRESHOLD_MS = 15_000L`) and flushes on `Dispatchers.IO` on threshold, domain change, browser exit, screen off, and `stop()`.
+   - `ReelsSessionTracker.kt` buffers watch seconds in memory (`WATCH_FLUSH_THRESHOLD_SECONDS = 10L`) while keeping 1-second in-memory overlay updates, flushing on threshold, package switch, `resetCurrentSession()`, screen off, and `stop()`.
+   - `AccessibilityWatchdogWorker.kt` runs a 15-minute `PeriodicWorkRequest` (scheduled in `MainActivity.kt`) verifying `AppPreferences`/`isFirstLaunchComplete` and Accessibility status, posting a high-priority Settings shortcut on `CHANNEL_ID_SECURITY_ALERTS` with a 6-hour cooldown.
 
 ---
 
@@ -173,8 +181,17 @@ AmniShield maintains a strict **zero-external-telemetry** logging policy.
 > **Cloud Sync, Pairing RPCs & Zero-Knowledge E2EE (`PolicyPayload v2.1`):**
 > Bidirectional sync enforces a strict 5-device quota per account (`MAX_PAIRED_DEVICES = 5`) via atomic `SECURITY DEFINER` pairing RPCs (`create_pairing_session`, `claim_pairing_token`). `PolicyPayload v2.1` projects `UnifiedBlockRule`, `AlwaysOnShieldsConfig`, `ScreenTimeLimitRule`, schedules, blocked domains, blocked keywords, and salted Master PIN hashes (`masterPinEnabled`, `masterPinHash`), encrypted client-side with AES-256-GCM using a PBKDF2-HMAC-SHA256 (600,000 iterations) wrapped DEK stored in `public.vault`.
 
+> [!IMPORTANT]
+> **Mandatory Pre-Refactor Baseline & Dead-Code Audit (Universal Phase-0 Rule):** Before starting any UI refactor, architectural migration, or feature redesign, ALWAYS audit the repository baseline first for unreferenced Kotlin files, orphaned XML layouts/menus, unused flags/toggles, dead navigation routes, and duplicated settings/surfaces. Purge verified dead code and run multi-flavor build + unit test verification before writing new architectural code.
+
+> [!IMPORTANT]
+> **No-Workarounds & Context-First Escalation Rule:** Never silence, bypass, or work around unresolved bugs by commenting out broken code, introducing fake fallback data, or applying fragile hacks. When an issue cannot be fixed cleanly, requirements are ambiguous, or a fix requires a large architectural change across the app, stop immediately, gather full codebase context, clearly mark/document the blocker and its impact, and ask the user before proceeding.
+
+> [!IMPORTANT]
+> **Clean-Room Reimplementation Rule (Logic Only, Never Verbatim Copy):** It is acceptable to study existing open-source apps or documentation to understand architectural patterns, functional requirements, and problem-solving ideas. However, **never** copy verbatim source code, CSS, comments, UI copy, font binaries, or upstream brand/identifier names into Amni codebases. Always design and implement logic independently in Amni's own structure and vocabulary — and whenever an external dependency, fork, or model weight *is* intentionally retained, preserve its license and credit it explicitly in `LICENSE` / `NOTICE` / `THIRD_PARTY_NOTICES.md`.
+
 > [!NOTE]
-> **Dual-Host & Adaptive Presentation:** UI presentation is hosted by `MainActivity.kt` (supporting 4 bottom navigation tabs and the pure-Compose adaptive shell `AmniShieldAdaptiveApp.kt` via `mountAdaptiveComposeShell()`), while `FragmentActivity.kt` routes secondary screens via the type-safe `FragmentDestination.kt` sealed route contract. `GuardianContract` & `GuardianContentProvider` expose read-only IPC gated by `com.alhaq.deenshield.permission.GUARDIAN_IPC`.
+> **Single Compose Presentation & Widget Trampoline:** Primary UI presentation runs on the pure-Compose 4-tab shell (`Insights`, `Shield`, `Focus`, `Settings`) hosted in `MainActivity.kt` via `AmniShieldAdaptiveApp.kt` (`mountAdaptiveComposeShell()`), with no global top app bar or navigation drawer (`TopAppBar` only on pushed child screens). `FragmentActivity.kt` remains only as a thin trampoline for remaining Fragment targets (`AllAppsUsage`, `BlocksManager`, `Welcome`, `AntiUninstall`, etc.) via the `FragmentDestination.kt` contract. `GuardianContract` & `GuardianContentProvider` expose read-only IPC gated by `com.alhaq.deenshield.permission.GUARDIAN_IPC`.
 
 > [!CAUTION]
 > **Main Binder Thread & Broadcast Safety:** Reflection-based Gson deserialization, UsageStats queries, and disk writes must never run synchronously on the Main Binder Thread during `onAccessibilityEvent`. All dynamic broadcast receivers use `ContextCompat.RECEIVER_NOT_EXPORTED`, and internal refresh intents scope the package via `intent.setPackage(context.packageName)`.
@@ -183,8 +200,7 @@ AmniShield maintains a strict **zero-external-telemetry** logging policy.
 > **Strict Universal Zero-Emoji Policy:** Do not use UTF-8 emojis anywhere in code, UI layouts, strings, comments, logs, or documentation. Use plain-text tags (`[INFO]`, `[OK]`, `[FAIL]`, `[WARNING]`, `[ERROR]`) instead.
 
 > [!NOTE]
-> **Multi-Flavor Build Configuration:** Always build with flavor-qualified Gradle tasks:
+> **Multi-Flavor Build Configuration:** Always build with flavor-qualified Gradle tasks across the two distribution flavors:
 >
-> - `playstoreDebug`: Google Play Store distribution
-> - `fdroidDebug`: Pure open-source build (no proprietary GMS/Firebase/Play Billing SDKs) with offline ECDSA license validation
-> - `universalDebug`: Universal sideload build
+> - `playstoreDebug`: Google Play Store distribution (Google Play Services, Play Billing, FCM)
+> - `fdroidDebug`: Pure open-source FOSS clean room (zero proprietary GMS/Firebase/Play Billing SDKs) with offline ECDSA license validation; also distributed as the GitHub Releases FOSS APK

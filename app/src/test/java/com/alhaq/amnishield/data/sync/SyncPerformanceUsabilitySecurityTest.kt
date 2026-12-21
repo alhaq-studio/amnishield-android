@@ -21,6 +21,7 @@ import com.alhaq.amnishield.data.blockers.WeeklyScheduleTrigger
 import com.alhaq.amnishield.data.db.AmniShieldRuleDatabase
 import com.alhaq.amnishield.premium.LicensePayload
 import com.alhaq.amnishield.premium.LicenseValidator
+import com.alhaq.amnishield.testing.TestEcdsaKeys
 import com.alhaq.amnishield.security.AuthResolver
 import com.alhaq.amnishield.security.AuthResult
 import com.alhaq.amnishield.security.ShieldAuthTarget
@@ -416,35 +417,26 @@ class SyncPerformanceUsabilitySecurityTest {
         sig.update(payloadJson.toByteArray(Charsets.UTF_8))
         val attackerForgedKey = "$payloadB64.${Base64.getEncoder().encodeToString(sig.sign())}"
 
-        assertNull("License signed by attacker P-256 private key MUST be rejected", LicenseValidator.verifyLicense(attackerForgedKey))
+        assertNull("License signed by attacker P-256 private key MUST be rejected", LicenseValidator.verifyLicense(attackerForgedKey, TestEcdsaKeys.keyring))
 
         // Sign a legitimate short-lived license, then tamper with payload email/tier while keeping genuine signature
-        val genuinePrivB64 = "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCADPX9tuEQ27m1lup+nj/tar6XV7sqbp3IHCWE/7Yh1qQ=="
-        val genuinePriv = java.security.KeyFactory.getInstance("EC")
-            .generatePrivate(java.security.spec.PKCS8EncodedKeySpec(Base64.getDecoder().decode(genuinePrivB64)))
         val origJson = Gson().toJson(
             LicensePayload(email = "user@ok.com", type = "monthly", expires = System.currentTimeMillis() + 60_000L, version = 1)
         )
-        val genuineSig = Signature.getInstance("SHA256withECDSA").apply {
-            initSign(genuinePriv)
-            update(origJson.toByteArray(Charsets.UTF_8))
-        }.sign()
+        val genuineSig = TestEcdsaKeys.signBytes(origJson.toByteArray(Charsets.UTF_8))
         val tamperedJson = Gson().toJson(
             LicensePayload(email = "user@ok.com", type = "lifetime", expires = System.currentTimeMillis() + 999_999_999L, version = 1)
         )
         val tamperedLicense = "${Base64.getEncoder().encodeToString(tamperedJson.toByteArray())}.${Base64.getEncoder().encodeToString(genuineSig)}"
-        assertNull("Tampered license payload with genuine signature MUST be rejected", LicenseValidator.verifyLicense(tamperedLicense))
+        assertNull("Tampered license payload with genuine signature MUST be rejected", LicenseValidator.verifyLicense(tamperedLicense, TestEcdsaKeys.keyring))
 
         // Expired genuine license MUST be rejected
         val expiredJson = Gson().toJson(
             LicensePayload(email = "user@ok.com", type = "annual", expires = System.currentTimeMillis() - 1000L, version = 1)
         )
-        val expiredSig = Signature.getInstance("SHA256withECDSA").apply {
-            initSign(genuinePriv)
-            update(expiredJson.toByteArray(Charsets.UTF_8))
-        }.sign()
+        val expiredSig = TestEcdsaKeys.signBytes(expiredJson.toByteArray(Charsets.UTF_8))
         val expiredLicense = "${Base64.getEncoder().encodeToString(expiredJson.toByteArray())}.${Base64.getEncoder().encodeToString(expiredSig)}"
-        assertNull("Expired genuine license MUST be rejected", LicenseValidator.verifyLicense(expiredLicense))
+        assertNull("Expired genuine license MUST be rejected", LicenseValidator.verifyLicense(expiredLicense, TestEcdsaKeys.keyring))
     }
 
     @Test

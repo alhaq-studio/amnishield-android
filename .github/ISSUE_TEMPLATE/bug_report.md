@@ -20,7 +20,7 @@ A clear and concise description of what went wrong.
 A concise description of what you expected to happen.
 
 ## Environment & Device Details
-- **AmniShield Version / Build**: (e.g. 1.0.2-closed / versionCode 145)
+- **AmniShield Version / Build**: (e.g. 0.5 / versionCode 148)
 - **Distribution Channel**: [ ] Google Play (Closed/Open Testing)  [ ] GitHub Release APK  [ ] F-Droid
 - **Device Model**: (e.g. Samsung Galaxy S23, Google Pixel 8, Xiaomi 13)
 - **Android OS Version**: (e.g. Android 13, Android 14, Android 15)
@@ -39,7 +39,7 @@ A concise description of what you expected to happen.
   - [ ] Other
 
 ## Diagnostic Logs / Screenshots
-If you have logs from **Settings -> Error Reporting & Feedback**, or screenshots / screen recordings demonstrating the issue, please attach or paste them below:
+If you have logs from **Settings -> Diagnostics**, or screenshots / screen recordings demonstrating the issue, please attach or paste them below:
 ```text
 [Paste error log or crash excerpt here if available]
 ```

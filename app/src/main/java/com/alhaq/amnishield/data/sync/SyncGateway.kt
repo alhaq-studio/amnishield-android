@@ -13,7 +13,7 @@ object SyncGateway {
         if (instance == null) {
             synchronized(this) {
                 if (instance == null) {
-                    instance = createSyncProvider(context)
+                    instance = PlaystoreSyncProvider(context.applicationContext)
                 }
             }
         }

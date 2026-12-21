@@ -1,7 +1,7 @@
 package com.alhaq.amnishield
 
 import com.alhaq.amnishield.utils.ScreenTimeCalculator
-import com.alhaq.amnishield.utils.TimeTools
+import com.alhaq.amnishield.utils.DisplayTimeFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,11 +43,11 @@ class ScreenTimeCalculatorTest {
 
     @Test
     fun testFormatHoursMinutes() {
-        assertEquals("0m", TimeTools.formatHoursMinutes(0L))
-        assertEquals("45m", TimeTools.formatHoursMinutes(45 * 60 * 1000L))
-        assertEquals("1h 0m", TimeTools.formatHoursMinutes(60 * 60 * 1000L))
-        assertEquals("4h 12m", TimeTools.formatHoursMinutes((4 * 60 + 12) * 60 * 1000L))
-        assertEquals("23h 59m", TimeTools.formatHoursMinutes((23 * 60 + 59) * 60 * 1000L))
+        assertEquals("0m", DisplayTimeFormatter.formatHoursMinutes(0L))
+        assertEquals("45m", DisplayTimeFormatter.formatHoursMinutes(45 * 60 * 1000L))
+        assertEquals("1h 0m", DisplayTimeFormatter.formatHoursMinutes(60 * 60 * 1000L))
+        assertEquals("4h 12m", DisplayTimeFormatter.formatHoursMinutes((4 * 60 + 12) * 60 * 1000L))
+        assertEquals("23h 59m", DisplayTimeFormatter.formatHoursMinutes((23 * 60 + 59) * 60 * 1000L))
     }
 
     @Test

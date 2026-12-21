@@ -69,6 +69,28 @@ open class WebsiteBlockerDetector(
         )
     }
 
+    fun isKnownBrowserPackage(packageName: String): Boolean {
+        return BROWSER_URL_BAR_IDS.containsKey(packageName)
+    }
+
+    /**
+     * Extracts the normalized host currently displayed in a known browser's URL bar.
+     * Respects Node Lifecycle Invariant (NEVER recycles rootNode).
+     */
+    fun extractCurrentHost(rootNode: AccessibilityNodeInfo, packageName: String): String? {
+        if (!BROWSER_URL_BAR_IDS.containsKey(packageName)) return null
+        val urlNode = getUrlBarNode(rootNode, packageName) ?: return null
+        return try {
+            val rawText = urlNode.text?.toString() ?: urlNode.contentDescription?.toString()
+            cleanUrlToDomain(rawText)
+        } finally {
+            try {
+                @Suppress("DEPRECATION")
+                urlNode.recycle()
+            } catch (_: Exception) {}
+        }
+    }
+
     /**
      * Inspects the browser URL bar node to verify if the visited site matches blocked domains.
      * Respects cooldowns and Node Lifecycle Invariant (NEVER recycles rootNode).

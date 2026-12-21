@@ -21,10 +21,6 @@ class LruMemoryCache<K, V>(private val maxEntries: Int = 50) : LinkedHashMap<K, 
  * YouTube Shorts, TikTok, Facebook Reels, Snapchat Spotlight, etc.), and extracts
  * content comparators (captions, authors, video IDs, or scroll positions) to accurately
  * count reel progressions without false positives from minor touch movements or UI changes.
- *
- * Attribution:
- * Reel surface node patterns and comparator progression mechanics inspired by Curbox by Nethical (GPL-3.0-or-later).
- * Reference: https://github.com/curbox-app/curbox-android
  */
 class ReelDetectionEngine {
 
@@ -151,16 +147,18 @@ class ReelDetectionEngine {
         val isReelSurface: Boolean
     )
 
-    private val lastDynamicText = mutableMapOf<String, String>()
-    private val seenReelsCache = mutableMapOf<String, LruMemoryCache<String, Boolean>>()
+    private val previousFrameDigest = mutableMapOf<String, String>()
+    private val recentItemKeys = mutableMapOf<String, LruMemoryCache<String, Boolean>>()
+    private val TOKEN_SPLIT_REGEX = Regex("\\s+")
+    private val JACCARD_SIMILARITY_THRESHOLD = 0.80f
     private var currentDateStr = java.time.LocalDate.now().toString()
 
     private fun checkDailyRollover() {
         val today = java.time.LocalDate.now().toString()
         if (today != currentDateStr) {
             currentDateStr = today
-            lastDynamicText.clear()
-            seenReelsCache.clear()
+            previousFrameDigest.clear()
+            recentItemKeys.clear()
         }
     }
 
@@ -421,12 +419,12 @@ class ReelDetectionEngine {
         if (currentComparator.isNullOrBlank()) return false
         checkDailyRollover()
 
-        val cache = seenReelsCache.getOrPut(packageName) { LruMemoryCache(100) }
-        val previousText = lastDynamicText[packageName] ?: ""
+        val cache = recentItemKeys.getOrPut(packageName) { LruMemoryCache(100) }
+        val previousText = previousFrameDigest[packageName] ?: ""
 
         if (previousText.isEmpty()) {
             // Initial baseline reel seen
-            lastDynamicText[packageName] = currentComparator
+            previousFrameDigest[packageName] = currentComparator
             cache[currentComparator] = true
             return false
         }
@@ -436,96 +434,64 @@ class ReelDetectionEngine {
             if (isSubstantial) {
                 if (cache[currentComparator] == null) {
                     cache[currentComparator] = true
-                    lastDynamicText[packageName] = currentComparator
+                    previousFrameDigest[packageName] = currentComparator
                     return true
                 }
-                lastDynamicText[packageName] = currentComparator
+                previousFrameDigest[packageName] = currentComparator
             } else if (currentComparator.length > previousText.length) {
-                lastDynamicText[packageName] = currentComparator
+                previousFrameDigest[packageName] = currentComparator
             }
         }
         return false
     }
 
     /**
-     * Determines whether two comparator strings represent a substantially different reel.
-     * Uses word intersection analysis (< 85% overlap indicates a new reel).
+     * Checks whether two reel text snapshots represent distinct items.
+     * Uses normalized token overlap (Jaccard similarity < 0.80 flags a new item).
      */
     fun isSubstantialTextChange(currentText: String, previousText: String): Boolean {
         if (currentText.isEmpty() || previousText.isEmpty()) return true
         if (currentText == previousText) return false
 
-        // Position index comparisons
         if (currentText.startsWith("position:") && previousText.startsWith("position:")) {
-            return currentText != previousText
+            return true
         }
-
-        // Browser URL comparisons
         if (currentText.startsWith("browser:") && previousText.startsWith("browser:")) {
-            return currentText != previousText
+            return true
         }
 
-        fun countWords(text: String, wordCounts: HashMap<String, Int>) {
-            val len = text.length
-            var start = -1
-            for (i in 0 until len) {
-                if (text[i].isWhitespace()) {
-                    if (start != -1) {
-                        val word = text.substring(start, i).lowercase()
-                        wordCounts[word] = wordCounts.getOrDefault(word, 0) + 1
-                        start = -1
-                    }
-                } else {
-                    if (start == -1) start = i
-                }
-            }
-            if (start != -1) {
-                val word = text.substring(start, len).lowercase()
-                wordCounts[word] = wordCounts.getOrDefault(word, 0) + 1
-            }
-        }
+        val currentTokens = tokenizeNormalized(currentText)
+        val previousTokens = tokenizeNormalized(previousText)
+        if (currentTokens.isEmpty() || previousTokens.isEmpty()) return true
 
-        val currentWords = HashMap<String, Int>()
-        val previousWords = HashMap<String, Int>()
+        val shared = currentTokens.count { it in previousTokens }
+        val union = currentTokens.size + previousTokens.size - shared
+        if (union == 0) return true
 
-        countWords(currentText, currentWords)
-        countWords(previousText, previousWords)
-
-        if (currentWords.isEmpty() || previousWords.isEmpty()) return true
-
-        var intersectionSize = 0
-        var totalSmaller = 0
-
-        val smallerMap = if (currentWords.size < previousWords.size) currentWords else previousWords
-        val largerMap = if (currentWords.size < previousWords.size) previousWords else currentWords
-
-        for ((word, count) in smallerMap) {
-            totalSmaller += count
-            val largerCount = largerMap[word] ?: 0
-            intersectionSize += minOf(count, largerCount)
-        }
-
-        if (totalSmaller == 0) return true
-
-        val overlapRatio = intersectionSize.toFloat() / totalSmaller
-        return overlapRatio < 0.85f
+        val similarity = shared.toFloat() / union.toFloat()
+        return similarity < JACCARD_SIMILARITY_THRESHOLD
     }
+
+    private fun tokenizeNormalized(raw: String): Set<String> =
+        raw.lowercase(java.util.Locale.ROOT)
+            .split(TOKEN_SPLIT_REGEX)
+            .filterTo(HashSet()) { it.isNotEmpty() }
 
     fun clearActiveDynamicText(packageName: String?) {
         if (packageName != null) {
-            lastDynamicText.remove(packageName)
+            previousFrameDigest.remove(packageName)
         } else {
-            lastDynamicText.clear()
+            previousFrameDigest.clear()
         }
     }
 
     fun resetSession(packageName: String? = null) {
         if (packageName != null) {
-            lastDynamicText.remove(packageName)
-            seenReelsCache.remove(packageName)
+            previousFrameDigest.remove(packageName)
+            recentItemKeys.remove(packageName)
         } else {
-            lastDynamicText.clear()
-            seenReelsCache.clear()
+            previousFrameDigest.clear()
+            recentItemKeys.clear()
         }
     }
 

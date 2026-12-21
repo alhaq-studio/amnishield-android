@@ -12,7 +12,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.alhaq.amnishield.R
-import com.alhaq.amnishield.ui.activity.NotificationsActivity
 import com.alhaq.amnishield.utils.NotificationInboxStore
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
@@ -161,10 +160,11 @@ class SmartNotificationScheduler(private val context: Context) {
             CHANNEL_ID_SMART
         }
 
-        // Tapping the notification opens NotificationsActivity with this notification's inline report expanded
-        val openInboxIntent = Intent(context, NotificationsActivity::class.java).apply {
+        // Tapping the notification opens MainActivity -> Compose Notifications Inbox with this report expanded
+        val openInboxIntent = Intent(context, com.alhaq.amnishield.ui.activity.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(NotificationsActivity.EXTRA_EXPAND_ITEM_ID, inboxItem.id)
+            putExtra("navigate_to", "notifications")
+            putExtra("extra_expand_item_id", inboxItem.id)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
@@ -189,7 +189,7 @@ class SmartNotificationScheduler(private val context: Context) {
         if (payload.actionText != null && payload.actionIntentType != null) {
             val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = payload.actionIntentType
-                putExtra(NotificationsActivity.EXTRA_EXPAND_ITEM_ID, inboxItem.id)
+                putExtra("extra_expand_item_id", inboxItem.id)
             }
             val actionPendingIntent = PendingIntent.getBroadcast(
                 context,

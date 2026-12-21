@@ -28,6 +28,18 @@ class FocusModeBlocker : BaseBlocker() {
         const val STRICTNESS_MINDFUL_PAUSE = 0
         const val STRICTNESS_HARD_LOCK = 1
 
+        /**
+         * Normalizes a raw domain or URL string into a lowercase host without protocol, www., path, or port.
+         */
+        fun normalizeDomain(raw: String): String {
+            var s = raw.trim().lowercase(java.util.Locale.ROOT)
+            if (s.startsWith("http://")) s = s.removePrefix("http://")
+            else if (s.startsWith("https://")) s = s.removePrefix("https://")
+            s = s.substringBefore("/").substringBefore("?").substringBefore("#").substringBefore(":")
+            if (s.startsWith("www.")) s = s.removePrefix("www.")
+            return s.trim('.')
+        }
+
         // Essential system apps that should NEVER be blocked to prevent system instability
         val ESSENTIAL_SYSTEM_APPS = setOf(
             "com.android.settings",
@@ -217,13 +229,76 @@ class FocusModeBlocker : BaseBlocker() {
     }
 
     /**
+     * Evaluates whether a browser website host should be blocked under the active Focus Mode session
+     * (manual Quick Focus or active Auto Focus schedule).
+     */
+    fun doesWebsiteNeedToBeBlocked(
+        host: String?,
+        savedPreferencesLoader: SavedPreferencesLoader,
+        isScheduleActive: Boolean = false,
+        activeScheduleRule: com.alhaq.amnishield.data.blockers.AppBlockScheduleRule? = null
+    ): FocusModeResult {
+        val normalizedHost = host?.let { normalizeDomain(it) }?.takeIf { it.isNotEmpty() }
+            ?: return FocusModeResult(isBlocked = false)
+
+        val isManualActive = focusModeData.isTurnedOn
+        val isSessionActive = isManualActive || isScheduleActive
+        if (!isSessionActive) return FocusModeResult(isBlocked = false)
+
+        if (isManualActive && focusModeData.endTime > 0 && System.currentTimeMillis() >= focusModeData.endTime) {
+            focusModeData.isTurnedOn = false
+            return FocusModeResult(isBlocked = false, isRequestingToUpdateSPData = true)
+        }
+
+        val modeType = if (isManualActive) {
+            focusModeData.modeType
+        } else if (activeScheduleRule != null) {
+            activeScheduleRule.focusProtectionMode
+        } else {
+            savedPreferencesLoader.getFocusModeData().modeType
+        }
+
+        val rawTargets = if (isManualActive) {
+            focusModeData.selectedWebsites
+        } else if (activeScheduleRule != null && activeScheduleRule.targetWebsites.isNotEmpty()) {
+            activeScheduleRule.targetWebsites.toSet()
+        } else {
+            savedPreferencesLoader.getFocusModeSelectedWebsites().toSet()
+        }
+
+        val normalizedTargets = rawTargets.map { normalizeDomain(it) }.filter { it.isNotEmpty() }.toSet()
+        if (normalizedTargets.isEmpty()) {
+            return FocusModeResult(isBlocked = false)
+        }
+
+        val matchesTarget = normalizedTargets.any { target ->
+            normalizedHost == target || normalizedHost.endsWith(".$target")
+        }
+        val isStrict = savedPreferencesLoader.getFocusModeStrictness() == STRICTNESS_HARD_LOCK
+        val endTime = if (isManualActive) focusModeData.endTime else 0L
+
+        val blocked = when (modeType) {
+            Constants.FOCUS_MODE_BLOCK_SELECTED -> matchesTarget
+            Constants.FOCUS_MODE_BLOCK_ALL_EX_SELECTED -> !matchesTarget
+            else -> false
+        }
+
+        return if (blocked) {
+            FocusModeResult(isBlocked = true, focusModeEndTime = endTime, isStrict = isStrict)
+        } else {
+            FocusModeResult(isBlocked = false)
+        }
+    }
+
+    /**
      * Stores information related to quick focus mode sessions
      */
     data class FocusModeData(
         var isTurnedOn: Boolean = false,
         val endTime: Long = -1,
         val modeType: Int = Constants.FOCUS_MODE_BLOCK_SELECTED,
-        var selectedApps: HashSet<String> = hashSetOf()
+        var selectedApps: HashSet<String> = hashSetOf(),
+        var selectedWebsites: HashSet<String> = hashSetOf()
     )
 
     /**

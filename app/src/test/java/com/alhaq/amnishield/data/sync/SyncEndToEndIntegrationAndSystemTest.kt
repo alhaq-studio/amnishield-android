@@ -18,7 +18,9 @@ import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
 import com.alhaq.amnishield.data.db.AmniShieldRuleDatabase
 import com.alhaq.amnishield.data.db.ScreenTimeLimitRule
 import com.alhaq.amnishield.premium.LicensePayload
+import com.alhaq.amnishield.premium.LicenseValidator
 import com.alhaq.amnishield.premium.PremiumManager
+import com.alhaq.amnishield.testing.TestEcdsaKeys
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.utils.PasswordHasher
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
@@ -29,10 +31,6 @@ import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
-import java.security.KeyFactory
-import java.security.Signature
-import java.security.spec.PKCS8EncodedKeySpec
-import java.util.Base64
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -252,7 +250,7 @@ class SyncEndToEndIntegrationAndSystemTest {
         // PremiumManager.removeLicenseKey() must reset both license key AND is_premium flag
         val (ctx, _, _) = createDeviceEnv()
         val loader = SavedPreferencesLoader(ctx)
-        val pm = PremiumManager(ctx)
+        val pm = PremiumManager(loader) { LicenseValidator.verifyLicense(it, TestEcdsaKeys.keyring) }
         val validKey = signTestEcdsaLicense(
             LicensePayload(email = "pro@amnishield.com", type = "lifetime", expires = System.currentTimeMillis() + 86_400_000L, version = 1)
         )
@@ -650,15 +648,6 @@ class SyncEndToEndIntegrationAndSystemTest {
     }
 
     private fun signTestEcdsaLicense(payload: LicensePayload): String {
-        val privateKeyBase64 = "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCADPX9tuEQ27m1lup+nj/tar6XV7sqbp3IHCWE/7Yh1qQ=="
-        val payloadJson = Gson().toJson(payload)
-        val payloadBase64 = Base64.getEncoder().encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
-        val sig = Signature.getInstance("SHA256withECDSA")
-        val privateKey = KeyFactory.getInstance("EC")
-            .generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(privateKeyBase64)))
-        sig.initSign(privateKey)
-        sig.update(Base64.getDecoder().decode(payloadBase64))
-        val sigBase64 = Base64.getEncoder().encodeToString(sig.sign())
-        return "$payloadBase64.$sigBase64"
+        return TestEcdsaKeys.signLicensePayload(payload)
     }
 }

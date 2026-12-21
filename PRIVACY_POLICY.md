@@ -1,6 +1,6 @@
 # Privacy Policy for AmniShield
 
-**Last Updated: 2026-11-25**
+**Last Updated: 2026-12-18**
 
 ## 1. Introduction
 
@@ -14,18 +14,21 @@ To provide our features, AmniShield collects information in the following ways:
 
 ### a. Information You Provide to Us
 
-* **Account Information:** Core blocking and Always-On Shields work 100% offline without an account. If you optionally sign in (for example via Supabase email OTP or Google Sign-In in Play Store builds), we receive minimal account metadata (such as your email address and user ID) solely for authentication, Supporter Pass / Community Access Program entitlement verification, and optional future sync.
-* **Configuration Data:** You provide us with your preferences and settings, such as lists of blocked applications, blocked websites, blocked keywords, Always-On Shields, focus mode configurations, and other settings you configure within the app. This data is stored locally on your device.
-* **Schedule and Limit Rules:** App block schedules, grouped unified schedules, and app launch-limit rules are stored locally on your device to enforce your selected controls.
+* **Account Information:** Core blocking and Always-On Shields work 100% offline without an account. If you optionally sign in (for example via Supabase email OTP or Google Sign-In in Play Store builds), we receive minimal account metadata (such as your email address and user ID) solely for authentication, Supporter Pass / Community Access Program entitlement verification, and optional opt-in E2EE Cloud Rule Sync.
+* **Configuration Data:** You provide us with your preferences and settings, such as lists of blocked applications, blocked websites, blocked keywords, Always-On Shields, focus mode configurations, and other settings you configure within the app. This data is stored locally on your device unless you explicitly opt in to E2EE Cloud Rule Sync (`policy_v2` records encrypted client-side with AES-256-GCM before upload).
+* **Schedule and Limit Rules:** App block schedules, grouped unified schedules, and app launch-limit rules are stored locally on your device to enforce your selected controls, and are only synced off-device as client-side E2EE envelopes if you opt in to Cloud Rule Sync.
+* **Installed Launchable App Inventory (Opt-In Cloud Sync Only):** If you opt in to Cloud Rule Sync, AmniShield can upload an E2EE-encrypted list of launchable app package names and labels (`device_inventory`, key `apps:$deviceId`) so you can manage rules from your own paired web console. This is never sent in offline standalone mode.
 * **Offline Domain Blocklists (`DomainBlocklistEngine`):** Built-in adult and gambling category blocklists (`adult_domains.gz` and `gambling_domains.gz`) are evaluated 100% on-device using sorted 64-bit FNV-1a hashes. Your browsing URLs are never sent to external servers.
 
 ### b. Information Collected Automatically Through App Usage
 
-This is the most sensitive category of data, and we want to be exceptionally clear about it. To perform its functions, AmniShield uses Android's Accessibility Services and other permissions. This data is **processed exclusively on your device** and is **never transmitted to our servers or any third party.**
+This is the most sensitive category of data, and we want to be exceptionally clear about it. To perform its functions, AmniShield uses Android's Accessibility Services and other permissions. This data is **processed exclusively on your device** and is **never transmitted to our servers or any third party** (the only optional data leaving your device is E2EE-encrypted rule/inventory sync if you explicitly enable Cloud Rule Sync).
 
 * **Application Usage Data:**
   * We monitor the applications you use (`packageName`) to enforce your app blocking and focus mode rules.
   * We use Android's `UsageStatsManager` API to gather aggregated screen time for different apps to display usage statistics to you within the app.
+  * **On-Device Focus Advisor (`FocusHabitAdvisor`):** Locally evaluates aggregated daily screen time, launch frequency, short-form consumption, and top web domains to suggest optional 1-tap block rules. Runs 100% on-device with zero network calls.
+  * **Accessibility Service Watchdog (`AccessibilityWatchdogWorker`):** Runs a periodic local `WorkManager` check (every 15 minutes) to notify you if Accessibility protection is turned off after onboarding.
 * **On-Screen Content (for Keyword and Wellbeing Features):**
   * **Keyword Blocker:** The Accessibility Service analyzes text appearing on your screen in real-time to identify and block keywords that you have defined.
   * **Crucially, all this analysis happens locally.** The text from other apps never leaves your device.
@@ -65,7 +68,7 @@ We require certain permissions to provide the features of AmniShield. Here is a 
 * **POST_NOTIFICATIONS (Android 13+):** Used to deliver reminders, alerts, and reports that you enable.
 * **RECEIVE_BOOT_COMPLETED:** Used to restore enabled protections and schedules after device restart.
 * **QUERY_ALL_PACKAGES:** Used to detect installed apps for app-blocking setup, category filtering, and auto-block behavior for newly installed apps.
-* **INTERNET:** Used for optional authentication (Supabase email OTP / Google Sign-In), Play Billing or offline-verifiable Supporter Pass activation, Community Access entitlement checks, and user-initiated feedback/report sharing. In the `playstore` flavor only, Firebase Cloud Messaging (`AmnMessagingService`) may be used for account/service notifications; the `fdroid` flavor contains zero Google or Firebase SDKs.
+* **INTERNET:** Used for optional authentication (Supabase email OTP / Google Sign-In), optional opt-in E2EE Cloud Rule Sync, Play Billing or offline-verifiable Supporter Pass activation, Community Access entitlement checks, and user-initiated feedback/report sharing. In the `playstore` flavor only, Firebase Cloud Messaging (`CloudSyncPushService`) may be used to wake opt-in cloud sync; the `fdroid` flavor contains zero Google or Firebase SDKs.
 
 ## 4. How We Use Your Information
 
@@ -83,7 +86,7 @@ We use the information we collect solely to provide and improve the functionalit
 
 To reiterate and emphasize our commitment to your privacy:
 
-* We **DO NOT** transmit your app usage history, blocked keywords, or any on-screen content to our servers.
+* We **DO NOT** transmit your app usage history, blocked keywords, or any on-screen content to our servers. (If you explicitly opt in to Cloud Rule Sync, only client-side E2EE-encrypted rules and launchable app inventory are uploaded to Supabase.)
 * We **DO NOT** sell or share your personal data with third-party advertisers or data brokers.
 * We **DO NOT** have the ability to remotely view your screen or access your personal files.
 
@@ -92,18 +95,19 @@ To reiterate and emphasize our commitment to your privacy:
 AmniShield is designed to minimize data sharing. We do not share your personal information, except in the limited circumstances described below:
 
 * **Google Sign-In & Supabase Auth:** If you choose to sign in, authentication is handled via Google (in Play Store builds, subject to Google's Privacy Policy) or Supabase email OTP. We only store minimal account metadata needed to verify your identity and Supporter Pass / Community Access status.
-* **Google Play Billing & Stripe:** If you purchase a Supporter Pass via the Play Store flavor, billing is processed by Google Play. For Universal/FOSS builds, Stripe Checkout may be used to issue offline-verifiable NIST P-256 ECDSA license keys. We do not collect or store your payment card information.
-* **Firebase Cloud Messaging (`playstore` flavor only):** Play Store builds include `AmnMessagingService` for optional push notifications. The `fdroid` build contains zero proprietary Google or Firebase SDKs.
+* **Google Play Billing & Stripe:** If you purchase a Supporter Pass via the Play Store flavor, billing is processed by Google Play. For F-Droid / direct FOSS builds, Stripe Checkout may be used to issue offline-verifiable NIST P-256 ECDSA license keys. We do not collect or store your payment card information.
+* **Firebase Cloud Messaging (`playstore` flavor only):** Play Store builds include `CloudSyncPushService` to wake optional opt-in cloud sync. The `fdroid` build contains zero proprietary Google or Firebase SDKs.
 * **Legal Requirements:** We may disclose information if required to do so by law or in the good faith belief that such action is necessary to comply with a legal obligation.
 
 ## 7. Data Retention and Deletion
 
-All your personal configuration and usage data is stored locally on your device's internal storage. This data is retained as long as you have the AmniShield app installed.
+All your personal configuration and usage data is stored locally on your device's internal storage (unless you explicitly opt in to E2EE Cloud Rule Sync). This data is retained as long as you have the AmniShield app installed.
 
-You have full control over your data. You can delete your data in two ways:
+You have full control over your data. You can delete your data in three ways:
 
-1. **Clearing App Data:** You can go to your device's Settings -> Apps -> AmniShield -> Storage and tap "Clear Data." This will permanently delete all data associated with the app.
-2. **Uninstalling the App:** Uninstalling the AmniShield application will remove the app and all of its associated data from your device.
+1. **Clearing App Data:** You can go to your device's Settings -> Apps -> AmniShield -> Storage and tap "Clear Data." This will permanently delete all local data associated with the app.
+2. **Uninstalling the App:** Uninstalling the AmniShield application will remove the app and all of its local data from your device.
+3. **Deleting Your Cloud Account & Synced Records:** If you created an optional account or used E2EE Cloud Rule Sync, you can delete your account and synced cloud data from **Profile -> Delete Account** (`POST /functions/v1/delete-account`) or via <https://amnishield.com/legal/delete-account/> (active recurring subscriptions must be cancelled first).
 
 ## 8. Error Reporting and Feedback Control
 
@@ -138,7 +142,7 @@ You have the following rights regarding your information:
 * **Access and Modify:** You can access and modify your configuration data at any time within the app's settings.
 * **Access Error Data:** View all crash logs and feedback stored on your device anytime
 * **Disable Permissions:** You can disable the Accessibility Service or other permissions for AmniShield at any time through your device's settings. Please note that doing so will cause the core features of the app to stop working.
-* **Opt-out of Account Sync:** You can use the app without signing into a Google account, though premium features may require it.
+* **Opt-out of Account Sync:** You can use the app offline without signing in (Google Sign-In or Supabase email OTP), though optional cloud sync and certain supporter features may require it.
 
 ## 10. Security
 

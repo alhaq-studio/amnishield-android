@@ -480,6 +480,18 @@ object PolicySyncManager {
                     savedPrefs.saveAlwaysWhitelistedApps(merged)
                 }
             }
+            if (fm.has("focus_websites") && fm.get("focus_websites").isJsonArray) {
+                val websites = fm.getAsJsonArray("focus_websites")
+                    .mapNotNull { it?.takeIf { !it.isJsonNull }?.asString?.trim() }
+                    .map { com.alhaq.amnishield.blockers.FocusModeBlocker.normalizeDomain(it) }
+                    .filter { it.isNotEmpty() }
+                if (mode == ApplyMode.FORCE_REPLACE) {
+                    savedPrefs.saveFocusModeSelectedWebsites(websites)
+                } else {
+                    val merged = (savedPrefs.getFocusModeSelectedWebsites() + websites).distinct()
+                    savedPrefs.saveFocusModeSelectedWebsites(merged)
+                }
+            }
         }
 
         if (hasStrictMode) {
@@ -871,6 +883,9 @@ object PolicySyncManager {
                 val whitelistArr = JsonArray()
                 savedPrefs.getAlwaysWhitelistedApps().forEach { whitelistArr.add(it) }
                 add("always_whitelisted_apps", whitelistArr)
+                val focusWebsitesArr = JsonArray()
+                savedPrefs.getFocusModeSelectedWebsites().forEach { focusWebsitesArr.add(it) }
+                add("focus_websites", focusWebsitesArr)
             }
             add("focus_mode", focusObj)
 
