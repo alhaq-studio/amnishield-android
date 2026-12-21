@@ -99,7 +99,7 @@ export async function signCommunityLicense(
     app_id: appId,
     type: "community_pass",
     expires: expiryTimestamp,
-    version: 1,
+    version: 2,
   };
 
   const encoder = new TextEncoder();

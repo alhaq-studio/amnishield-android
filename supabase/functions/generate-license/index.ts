@@ -159,7 +159,7 @@ Deno.serve(async (req: Request) => {
       ...(targetUserId ? { user_id: targetUserId } : {}),
       type: licenseType,
       expires: expiryTimestamp,
-      version: 1,
+      version: 2,
     };
 
     const encoder = new TextEncoder();

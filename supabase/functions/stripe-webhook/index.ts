@@ -81,7 +81,7 @@ async function generateEcdsaLicenseKey(
     email: email.toLowerCase().trim(),
     type: isLifetime ? "lifetime" : "premium",
     expires: expiryTimestamp,
-    version: 1,
+    version: 2,
   };
 
   const encoder = new TextEncoder();

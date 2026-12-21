@@ -10,7 +10,9 @@ import java.util.Base64
 object LicenseValidator {
     // NIST P-256 (secp256r1) Public Key keyring in X.509 format (Base64)
     private val KEYRING = mapOf(
-        1 to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EFR1qxpfZTMeR52M1+04+tPb6ItmVmhPbRCIJYje3jtglTdBbcct+/xvc1D1NZtXuvSb4Egtdqm/EJ6H67fEA=="
+        1 to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EFR1qxpfZTMeR52M1+04+tPb6ItmVmhPbRCIJYje3jtglTdBbcct+/xvc1D1NZtXuvSb4Egtdqm/EJ6H67fEA==",
+        // Rotated 2026-12-21 after legacy v1 test-key compromise; keep v1 temporarily for active stripe_checkout licenses
+        2 to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElz7nLTwvvZi8YWIQU76MtNSxNCmZkHs4zJIAj6DVHpDWfsOKMzI5HCjqaf/2UCRkSgr1GY6zmXfA/Hu2PIuHkA=="
     )
 
     fun verifyLicense(licenseString: String): LicensePayload? {
@@ -120,6 +122,6 @@ object LicenseValidator {
 
     // Return the default public key for debug and backward compatibility
     val debugPublicKey: String
-        get() = KEYRING[1] ?: ""
+        get() = KEYRING[2] ?: KEYRING[1] ?: ""
 }
 

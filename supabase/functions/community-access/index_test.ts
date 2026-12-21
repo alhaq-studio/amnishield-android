@@ -66,7 +66,7 @@ Deno.test("Cryptographic Signing: signCommunityLicense produces valid ECDSA toke
   assertEquals(payload.email, email);
   assertEquals(payload.app_id, appId);
   assertEquals(payload.type, "community_pass");
-  assertEquals(payload.version, 1);
+  assertEquals(payload.version, 2);
   assertEquals(payload.expires, expires);
   assertNotEquals(parts[1], "");
 });
