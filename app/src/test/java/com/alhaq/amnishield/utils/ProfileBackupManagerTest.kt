@@ -40,6 +40,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 
@@ -351,10 +352,14 @@ class ProfileBackupManagerTest {
         AmniShieldRuleDatabase.getInstance(fakeContext).syncScreenTimeLimitRules(listOf(screenTimeRule))
 
         // 3. Stats, Streaks, Blocking Events, Focus Sessions & Reels Metrics
+        val statsDate = LocalDate.now()
         val statsMgr = BlockingStatsManager.getInstance(fakeContext)
         statsMgr.recordAppBlock("com.snapchat.android", "Blocked app launch")
         statsMgr.recordKeywordBlock("spoilers", "com.android.chrome")
         val sessionStart = Calendar.getInstance().apply {
+            set(Calendar.YEAR, statsDate.year)
+            set(Calendar.MONTH, statsDate.monthValue - 1)
+            set(Calendar.DAY_OF_MONTH, statsDate.dayOfMonth)
             set(Calendar.HOUR_OF_DAY, 12)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
@@ -425,9 +430,9 @@ class ProfileBackupManagerTest {
         // Verify Stats & Streaks
         val restoredStats = BlockingStatsManager.getInstance(fakeContext)
         assertEquals(9, restoredStats.getCurrentStreak())
-        assertEquals(1, restoredStats.getTodayStats().appBlocksCount)
-        assertEquals(1, restoredStats.getTodayStats().keywordBlocksCount)
-        assertEquals(30L, restoredStats.getTodayStats().totalFocusMinutes)
+        assertEquals(1, restoredStats.getStatsSummaryForDate(statsDate).appBlocksCount)
+        assertEquals(1, restoredStats.getStatsSummaryForDate(statsDate).keywordBlocksCount)
+        assertEquals(30L, restoredStats.getStatsSummaryForDate(statsDate).totalFocusMinutes)
         val restoredReels = ReelsStatsManager.getInstance(fakeContext).getFullMetricsSummary()
         assertEquals(1, restoredReels.totalScrolledToday)
         assertEquals(95L, restoredReels.totalWatchTimeTodaySeconds)
