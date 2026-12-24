@@ -61,10 +61,11 @@ object WeeklyUsageReportCalculator {
 
     fun computeWeeklyReport(
         context: Context,
-        @Suppress("UNUSED_PARAMETER") savedPreferencesLoader: SavedPreferencesLoader
+        savedPreferencesLoader: SavedPreferencesLoader
     ): ComputedWeeklyReport {
         val appContext = context.applicationContext
         val pm = appContext.packageManager
+        val excludedPackages = UsageStatsHelper.getExcludedPackages(appContext, savedPreferencesLoader)
         val now = System.currentTimeMillis()
         val cal = Calendar.getInstance().apply { timeInMillis = now }
         val weekKey = "${cal.get(Calendar.YEAR)}-W${cal.get(Calendar.WEEK_OF_YEAR)}"
@@ -101,7 +102,7 @@ object WeeklyUsageReportCalculator {
 
         for (stat in currentStats) {
             val pkg = stat.packageName
-            if (pkg == appContext.packageName || pkg in systemPackages) continue
+            if (!UsageStatsHelper.isTrackableApp(appContext, pkg, excludedPackages)) continue
             allSessions.addAll(stat.sessions)
 
             val mins = (stat.totalTime / 60_000L).toInt()
@@ -137,7 +138,7 @@ object WeeklyUsageReportCalculator {
         val totalMinsFromDaily = dailyMinutes.sumOf { it.second }
         val totalMins = if (totalMinsFromDaily > 0) totalMinsFromDaily else sortedEntries.sumOf { it.currentWeekMinutes }
         val prevTotalMins = prevStatsByPkg.entries
-            .filter { it.key != appContext.packageName && it.key !in systemPackages }
+            .filter { UsageStatsHelper.isTrackableApp(appContext, it.key, excludedPackages) }
             .sumOf { (it.value.totalTime / 60_000L).toInt() }
 
         val topIncrease = sortedEntries

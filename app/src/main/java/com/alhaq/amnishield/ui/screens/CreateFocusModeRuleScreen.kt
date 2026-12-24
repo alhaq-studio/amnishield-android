@@ -149,7 +149,6 @@ fun CreateFocusModeRuleScreen(
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             CreateRuleTopAppBar(
                 title = if (editingRule != null) "Edit Auto Focus Schedule" else "Create Auto Focus Schedule",

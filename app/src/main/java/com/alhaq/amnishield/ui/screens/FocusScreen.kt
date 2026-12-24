@@ -99,9 +99,10 @@ fun FocusScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
-        contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp)
+        contentPadding = PaddingValues(top = 16.dp, bottom = 48.dp)
     ) {
 
         // Accessibility status check card

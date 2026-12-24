@@ -1,20 +1,3 @@
-/**
- * ============================================================================
- * AmniShield Engine - ScreenTimeCalculator
- * ============================================================================
- * Architecture: Midnight-Aligned Interactive Screen Time Calculator
- * 
- * Description:
- * Calculates true device screen-on interactive time using Android's UsageEvents
- * (SCREEN_INTERACTIVE and SCREEN_NON_INTERACTIVE events) anchored strictly between
- * Midnight (00:00:00.000) and the query timestamp.
- * 
- * Key Guarantees:
- * 1. Resets automatically at 00:00:00.000 local time.
- * 2. Prevents package overlap inflation (never sums concurrent background/split-screen packages).
- * 3. Enforces hard upper bound: screen time can never exceed elapsed wall-clock time today.
- * ============================================================================
- */
 package com.alhaq.amnishield.utils
 
 import android.app.usage.UsageEvents
@@ -26,12 +9,17 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Midnight-aligned interactive screen time calculator backed by Android UsageEvents
+ * with single-source-of-truth ignored-app and system-package exclusion.
+ *
+ * Guarantees:
+ * 1. Resets automatically at 00:00:00.000 local time.
+ * 2. Prevents overlap inflation by merging intervals instead of summing concurrent packages.
+ * 3. Strictly bounded by elapsed wall-clock time within the query window.
+ */
 object ScreenTimeCalculator {
 
-    /**
-     * Get start of day (00:00:00.000) in milliseconds for today or offset days ago.
-     * @param offsetDays 0 for today, 1 for yesterday, 2 for 2 days ago, etc.
-     */
     fun getStartOfDayMillis(offsetDays: Int = 0): Long {
         return Calendar.getInstance().apply {
             if (offsetDays > 0) {
@@ -44,9 +32,6 @@ object ScreenTimeCalculator {
         }.timeInMillis
     }
 
-    /**
-     * Get end of day (23:59:59.999) in milliseconds for a given offset day.
-     */
     fun getEndOfDayMillis(offsetDays: Int = 0): Long {
         return Calendar.getInstance().apply {
             if (offsetDays > 0) {
@@ -61,7 +46,7 @@ object ScreenTimeCalculator {
 
     /**
      * Calculate true screen-on interactive time for today (from 00:00:00.000 to now).
-     * Guaranteed to never exceed elapsed wall-clock time since midnight.
+     * Never exceeds elapsed wall-clock time since midnight.
      */
     fun getTodayScreenTime(context: Context): Long {
         val startOfDay = getStartOfDayMillis(0)
@@ -70,15 +55,18 @@ object ScreenTimeCalculator {
     }
 
     /**
-     * Calculate screen-on time for a specific time range using SCREEN_INTERACTIVE / SCREEN_NON_INTERACTIVE events.
+     * Calculate screen-on time for [startMillis, endMillis], clamped to current wall-clock time.
      */
     fun getScreenTimeInRange(context: Context, startMillis: Long, endMillis: Long): Long {
+        val safeEnd = minOf(endMillis, System.currentTimeMillis())
+        if (safeEnd <= startMillis) return 0L
+
         val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return 0L
 
         val events = try {
-            usageStatsManager.queryEvents(startMillis, endMillis)
-        } catch (e: Exception) {
+            usageStatsManager.queryEvents(startMillis, safeEnd)
+        } catch (_: Exception) {
             null
         } ?: return 0L
 
@@ -90,58 +78,61 @@ object ScreenTimeCalculator {
         val event = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val ts = event.timeStamp
+            if (ts < startMillis || ts > safeEnd) continue
 
             when (event.eventType) {
                 UsageEvents.Event.SCREEN_INTERACTIVE -> {
                     hasInteractiveEvents = true
-                    lastInteractiveTimestamp = event.timeStamp
-                    isScreenOn = true
+                    if (!isScreenOn) {
+                        lastInteractiveTimestamp = ts
+                        isScreenOn = true
+                    }
                 }
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
                     hasInteractiveEvents = true
                     if (isScreenOn && lastInteractiveTimestamp > 0L) {
-                        totalScreenOnTimeMs += (event.timeStamp - lastInteractiveTimestamp).coerceAtLeast(0L)
+                        totalScreenOnTimeMs += (ts - lastInteractiveTimestamp).coerceAtLeast(0L)
                         isScreenOn = false
                     }
                 }
             }
         }
 
-        // If the screen is currently on right now
         if (isScreenOn && lastInteractiveTimestamp > 0L) {
-            totalScreenOnTimeMs += (endMillis - lastInteractiveTimestamp).coerceAtLeast(0L)
+            totalScreenOnTimeMs += (safeEnd - lastInteractiveTimestamp).coerceAtLeast(0L)
         }
 
-        // Hard upper bound safety check: Screen time cannot exceed elapsed time between start and end
-        val maxPossibleDuration = (endMillis - startMillis).coerceAtLeast(0L)
-        val calculated = minOf(totalScreenOnTimeMs, maxPossibleDuration)
+        val maxPossibleDuration = (safeEnd - startMillis).coerceAtLeast(0L)
+        val calculated = totalScreenOnTimeMs.coerceIn(0L, maxPossibleDuration)
 
-        // Fallback: If device OEM does not support SCREEN_INTERACTIVE events in UsageStats,
-        // use distinct foreground activity intervals clamped to the window
         if (!hasInteractiveEvents || calculated == 0L) {
-            return getFallbackForegroundScreenTime(context, startMillis, endMillis)
+            return getFallbackForegroundScreenTime(context, startMillis, safeEnd)
         }
 
         return calculated
     }
 
     /**
-     * Fallback calculating non-overlapping foreground time intervals across all apps.
+     * Fallback computing merged non-overlapping foreground duration across trackable,
+     * non-ignored apps so split-screen or background packages never inflate total time.
      */
-    private fun getFallbackForegroundScreenTime(context: Context, startMillis: Long, endMillis: Long): Long {
+    private fun getFallbackForegroundScreenTime(
+        context: Context,
+        startMillis: Long,
+        endMillis: Long,
+    ): Long {
         return try {
-            val usageStatsHelper = UsageStatsHelper(context)
-            val stats = usageStatsHelper.getForegroundStatsByTimestamps(startMillis, endMillis)
-            val maxPossible = (endMillis - startMillis).coerceAtLeast(0L)
-            val totalForeground = stats.sumOf { it.totalTime }
-            minOf(totalForeground, maxPossible)
-        } catch (e: Exception) {
+            val helper = UsageStatsHelper(context)
+            val excluded = UsageStatsHelper.getExcludedPackages(context)
+            helper.getMergedForegroundDurationMs(startMillis, endMillis, excluded)
+        } catch (_: Exception) {
             0L
         }
     }
 
     /**
-     * Get real screen time statistics for the past 7 days (including today).
+     * Returns real screen time statistics for the past 7 days (oldest first, today last).
      */
     fun getWeeklyScreenTime(context: Context): List<ScreenTimeDay> {
         val result = mutableListOf<ScreenTimeDay>()
@@ -151,10 +142,8 @@ object ScreenTimeCalculator {
         for (offset in 6 downTo 0) {
             val startOfDay = getStartOfDayMillis(offset)
             val endOfDay = if (offset == 0) now else getEndOfDayMillis(offset)
-
             val screenTimeMs = getScreenTimeInRange(context, startOfDay, endOfDay)
             val minutes = (screenTimeMs / 60_000L).toInt()
-
             val dayLabel = dayFormat.format(Date(startOfDay))
             result.add(ScreenTimeDay(dayOfWeek = dayLabel, minutes = minutes))
         }

@@ -102,10 +102,16 @@ fun NotificationsInboxScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
                             text = "Notification Center",
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (unreadCount > 0) {
                             Spacer(modifier = Modifier.width(8.dp))
@@ -115,6 +121,8 @@ fun NotificationsInboxScreen(
                             ) {
                                 Text(
                                     text = "$unreadCount new",
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -308,7 +316,12 @@ private fun InboxCrossConnectBanner(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Smart Reminders", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = "Reminders",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 OutlinedButton(
@@ -325,7 +338,12 @@ private fun InboxCrossConnectBanner(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Live Snapshot", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = "Live Report",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (totalCount > 0) {

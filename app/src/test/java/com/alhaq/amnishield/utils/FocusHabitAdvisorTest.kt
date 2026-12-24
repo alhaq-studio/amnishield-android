@@ -74,9 +74,9 @@ class FocusHabitAdvisorTest {
         )
         val snapshot = HabitSnapshot(
             apps = listOf(
-                AppHabitSignal("com.social.heavy", "HeavySocial", todayMinutes = 100, launchesToday = 30),
-                AppHabitSignal("com.video.binge", "VideoApp", todayMinutes = 60, launchesToday = 10),
-                AppHabitSignal("com.game.casual", "CasualGame", todayMinutes = 50, launchesToday = 12)
+                AppHabitSignal("com.social.heavy", "HeavySocial", todayMinutes = 100, launchesToday = 30, category = AppDistractionCategory.SOCIAL),
+                AppHabitSignal("com.video.binge", "VideoApp", todayMinutes = 60, launchesToday = 10, category = AppDistractionCategory.VIDEO),
+                AppHabitSignal("com.game.casual", "CasualGame", todayMinutes = 50, launchesToday = 12, category = AppDistractionCategory.GAME)
             ),
             reelsWatchedToday = 30,
             reelsWatchMinutesToday = 18,
@@ -95,7 +95,7 @@ class FocusHabitAdvisorTest {
     @Test
     fun analyze_enforcesExactThresholdBoundaries_andSkipsActiveShortformAndIncludesPausedDomain() {
         val belowThresholds = HabitSnapshot(
-            apps = listOf(AppHabitSignal("com.boundary.app", "Boundary", todayMinutes = 44, launchesToday = 14)),
+            apps = listOf(AppHabitSignal("com.boundary.app", "Boundary", todayMinutes = 34, launchesToday = 11, category = AppDistractionCategory.SOCIAL)),
             reelsWatchedToday = 19,
             reelsWatchMinutesToday = 14,
             topWebDomain = "below.example.com",
@@ -105,7 +105,7 @@ class FocusHabitAdvisorTest {
         assertTrue(FocusHabitAdvisor.analyze(belowThresholds, maxRecommendations = 4).isEmpty())
 
         val atThresholdsWithPausedDomain = HabitSnapshot(
-            apps = listOf(AppHabitSignal("com.boundary.app", "Boundary", todayMinutes = 45, launchesToday = 15)),
+            apps = listOf(AppHabitSignal("com.boundary.app", "Boundary", todayMinutes = 35, launchesToday = 12, category = AppDistractionCategory.SOCIAL)),
             reelsWatchedToday = 0,
             reelsWatchMinutesToday = 15,
             topWebDomain = "paused.example.com",

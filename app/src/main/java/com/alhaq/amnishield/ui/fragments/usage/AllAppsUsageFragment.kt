@@ -224,13 +224,13 @@ class AllAppsUsageFragment : Fragment() {
     private fun refreshExcludedPackages() {
         val ctx = context ?: return
         excludedPackages.clear()
-        AccessibilityUtils.getDefaultLauncherPackageName(ctx.packageManager)?.let(excludedPackages::add)
-        excludedPackages.addAll(savedPreferencesLoader.loadIgnoredAppUsageTracker())
+        excludedPackages.addAll(UsageStatsHelper.getExcludedPackages(ctx, savedPreferencesLoader))
     }
 
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch(Dispatchers.IO) {
+            refreshExcludedPackages()
             setUsageStats(toLocalDate(activeTimestampMillis))
             findDataAvailabilityRange()
         }
@@ -263,9 +263,11 @@ class AllAppsUsageFragment : Fragment() {
 
     private suspend fun setUsageStats(date: LocalDate = LocalDate.now()) {
         val ctx = context ?: return
+        refreshExcludedPackages()
         val helper = UsageStatsHelper(ctx)
         val filtered = helper.getForegroundStatsByDay(date).filter { stat ->
-            stat.totalTime >= MIN_VISIBLE_USAGE_MS && stat.packageName !in excludedPackages
+            stat.totalTime >= MIN_VISIBLE_USAGE_MS &&
+                UsageStatsHelper.isTrackableApp(ctx, stat.packageName, excludedPackages)
         }
 
         withContext(Dispatchers.Main) {
@@ -345,8 +347,26 @@ class AllAppsUsageFragment : Fragment() {
         }
     }
 
-    private fun calculateTotalScreenTimeInHours(stats: List<Stat>): Long =
-        stats.sumOf { it.totalTime }.coerceAtMost(MAX_DAILY_USAGE_MS)
+    private fun calculateTotalScreenTimeInHours(stats: List<Stat>): Long {
+        val ctx = context ?: return stats.sumOf { it.totalTime }.coerceAtMost(MAX_DAILY_USAGE_MS)
+        val selectedDate = toLocalDate(activeTimestampMillis)
+        val zone = ZoneId.systemDefault()
+        val dayStart = selectedDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = minOf(
+            selectedDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            System.currentTimeMillis()
+        )
+        val maxWindow = (dayEnd - dayStart).coerceAtLeast(0L)
+        val mergedMs = stats
+            .flatMap { stat -> stat.sessions.map { s -> s.startTime.toInstant().toEpochMilli() to (s.startTime.toInstant().toEpochMilli() + s.durationMillis) } }
+            .let { UsageStatsHelper.mergeIntervals(it) }
+            .sumOf { (s, e) -> (e - s).coerceAtLeast(0L) }
+        return if (mergedMs > 0L) {
+            mergedMs.coerceAtMost(maxWindow)
+        } else {
+            stats.sumOf { it.totalTime }.coerceAtMost(maxWindow)
+        }
+    }
 
     private fun updateRecommendations(
         statsList: List<Stat>,
@@ -354,16 +374,37 @@ class AllAppsUsageFragment : Fragment() {
         selectedItem: String? = null
     ) {
         if (!isWebMode) {
-            val sorted = statsList.sortedByDescending { it.totalTime }
+            val ctx = context
+            val distractingOnly = if (ctx != null) {
+                statsList.filter { stat ->
+                    val cat = com.alhaq.amnishield.utils.FocusHabitAdvisor.classifyApp(
+                        ctx,
+                        stat.packageName,
+                        excludedPackages
+                    )
+                    cat != com.alhaq.amnishield.utils.AppDistractionCategory.EXEMPT
+                }.sortedWith(
+                    compareBy<Stat> { stat ->
+                        val cat = com.alhaq.amnishield.utils.FocusHabitAdvisor.classifyApp(
+                            ctx,
+                            stat.packageName,
+                            excludedPackages
+                        )
+                        if (cat == com.alhaq.amnishield.utils.AppDistractionCategory.OTHER) 1 else 0
+                    }.thenByDescending { it.totalTime }
+                )
+            } else {
+                statsList.sortedByDescending { it.totalTime }
+            }
             val topApps = if (selectedItem != null && selectedItem != "other_apps") {
-                val selectedStat = statsList.find { it.packageName == selectedItem }
+                val selectedStat = distractingOnly.find { it.packageName == selectedItem }
                 if (selectedStat != null) {
-                    listOf(selectedStat) + sorted.filter { it.packageName != selectedItem }.take(2)
+                    listOf(selectedStat) + distractingOnly.filter { it.packageName != selectedItem }.take(2)
                 } else {
-                    sorted.take(3)
+                    distractingOnly.take(3)
                 }
             } else {
-                sorted.take(3)
+                distractingOnly.take(3)
             }
 
             binding.recommendationTitle.text = "Recommended apps to control"

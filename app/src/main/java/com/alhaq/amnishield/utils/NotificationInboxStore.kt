@@ -79,47 +79,29 @@ object NotificationInboxStore {
         var screenTimeMinutes = 0
         var topAppsSummary = ""
         try {
-            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            if (usm != null) {
-                val cal = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-                val startOfDay = cal.timeInMillis
-                val now = System.currentTimeMillis()
-                val rawStats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startOfDay, now)
-                if (!rawStats.isNullOrEmpty()) {
-                    val pm = context.packageManager
-                    val mergedByPkg = mutableMapOf<String, Long>()
-                    for (stat in rawStats) {
-                        if (stat.totalTimeInForeground > 0 && stat.packageName != context.packageName) {
-                            mergedByPkg[stat.packageName] =
-                                (mergedByPkg[stat.packageName] ?: 0L) + stat.totalTimeInForeground
-                        }
-                    }
-                    val totalMs = mergedByPkg.values.sum()
-                    screenTimeMinutes = (totalMs / 60_000L).toInt().coerceAtLeast(0)
+            val loader = SavedPreferencesLoader(context)
+            val excluded = UsageStatsHelper.getExcludedPackages(context, loader)
+            val totalMs = ScreenTimeCalculator.getTodayScreenTime(context)
+            screenTimeMinutes = (totalMs / 60_000L).toInt().coerceAtLeast(0)
 
-                    val top3 = mergedByPkg.entries
-                        .sortedByDescending { it.value }
-                        .take(3)
-                        .mapNotNull { entry ->
-                            val mins = (entry.value / 60_000L).toInt()
-                            if (mins <= 0) return@mapNotNull null
-                            val label = try {
-                                val appInfo = pm.getApplicationInfo(entry.key, 0)
-                                pm.getApplicationLabel(appInfo).toString()
-                            } catch (_: Exception) {
-                                entry.key.substringAfterLast('.')
-                            }
-                            "$label (${formatMinutesShort(mins)})"
-                        }
-                    if (top3.isNotEmpty()) {
-                        topAppsSummary = top3.joinToString(" • ")
-                    }
+            val helper = UsageStatsHelper(context)
+            val startOfDay = ScreenTimeCalculator.getStartOfDayMillis(0)
+            val now = System.currentTimeMillis()
+            val pm = context.packageManager
+            val top3 = helper.getForegroundStatsByTimestamps(startOfDay, now)
+                .filter { UsageStatsHelper.isTrackableApp(context, it.packageName, excluded) }
+                .take(3)
+                .mapNotNull { stat ->
+                    val mins = (stat.totalTime / 60_000L).toInt()
+                    if (mins <= 0) return@mapNotNull null
+                    val label = runCatching {
+                        val appInfo = pm.getApplicationInfo(stat.packageName, 0)
+                        pm.getApplicationLabel(appInfo).toString()
+                    }.getOrElse { stat.packageName.substringAfterLast('.') }
+                    "$label (${formatMinutesShort(mins)})"
                 }
+            if (top3.isNotEmpty()) {
+                topAppsSummary = top3.joinToString(" • ")
             }
         } catch (_: Exception) {
             // UsageStats permission may not be granted yet

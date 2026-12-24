@@ -941,12 +941,12 @@ fun InteractiveOverviewCard(
     modifier: Modifier = Modifier
 ) {
     var selectedRange by remember { mutableStateOf(OverviewTimeRange.TODAY) }
-    var selectedDayIndex by remember { mutableIntStateOf(weeklyStats.lastIndex.coerceAtLeast(0)) }
+    var selectedDayIndex by remember { mutableIntStateOf(-1) }
 
-    // Keep selectedDayIndex in bounds if weeklyStats size changes
-    LaunchedEffect(weeklyStats) {
-        if (selectedDayIndex !in weeklyStats.indices) {
-            selectedDayIndex = weeklyStats.lastIndex.coerceAtLeast(0)
+    // Default to today (last bar) whenever weeklyStats loads or shrinks out of bounds
+    LaunchedEffect(weeklyStats.size) {
+        if (weeklyStats.isNotEmpty() && selectedDayIndex !in weeklyStats.indices) {
+            selectedDayIndex = weeklyStats.lastIndex
         }
     }
 
@@ -991,6 +991,7 @@ fun InteractiveOverviewCard(
 
                 // Main Metric Display
                 val isInspectingHistoricalDay = selectedRange == OverviewTimeRange.TODAY &&
+                        selectedDayIndex >= 0 &&
                         selectedDayIndex != weeklyStats.lastIndex &&
                         selectedDayIndex in weeklyStats.indices
 

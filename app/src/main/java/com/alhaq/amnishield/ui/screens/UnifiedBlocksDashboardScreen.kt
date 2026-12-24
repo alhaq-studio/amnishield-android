@@ -323,7 +323,7 @@ fun UnifiedBlocksDashboardScreen(
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             if (primaryTab == BlocksPrimaryTab.CUSTOM_RULES) {
@@ -349,7 +349,7 @@ fun UnifiedBlocksDashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 100.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Top Material 3 Segmented Sub-Tab Shell: Custom Rules | Always-On Shields

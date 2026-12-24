@@ -211,7 +211,11 @@ fun SettingsScreen(
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        contentWindowInsets = if (showTopAppBar) {
+            ScaffoldDefaults.contentWindowInsets
+        } else {
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        },
         topBar = {
             if (showTopAppBar) {
                 TopAppBar(
@@ -236,7 +240,6 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .testTag("settings_lazy_column")
                 .padding(paddingValues)
-                .then(if (!showTopAppBar) Modifier.statusBarsPadding() else Modifier)
                 .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
             contentPadding = PaddingValues(top = 16.dp, bottom = 40.dp)
@@ -245,7 +248,7 @@ fun SettingsScreen(
                 item {
                     Text(
                         text = "Settings",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )

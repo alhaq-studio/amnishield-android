@@ -124,7 +124,7 @@ fun StatsAdaptiveScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
     ) {
         Row(
             modifier = Modifier
@@ -331,30 +331,16 @@ private fun loadRealStatsSnapshot(
 
     val usageStatsHelper = UsageStatsHelper(context)
     val statsList = usageStatsHelper.getForegroundStatsByTimestamps(startTime, endTime)
-    val launcherIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
-    val launcherPackages = context.packageManager.queryIntentActivities(launcherIntent, 0)
-        .map { it.activityInfo.packageName }
-        .toSet()
+    val excludedPackages = UsageStatsHelper.getExcludedPackages(context, loader)
+    val ignoredByUser = loader.loadIgnoredAppUsageTracker()
 
-    val systemPackages = setOf(
-        "android",
-        "com.android.systemui",
-        "com.android.settings",
-        "com.google.android.gms",
-        "com.google.android.inputmethod.latin",
-        "com.sec.android.inputmethod",
-        context.packageName
-    )
-
-    val resolvedApps = statsList
+    val trackableStats = statsList
         .filter { stat ->
-            val pkg = stat.packageName
-            !systemPackages.contains(pkg) &&
-                !launcherPackages.contains(pkg) &&
-                pkg.isNotBlank() &&
-                context.packageManager.getLaunchIntentForPackage(pkg) != null
+            UsageStatsHelper.isTrackableApp(context, stat.packageName, excludedPackages)
         }
         .sortedByDescending { it.totalTime }
+
+    val resolvedApps = trackableStats
         .take(5)
         .map { appStat ->
             val appName = runCatching {
@@ -411,14 +397,7 @@ private fun loadRealStatsSnapshot(
     val advisorRecommendations = if (loader.isSmartRecommendationsEnabled()) {
         val advisorPrefs = context.getSharedPreferences("focus_advisor_prefs", Context.MODE_PRIVATE)
         val dismissedIds = advisorPrefs.getStringSet("dismissed_ids", emptySet()).orEmpty()
-        val habitSignals = statsList
-            .filter { stat ->
-                val pkg = stat.packageName
-                !systemPackages.contains(pkg) &&
-                    !launcherPackages.contains(pkg) &&
-                    pkg.isNotBlank() &&
-                    context.packageManager.getLaunchIntentForPackage(pkg) != null
-            }
+        val habitSignals = trackableStats
             .map { appStat ->
                 val appName = runCatching {
                     val appInfo = context.packageManager.getApplicationInfo(appStat.packageName, 0)
@@ -428,7 +407,8 @@ private fun loadRealStatsSnapshot(
                     packageName = appStat.packageName,
                     appName = appName,
                     todayMinutes = (appStat.totalTime / 60_000L).toInt(),
-                    launchesToday = appStat.sessions.size
+                    launchesToday = appStat.sessions.size,
+                    category = FocusHabitAdvisor.classifyApp(context, appStat.packageName, excludedPackages)
                 )
             }
         val topDomainMins = ((topDomainEntry?.value ?: 0L) / 60_000L).toInt()
@@ -440,7 +420,8 @@ private fun loadRealStatsSnapshot(
                 topWebDomain = topDomain,
                 topWebDomainMinutes = topDomainMins,
                 existingRules = loader.loadUnifiedBlockRules(),
-                dismissedIds = dismissedIds
+                dismissedIds = dismissedIds,
+                ignoredPackages = ignoredByUser + excludedPackages
             )
         )
     } else {
