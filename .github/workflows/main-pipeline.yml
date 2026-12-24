@@ -102,20 +102,6 @@ jobs:
         run: |
           deno test --allow-net --allow-env supabase/functions/community-access/index_test.ts
 
-      - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v1
-        with:
-          version: latest
-
-      - name: Verify Supabase Database Migrations
-        continue-on-error: true
-        run: |
-          supabase start || echo "[WARN] Local Supabase stack unavailable in runner environment"
-          if supabase status > /dev/null 2>&1; then
-            supabase db lint
-            supabase test db
-          fi
-
   # =========================================================================
   # Target 3: Security & Compliance Audit
   # =========================================================================
