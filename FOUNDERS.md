@@ -2,6 +2,8 @@
 
 Welcome to the official record of **AmniShield Founding Supporters**.
 
+**Last Updated: 2026-12-18**
+
 ---
 
 ## 1. Our Mission and Journey
@@ -11,7 +13,7 @@ AmniShield was created with a clear, singular purpose: **to provide individuals 
 In an era where attention is monetized and digital distractions are intentionally engineered to bypass human willpower, AmniShield serves as an impenetrable shield:
 - **Zero Telemetry**: All accessibility inspection, blocking engines, and usage stats run 100% locally on your device.
 - **Offline Cryptographic Licensing**: Features and passes are validated using NIST P-256 ECDSA public-key cryptography without tracking user accounts or querying remote licensing servers.
-- **Deep System Hardening**: Triple-PIN security architecture, anti-uninstall protection, and tamper detection prevent impulsive self-sabotage.
+- **Deep System Hardening**: Decoupled multi-layer PIN protection (Global Anti-Bypass PIN, App Lock, and Anti-Uninstall), device-admin tamper protection, and anti-uninstall enforcement prevent impulsive self-sabotage.
 - **Free and Open-Source Core**: Core blocking capabilities remain accessible to everyone, supported by our early founding community.
 
 ---
@@ -19,7 +21,7 @@ In an era where attention is monetized and digital distractions are intentionall
 ## 2. The Founder Pass & Early Adopter Program
 
 To express gratitude to those who believed in AmniShield during our initial pre-registration and launch phase:
-- **3-Month Full Security Suite**: Unconditional access to Triple-PIN barriers, device-admin tamper protection, and anti-uninstall enforcement.
+- **3-Month Full Security Suite**: Unconditional access to multi-layer PIN barriers, device-admin tamper protection, and anti-uninstall enforcement.
 - **Founder Obsidian Gold Theme**: An exclusive high-contrast dark theme with warm gold accents.
 - **Founder Badge**: A permanent verified emblem displayed on the supporter's profile.
 - **Permanent Hall of Fame**: Optional, public recognition of supporter handles on this registry and in the app's Journey wall.
@@ -33,7 +35,7 @@ The following early adopters supported the AmniShield initiative during pre-regi
 | Supporter # | Handle / Pseudonym | Milestone Tier | Joined Date |
 | :--- | :--- | :--- | :--- |
 | #001 | Al-Haq Team | Core Founder | 2026-08-01 |
-| #002 | Habibur Rahman | Lead System Architect | 2026-08-10 |
+| #002 | Habibur Rahman | Core Architect | 2026-08-10 |
 
 ---
 

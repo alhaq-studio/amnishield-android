@@ -1,7 +1,6 @@
 package com.alhaq.amnishield.trackers
 
 import android.accessibilityservice.AccessibilityService
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -40,6 +39,10 @@ class BrowserSessionTracker(
     @Volatile
     private var activeDomain: String? = null
 
+    private val flushLock = Any()
+    private var pendingDomain: String? = null
+    private var pendingUsageMs: Long = 0L
+
     private val handler = Handler(Looper.getMainLooper())
     private val pollingRunnable = object : Runnable {
         override fun run() {
@@ -61,6 +64,7 @@ class BrowserSessionTracker(
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenOn = false
                     handler.removeCallbacks(pollingRunnable)
+                    flushPendingUsage()
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     isScreenOn = true
@@ -98,10 +102,11 @@ class BrowserSessionTracker(
         activeBrowserPackage = null
         activeDomain = null
         handler.removeCallbacks(pollingRunnable)
-        ioScope.coroutineContext.cancelChildren()
+        flushPendingUsage()
         try {
             service.unregisterReceiver(screenReceiver)
         } catch (_: Exception) {}
+        ioScope.coroutineContext.cancelChildren()
     }
 
     /**
@@ -126,9 +131,8 @@ class BrowserSessionTracker(
                 val previousDomain = activeDomain
                 activeDomain = domain
                 if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && domain != previousDomain) {
-                    ioScope.launch {
-                        savedPreferencesLoader.recordWebsiteUsage(domain, 1000L)
-                    }
+                    flushPendingUsage()
+                    accumulateUsage(domain, 1000L)
                 }
             }
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -140,6 +144,7 @@ class BrowserSessionTracker(
             if (!isTransientSystemWindow) {
                 activeBrowserPackage = null
                 activeDomain = null
+                flushPendingUsage()
             }
         }
     }
@@ -150,8 +155,50 @@ class BrowserSessionTracker(
         if (!WebsiteBlockerDetector.BROWSER_URL_BAR_IDS.containsKey(pkg)) return
         val domain = activeDomain ?: return
 
-        ioScope.launch {
-            savedPreferencesLoader.recordWebsiteUsage(domain, 2000L)
+        accumulateUsage(domain, 2000L)
+    }
+
+    private fun accumulateUsage(domain: String, deltaMs: Long) {
+        val pendingFlushes = ArrayList<Pair<String, Long>>(2)
+        synchronized(flushLock) {
+            val prevDomain = pendingDomain
+            if (prevDomain != null && prevDomain != domain && pendingUsageMs > 0L) {
+                pendingFlushes.add(prevDomain to pendingUsageMs)
+                pendingUsageMs = 0L
+            }
+            pendingDomain = domain
+            pendingUsageMs += deltaMs
+            if (pendingUsageMs >= FLUSH_THRESHOLD_MS) {
+                pendingFlushes.add(domain to pendingUsageMs)
+                pendingUsageMs = 0L
+            }
         }
+        if (pendingFlushes.isNotEmpty()) {
+            ioScope.launch {
+                for ((target, ms) in pendingFlushes) {
+                    savedPreferencesLoader.recordWebsiteUsage(target, ms)
+                }
+            }
+        }
+    }
+
+    fun flushPendingUsage() {
+        val domainToFlush: String?
+        val msToFlush: Long
+        synchronized(flushLock) {
+            domainToFlush = pendingDomain
+            msToFlush = pendingUsageMs
+            pendingDomain = null
+            pendingUsageMs = 0L
+        }
+        if (domainToFlush != null && msToFlush > 0L) {
+            ioScope.launch {
+                savedPreferencesLoader.recordWebsiteUsage(domainToFlush, msToFlush)
+            }
+        }
+    }
+
+    companion object {
+        private const val FLUSH_THRESHOLD_MS = 15_000L
     }
 }

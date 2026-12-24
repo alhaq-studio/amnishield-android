@@ -31,6 +31,7 @@ import com.alhaq.amnishield.security.AuthType
 import com.alhaq.amnishield.ui.activity.SelectAppsActivity
 import com.alhaq.amnishield.ui.components.PasswordPromptDialog
 import com.alhaq.amnishield.ui.components.RuleSecurityLevelSection
+import com.alhaq.amnishield.ui.screens.focus.FocusWebsitesSelectorCard
 import com.alhaq.amnishield.ui.state.AmniShieldState
 import com.alhaq.amnishield.ui.state.ScheduleRule
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
@@ -44,7 +45,8 @@ fun CreateFocusModeRuleScreen(
     onBack: () -> Unit,
     editingRule: ScheduleRule? = null,
     onDeleteRule: ((String) -> Unit)? = null,
-    onNavigateToPremium: () -> Unit = {}
+    onNavigateToPremium: () -> Unit = {},
+    onOpenFocusConfig: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val authResolver = remember { AuthResolver(context) }
@@ -73,6 +75,17 @@ fun CreateFocusModeRuleScreen(
             } else {
                 val loader = SavedPreferencesLoader(context)
                 addAll(loader.getFocusModeSelectedApps())
+            }
+        }
+    }
+
+    val selectedWebsites = remember(editingRule) {
+        mutableStateListOf<String>().apply {
+            if (editingRule != null) {
+                addAll(editingRule.selectedWebsites)
+            } else {
+                val loader = SavedPreferencesLoader(context)
+                addAll(loader.getFocusModeSelectedWebsites())
             }
         }
     }
@@ -124,11 +137,15 @@ fun CreateFocusModeRuleScreen(
 
     val saveEnabled = ruleName.isNotBlank() && scheduleDays.isNotEmpty()
 
-    val openFocusModeConfig = {
-        val intent = Intent(context, com.alhaq.amnishield.ui.activity.FragmentActivity::class.java).apply {
-            putExtra("feature_type", "focus_mode")
+    val openFocusModeConfig: () -> Unit = {
+        if (onOpenFocusConfig != null) {
+            onOpenFocusConfig()
+        } else {
+            val intent = Intent(context, com.alhaq.amnishield.ui.activity.FragmentActivity::class.java).apply {
+                putExtra("feature_type", "focus_mode_config")
+            }
+            context.startActivity(intent)
         }
-        context.startActivity(intent)
     }
 
     Scaffold(
@@ -186,6 +203,7 @@ fun CreateFocusModeRuleScreen(
                             days = scheduleDays.toList(),
                             targetBlockerType = "Focus Mode",
                             selectedApps = selectedApps.toList(),
+                            selectedWebsites = selectedWebsites.toList(),
                             selectedBlockers = listOf("Focus Mode"),
                             isScheduleEnabled = true,
                             isActive = editingRule?.isActive ?: true,
@@ -204,10 +222,12 @@ fun CreateFocusModeRuleScreen(
                                     isTurnedOn = currentData.isTurnedOn,
                                     endTime = currentData.endTime,
                                     modeType = selectedMode,
-                                    selectedApps = HashSet(selectedApps)
+                                    selectedApps = HashSet(selectedApps),
+                                    selectedWebsites = HashSet(selectedWebsites)
                                 )
                             )
                             loader.saveFocusModeSelectedApps(selectedApps.toList())
+                            loader.saveFocusModeSelectedWebsites(selectedWebsites.toList())
                             onSaveRule(newRule)
                         }
 
@@ -504,6 +524,14 @@ fun CreateFocusModeRuleScreen(
                 }
             }
 
+            // Target Websites Selector Card
+            FocusWebsitesSelectorCard(
+                focusModeType = if (focusModeType == 1) Constants.FOCUS_MODE_BLOCK_ALL_EX_SELECTED else Constants.FOCUS_MODE_BLOCK_SELECTED,
+                websites = selectedWebsites,
+                onAddWebsite = { domain -> selectedWebsites.add(domain) },
+                onRemoveWebsite = { domain -> selectedWebsites.remove(domain) }
+            )
+
             // Security Level & Protection Section
             RuleSecurityLevelSection(
                 authType = authType,
@@ -544,6 +572,7 @@ fun CreateFocusModeRuleScreen(
                     days = scheduleDays.toList(),
                     targetBlockerType = "Focus Mode",
                     selectedApps = selectedApps.toList(),
+                    selectedWebsites = selectedWebsites.toList(),
                     selectedBlockers = listOf("Focus Mode"),
                     isScheduleEnabled = true,
                     isActive = editingRule.isActive,
@@ -560,10 +589,12 @@ fun CreateFocusModeRuleScreen(
                         isTurnedOn = currentData.isTurnedOn,
                         endTime = currentData.endTime,
                         modeType = selectedMode,
-                        selectedApps = HashSet(selectedApps)
+                        selectedApps = HashSet(selectedApps),
+                        selectedWebsites = HashSet(selectedWebsites)
                     )
                 )
                 loader.saveFocusModeSelectedApps(selectedApps.toList())
+                loader.saveFocusModeSelectedWebsites(selectedWebsites.toList())
                 onSaveRule(updatedRule)
             }
         )

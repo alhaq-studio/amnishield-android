@@ -3,13 +3,11 @@ package com.alhaq.amnishield
 import com.alhaq.amnishield.data.sync.SupabaseRest
 import com.alhaq.amnishield.premium.LicensePayload
 import com.alhaq.amnishield.premium.LicenseValidator
+import com.alhaq.amnishield.testing.TestEcdsaKeys
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import org.junit.Assert.*
 import org.junit.Test
-import java.security.KeyFactory
-import java.security.Signature
-import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
 
 /**
@@ -17,24 +15,9 @@ import java.util.Base64
  */
 class OtpSignInAndActivationTest {
 
-    private val privateKeyBase64 = "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCADPX9tuEQ27m1lup+nj/tar6XV7sqbp3IHCWE/7Yh1qQ=="
-
     private fun generateValidEcdsaLicense(email: String, type: String = "lifetime", expires: Long = System.currentTimeMillis() + 1000L * 60 * 60 * 24 * 365): String {
         val payload = LicensePayload(email, type, expires, version = 1)
-        val payloadJson = Gson().toJson(payload)
-        val payloadBase64 = Base64.getEncoder().encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
-
-        val sig = Signature.getInstance("SHA256withECDSA")
-        val privateKeyBytes = Base64.getDecoder().decode(privateKeyBase64)
-        val keySpec = PKCS8EncodedKeySpec(privateKeyBytes)
-        val keyFactory = KeyFactory.getInstance("EC")
-        val privateKey = keyFactory.generatePrivate(keySpec)
-
-        sig.initSign(privateKey)
-        sig.update(Base64.getDecoder().decode(payloadBase64))
-        val signatureBase64 = Base64.getEncoder().encodeToString(sig.sign())
-
-        return "$payloadBase64.$signatureBase64"
+        return TestEcdsaKeys.signLicensePayload(payload)
     }
 
     @Test
@@ -74,7 +57,7 @@ class OtpSignInAndActivationTest {
         assertEquals(validLicense, profile.licenseKey)
 
         // Verify that the extracted license key validates successfully via offline ECDSA validator
-        val validatedPayload = LicenseValidator.verifyLicense(profile.licenseKey!!)
+        val validatedPayload = LicenseValidator.verifyLicense(profile.licenseKey!!, TestEcdsaKeys.keyring)
         assertNotNull("Offline ECDSA validator must accept genuine signed license from profile", validatedPayload)
         assertEquals(email, validatedPayload?.email)
         assertEquals("lifetime", validatedPayload?.type)

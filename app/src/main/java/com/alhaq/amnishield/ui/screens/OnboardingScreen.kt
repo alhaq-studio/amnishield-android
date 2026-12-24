@@ -112,6 +112,7 @@ fun OnboardingFlowHost(
             ThemeUtils.THEME_FOUNDER, "founder_obsidian" -> AppTheme.FOUNDER_OBSIDIAN
             ThemeUtils.THEME_SUNSET -> AppTheme.SUNSET_GLOW
             ThemeUtils.THEME_EMERALD -> AppTheme.EMERALD_CALM
+            ThemeUtils.THEME_EMERALD_DARK -> AppTheme.EMERALD_DARK
             ThemeUtils.THEME_PURPLE, "cosmic" -> AppTheme.COSMIC_NIGHT
             else -> AppTheme.SYSTEM_DEFAULT
         }
@@ -402,7 +403,11 @@ fun OnboardingFlowHost(
                         syncStatusText = "Saved locally"
                         currentStep = 5
                     },
-                    onStep5Continue = { currentStep = 6 },
+                    onStep5Continue = {
+                        if (isAccessibilityGranted) {
+                            currentStep = 6
+                        }
+                    },
                     onStep6Launch = ::completeOnboardingAndLaunch
                 )
             }
@@ -834,6 +839,7 @@ private fun OnboardingBottomActionBar(
                     5 -> {
                         Button(
                             onClick = onStep5Continue,
+                            enabled = isAccessibilityGranted,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -844,7 +850,7 @@ private fun OnboardingBottomActionBar(
                                 text = if (isAccessibilityGranted) {
                                     "Continue & Shield Focus"
                                 } else {
-                                    "Skip for now (Protection Off)"
+                                    "Enable Accessibility to Continue"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold

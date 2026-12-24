@@ -1631,7 +1631,14 @@ fun ProfileScreen(
                 }
                 openUrl(context, manageUrl)
             },
-            onOpenDeletionPortal = { openUrl(context, Constants.DATA_DELETION_URL) },
+            onOpenDeletionPortal = {
+                runWithGlobalAntiBypass(
+                    actionTitle = "Verify Before Opening Deletion Portal",
+                    actionSubtitle = "Verify your Global Anti-Bypass Protection before opening the account deletion portal."
+                ) {
+                    openUrl(context, Constants.DATA_DELETION_URL)
+                }
+            },
             onConfirmDelete = {
                 showDeleteAccountDialog = false
                 runWithGlobalAntiBypass(
@@ -2074,16 +2081,16 @@ private fun DailyScreenTimeGoalSection(
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
-                                MaterialTheme.colorScheme.surface
+                                MaterialTheme.colorScheme.surfaceContainerHigh
                             },
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
+                            border = if (isSelected) {
+                                BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 40.dp)

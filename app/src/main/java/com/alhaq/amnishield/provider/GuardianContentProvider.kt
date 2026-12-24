@@ -18,7 +18,7 @@ import com.alhaq.amnishield.contract.GuardianContract
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.utils.BlockingStatsManager
 import com.alhaq.amnishield.utils.GuardianStatsEngine
-import com.alhaq.amnishield.utils.NotificationTimerManager
+import com.alhaq.amnishield.utils.FocusTimerNotificationController
 import com.alhaq.amnishield.utils.ReelsStatsManager
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import java.time.LocalDate
@@ -186,7 +186,7 @@ open class GuardianContentProvider(
             ctx.sendBroadcast(refreshIntent)
 
             try {
-                NotificationTimerManager(ctx).startTimer(durationMillis)
+                FocusTimerNotificationController(ctx).startSessionCountdown(durationMillis)
             } catch (_: Exception) {
             }
 
@@ -208,7 +208,7 @@ open class GuardianContentProvider(
             ctx.sendBroadcast(refreshIntent)
 
             try {
-                NotificationTimerManager(ctx).stopTimer()
+                FocusTimerNotificationController(ctx).cancelSessionNotification()
             } catch (_: Exception) {
             }
 

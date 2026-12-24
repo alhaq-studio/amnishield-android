@@ -2,17 +2,9 @@ package com.alhaq.amnishield.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Standard M3 color tokens used for Default fallback
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
-
 // --- AmniShield Custom Theme Color Schemes ---
 
-// 1. EMERALD CALM (Pearl Teal & Sage Option - Default)
+// 1. EMERALD CALM (Canonical Amni Light Default)
 val EmeraldBg = Color(0xFFF3F1EB)
 val EmeraldPrimary = Color(0xFF22604E)
 val EmeraldOnPrimary = Color.White
@@ -37,6 +29,36 @@ val EmeraldSurfaceContainerLow = Color(0xFFF3F0E9)
 val EmeraldSurfaceContainer = Color(0xFFEDE9E2)
 val EmeraldSurfaceContainerHigh = Color(0xFFE7E3DC)
 val EmeraldSurfaceContainerHighest = Color(0xFFE1DDD6)
+
+// 1b. EMERALD DARK (Canonical Amni Dark Default)
+val EmeraldDarkBg = Color(0xFF0F1412)
+val EmeraldDarkPrimary = Color(0xFF8ED5BC)
+val EmeraldDarkOnPrimary = Color(0xFF04382A)
+val EmeraldDarkPrimaryContainer = Color(0xFF0F4B3B)
+val EmeraldDarkOnPrimaryContainer = Color(0xFFC7E8DC)
+val EmeraldDarkSecondary = Color(0xFFB3CCC0)
+val EmeraldDarkOnSecondary = Color(0xFF1E352C)
+val EmeraldDarkSecondaryContainer = Color(0xFF354C42)
+val EmeraldDarkOnSecondaryContainer = Color(0xFFCEE8DC)
+val EmeraldDarkTertiary = Color(0xFFA2CDD9)
+val EmeraldDarkOnTertiary = Color(0xFF023640)
+val EmeraldDarkTertiaryContainer = Color(0xFF214D57)
+val EmeraldDarkOnTertiaryContainer = Color(0xFFBFE9F6)
+val EmeraldDarkOnSurface = Color(0xFFE0E6E2)
+val EmeraldDarkTextMuted = Color(0xFFBFC9C3)
+val EmeraldDarkSurface = Color(0xFF131916)
+val EmeraldDarkSurfaceVariant = Color(0xFF28312D)
+val EmeraldDarkOutline = Color(0xFF89948E)
+val EmeraldDarkOutlineVariant = Color(0xFF3F4944)
+val EmeraldDarkSurfaceContainerLowest = Color(0xFF0A0F0D)
+val EmeraldDarkSurfaceContainerLow = Color(0xFF171E1B)
+val EmeraldDarkSurfaceContainer = Color(0xFF1B2320)
+val EmeraldDarkSurfaceContainerHigh = Color(0xFF222B27)
+val EmeraldDarkSurfaceContainerHighest = Color(0xFF2B3531)
+val EmeraldDarkError = Color(0xFFFFB4AB)
+val EmeraldDarkOnError = Color(0xFF690005)
+val EmeraldDarkErrorContainer = Color(0xFF93000A)
+val EmeraldDarkOnErrorContainer = Color(0xFFFFDAD6)
 
 // 2. SUNSET GLOW (Warm Sand & Terracotta Option)
 val SunsetBg = Color(0xFFF8EFE9)

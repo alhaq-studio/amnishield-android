@@ -107,8 +107,7 @@ fun UnifiedBlocksDashboardScreen(
     onArchiveBlock: (UnifiedBlockRule) -> Unit,
     onRestoreArchivedBlock: (UnifiedBlockRule) -> Unit,
     onDuplicateBlock: (UnifiedBlockRule) -> Unit,
-    onDeleteBlock: (UnifiedBlockRule) -> Unit,
-    onOpenWeeklyReport: () -> Unit
+    onDeleteBlock: (UnifiedBlockRule) -> Unit
 ) {
     val context = LocalContext.current
     val authResolver = remember { AuthResolver.getInstance(context) }
@@ -481,21 +480,6 @@ fun UnifiedBlocksDashboardScreen(
                                     modifier = Modifier.testTag("subtab_archive")
                                 )
                             }
-                            item {
-                                AssistChip(
-                                    onClick = onOpenWeeklyReport,
-                                    label = { Text("Reports") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.BarChart,
-                                            contentDescription = "Weekly usage report",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("open_weekly_report_chip")
-                                )
-                            }
                         }
                     }
 
@@ -505,10 +489,6 @@ fun UnifiedBlocksDashboardScreen(
                                 Surface(
                                     shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -711,7 +691,6 @@ private fun EmptyFilteredRulesCard(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -759,7 +738,6 @@ private fun PermissionsNeededCard(
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("permissions_needed_banner")
@@ -851,14 +829,14 @@ private fun UnifiedBlockRuleCard(
         onClick = onCardClick,
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            width = if (isEnforcingNow) 1.5.dp else 1.dp,
-            color = if (isEnforcingNow) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-            }
-        ),
+        border = if (isEnforcingNow) {
+            BorderStroke(
+                width = 1.5.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            )
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("unified_block_card_${rule.id}")
@@ -1150,7 +1128,6 @@ private fun ArchivedBlockRuleCard(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1218,7 +1195,6 @@ private fun EmptyUnifiedBlocksCard(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

@@ -571,6 +571,36 @@ class ProfileScreenAndSyncSafeguardsTest {
     }
 
     @Test
+    fun settingsScreen_accountDeletionRow_routesToProfileInsteadOfBypassingGuards() {
+        var navigatedToProfile = false
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                SettingsScreen(
+                    state = AmniShieldState(userName = "Guardian", userEmail = "cloud@example.com"),
+                    viewModel = viewModel,
+                    onNavigateToProfile = { navigatedToProfile = true },
+                    onBackupRestore = {},
+                    onReminders = {},
+                    onShareCrashLogs = {},
+                    onHelpFAQ = {},
+                    onAbout = {},
+                    onLanguage = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_account_deletion_row"))
+        composeRule.onNodeWithTag("settings_account_deletion_row")
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(navigatedToProfile)
+    }
+
+    @Test
     fun profileScreen_withoutCloudSession_showsSignInRequiredAndOpensCloudSignInDialog() {
         loader.setPersonalCloudSyncEnabled(true)
         val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }

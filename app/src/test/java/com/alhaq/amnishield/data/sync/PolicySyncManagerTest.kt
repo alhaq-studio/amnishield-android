@@ -27,12 +27,10 @@ import com.alhaq.amnishield.utils.PasswordHasher
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.alhaq.amnishield.premium.LicensePayload
 import com.alhaq.amnishield.premium.LicenseValidator
+import com.alhaq.amnishield.testing.TestEcdsaKeys
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import java.security.GeneralSecurityException
-import java.security.KeyFactory
-import java.security.Signature
-import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicInteger
@@ -704,7 +702,7 @@ class PolicySyncManagerTest {
         val payload = LicensePayload(email = email, type = type, expires = expires, version = 1)
 
         val licenseKey = generateLicenseKeyForTest(payload)
-        val verified = LicenseValidator.verifyLicense(licenseKey)
+        val verified = LicenseValidator.verifyLicense(licenseKey, TestEcdsaKeys.keyring)
 
         assertNotNull("Offline ECDSA license verification must succeed without network", verified)
         assertEquals(email, verified?.email)
@@ -1169,22 +1167,6 @@ class PolicySyncManagerTest {
     }
 
     private fun generateLicenseKeyForTest(payload: LicensePayload): String {
-        val privateKeyBase64 = "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCADPX9tuEQ27m1lup+nj/tar6XV7sqbp3IHCWE/7Yh1qQ=="
-        val gson = Gson()
-        val payloadJson = gson.toJson(payload)
-        val payloadBase64 = Base64.getEncoder().encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
-
-        val sig = Signature.getInstance("SHA256withECDSA")
-        val privateKeyBytes = Base64.getDecoder().decode(privateKeyBase64)
-        val keySpec = PKCS8EncodedKeySpec(privateKeyBytes)
-        val keyFactory = KeyFactory.getInstance("EC")
-        val privateKey = keyFactory.generatePrivate(keySpec)
-
-        sig.initSign(privateKey)
-        sig.update(Base64.getDecoder().decode(payloadBase64))
-        val signatureBytes = sig.sign()
-        val signatureBase64 = Base64.getEncoder().encodeToString(signatureBytes)
-
-        return "$payloadBase64.$signatureBase64"
+        return TestEcdsaKeys.signLicensePayload(payload)
     }
 }

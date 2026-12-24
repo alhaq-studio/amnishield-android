@@ -172,7 +172,7 @@ open class PremiumFeaturesFragment : Fragment() {
         if (BuildConfig.IS_PLAYSTORE) {
             launchPlayPurchase(playProductId)
         } else {
-            // Direct Supabase Stripe checkout for Universal & F-Droid
+            // Direct Supabase Stripe checkout for F-Droid / direct FOSS builds
             PaymentManager.openStripeCheckout(ctx, plan = planType)
         }
     }

@@ -8,26 +8,32 @@ import androidx.fragment.app.DialogFragment
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import nl.joery.timerangepicker.TimeRangePicker
 
-open class BaseDialog(val savedPreferencesLoader: SavedPreferencesLoader? = null) :
-    DialogFragment() {
-    fun sendRefreshRequest(action: String) {
-        val ctx = context ?: return
-        val intent = Intent(action).setPackage(ctx.packageName)
-        ctx.sendBroadcast(intent)
-    }
+/**
+ * Shared base for AmniShield configuration dialogs that emit in-app refresh broadcasts
+ * and host radial time-range controls inside scrollable sheets.
+ */
+open class BaseDialog(
+    val savedPreferencesLoader: SavedPreferencesLoader? = null,
+) : DialogFragment() {
 
+    fun sendRefreshRequest(action: String) {
+        val host = context ?: return
+        val scopedIntent = Intent(action).setPackage(host.packageName)
+        host.sendBroadcast(scopedIntent)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     fun fixPickerInterceptBug(scrollview: ScrollView, picker: TimeRangePicker) {
-        picker.setOnTouchListener { v, event ->
-            // Disable ScrollView's touch interception when interacting with the picker
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> scrollview.requestDisallowInterceptTouchEvent(true)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> scrollview.requestDisallowInterceptTouchEvent(
-                    false
-                )
+        picker.setOnTouchListener { target, motionEvent ->
+            val releaseParent = when (motionEvent.actionMasked) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> false
+                else -> null
             }
-            v.onTouchEvent(event) // Pass the event to the picker
+            if (releaseParent != null) {
+                scrollview.requestDisallowInterceptTouchEvent(releaseParent)
+            }
+            target.onTouchEvent(motionEvent)
         }
     }
 }

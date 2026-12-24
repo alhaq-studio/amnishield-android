@@ -1,13 +1,13 @@
 # AmniShield Roadmap & Technical Milestone Tracker
 
-Last updated: November 2026
+Last updated: December 2026
 
 ---
 
 ## Strategic Architectural Decisions (October 2026)
 
 - **Unified AmniShield Architecture & Direct Stripe Gateway:**
-  - **Decision:** Deprecated third-party merchant billing layers in favor of **Stripe Direct** (Checkout + Subscriptions) for non-Google builds (`fdroid`, `universal`, Windows Desktop, Web Portal) paired with offline ECDSA NIST P-256 license verification. Google Play builds utilize Google Play `BillingClient`.
+  - **Decision:** Deprecated third-party merchant billing layers in favor of **Stripe Direct** (Checkout + Subscriptions) for non-Google builds (`fdroid`, Windows Desktop, Web Portal) paired with offline ECDSA NIST P-256 license verification. Google Play builds utilize Google Play `BillingClient`.
   - **Single Unified Console:** Eliminated legacy dual-mode concepts ("Guardian Console vs Personal Console"). All policy enforcement and cross-device synchronization are driven through the unified AmniShield Console architecture.
   - **Privacy-First Local Diagnostic Logging:** Built a 100% on-device, zero-telemetry diagnostic engine (`CrashLogger`) with automated PII sanitization and in-app Material 3 Log Viewer with native Android Sharesheet export.
 
@@ -15,7 +15,7 @@ Last updated: November 2026
 
 ## Technical Roadmap
 
-### Completed Milestones (Current Baseline - v0.4.0 / Code 146)
+### Completed Milestones (Current Baseline - v0.5 / Code 148)
 
 - [x] **Continuous Cross-App & Cross-Session Reels Engine:** Daily accumulation across app launches and multiple shortform platforms (YouTube Shorts, Instagram Reels, TikTok, Facebook Reels, ReVanced, MyInsta, Lite editions) with midnight cache invalidation.
 - [x] **Resilient Fallback Node Comparator:** Dynamic view-tree traversal (depth up to 8) extracting title, creator, and audio elements to detect reel progression when native platform resource IDs change.
@@ -32,7 +32,7 @@ Last updated: November 2026
 
 ---
 
-### Active / Upcoming Milestones (v0.5.0 / v1.0)
+### Active / Upcoming Milestones (v0.5.x / v1.0)
 
 - [ ] **Multi-Platform Cloud Policy Sync [Under Development - Premium Feature]:**
   - Planned end-to-end encrypted rule and policy synchronization across Android, Windows, and Web Console for AmniShield Premium.
@@ -60,11 +60,11 @@ Last updated: November 2026
 - [ ] **Advanced Bulk List Import & Export (CSV/TXT) [In Active Development - V1.1]:**
   - Structured CSV/TXT import and export engine for custom Keyword and Website blocklists.
 #### Milestone 0.3.2: Accessibility Engine Hardening & Binder Safety
-- [x] **In-Memory Schedule Caching & Broadcast Alignment:** Eliminate reflection-based `Gson().fromJson()` deserialization on the Main Binder Thread during `onAccessibilityEvent` in `AmniShieldAccessibilityService.kt` and `SavedPreferencesLoader.kt`, and fix `WebsiteBlockerConfigScreen.kt` to broadcast `INTENT_ACTION_REFRESH_WEBSITE_BLOCKER` / unified schedule refresh via `ServiceBroadcastManager.kt`.
+- [x] **In-Memory Schedule Caching & Broadcast Alignment:** Eliminate reflection-based `Gson().fromJson()` deserialization on the Main Binder Thread during `onAccessibilityEvent` in `AmniShieldAccessibilityService.kt` and `SavedPreferencesLoader.kt`, and dispatch `INTENT_ACTION_REFRESH_WEBSITE_BLOCKER` / unified schedule refresh via `ServiceBroadcastManager.kt`.
 - [x] **Deferred Pipeline Temporal Window Guard:** Enforce strict package-identity verification (`rootPackage.equals(packageName, ignoreCase = true)`) and `SystemExclusionManager.isExempt(...)` in `AmniShieldAccessibilityService.processDeferredChecks()` to prevent false-positive interceptions when users rapidly switch windows.
 - [x] **Polling Decoupling & Background Disk I/O:** Eliminate continuous `rootInActiveWindow` queries on 1-second and 2-second Handler timers in `ReelsSessionTracker.kt` and `BrowserSessionTracker.kt`, transitioning to event-driven surface tracking and offloading usage persistence writes to `Dispatchers.IO`.
 - [x] **Node Traversal Exception Safety:** Implement robust `try ... finally` blocks and null-safe child node recycling across `AntiUninstallDetector.kt` and `ReelDetectionEngine.kt`.
-- [x] **Manifest Security Hardening:** Set `android:exported="false"` on `LauncherActivity` in `AndroidManifest.xml` (line 76) to prevent unauthorized external intent launching.
+- [x] **Manifest Security Hardening:** Previously set `android:exported="false"` on `LauncherActivity` (subsequently deleted in v0.5 Phase 0 cleanup).
 
 #### Milestone 0.3.3: Store Compliance & Layout Resilience
 - [x] **Prominent Disclosure Overhaul:** Implement a `ScrollView` content container with a sticky bottom action bar, `wrap_content` (`minHeight="48dp"`) button sizing in `dialog_accessibility_disclosure.xml`, and `.setCancelable(false)` in `AccessibilityDisclosureDialog.kt` to guarantee compliance in landscape orientation and 200% font scaling.
@@ -75,7 +75,7 @@ Last updated: November 2026
 #### Milestone 0.3.4: Dual-Host Cleanup & Navigation Decoupling
 - [x] **Type-Safe Intent Routing:** Implement a sealed route contract (`FragmentDestination.kt`) between `MainActivity.kt` and `FragmentActivity.kt`, replacing loosely-typed string extras (`feature_type`, `fragment`), plus defense-in-depth hardening in `ApiPermissionActivity.kt`, `BootAndAlarmReceiver.kt`, and `AndroidManifest.xml`.
 - [x] **SharedPreferences Synchronization Lock:** Implement static companion mutex synchronization locks (`rulesLock`, `statsLock`) in `SavedPreferencesLoader.kt` to prevent concurrent multi-threaded read/write file races across instances.
-- [x] **Automated Multi-Flavor Matrix Testing:** Expand CI GitHub Actions (`main-pipeline.yml`) to execute parallel matrix builds and unit tests across `playstore`, `fdroid`, and `universal`.
+- [x] **Automated Multi-Flavor Matrix Testing:** CI GitHub Actions (`main-pipeline.yml`) executes parallel matrix builds and unit tests across `playstore` and `fdroid` (`universal` flavor retired in v0.5).
 
 #### Milestone 0.3.5: Pure Compose & Storage Architecture Epic (Prep for V1.0)
 - [x] **Room & DataStore Migration Epic:** Relational SQLite persistence engine (`AmniShieldRuleDatabase`, `AppBlockRule`, `ScreenTimeLimitRule`, `AmniShieldDatabaseMigrations`) and reactive Preferences DataStore (`AmniShieldDataStore`) integrated with `SavedPreferencesLoader.kt` for seamless migration and zero Main Binder thread latency.
@@ -87,13 +87,20 @@ Last updated: November 2026
 - [x] **Adaptive UI & Profile Alignment:** Account authentication, pairing modal, and manual/auto sync toggles in `ProfileScreen.kt`, `SettingsScreen.kt`, and `AmniShieldAdaptiveApp.kt` with live status indicators and zero telemetry compliance.
 - [x] **Comprehensive Sync Unit Testing:** Added rigorous suite (`PolicySyncManagerTest.kt`) verifying schema migration, payload transformation, schedule conversion, and null-safe deserialization.
 
-#### Milestone 0.4.0: Offline-First Architecture & Zero-Account Ecosystem (Curbox Parity)
-- [x] **First-Class Onboarding Choice:** Single Compose onboarding mode selector (`SetupModeScreen.kt` wrapped in `ComposeView` inside `SetupModeOnboardingFragment.kt`) offering immediate user choice between Complete Offline Standalone Mode (No Account Required) and Ecosystem Cloud Sync/Console Pairing with `MODE_STANDALONE` wiring.
+#### Milestone 0.4.0: Offline-First Architecture & Zero-Account Ecosystem
+- [x] **First-Class Onboarding Choice:** Single Compose onboarding flow (`OnboardingScreen.kt` / `OnboardingCloudAccountStep.kt`, plus `SetupModeScreen.kt`) offering immediate user choice between Complete Offline Standalone Mode (No Account Required) and Ecosystem Cloud Sync/Console Pairing with `MODE_STANDALONE` wiring.
 - [x] **Complete `MODE_STANDALONE` Network Gate:** Absolute network gate across `SyncWorker`, `PolicySyncManager.syncNow()`, `PlaystoreSyncProvider`, and `RealtimeClient.disconnectAll()` guaranteeing zero outbound network connections or background polling while keeping offline ECDSA `LicenseValidator` 100% functional.
 - [ ] **Air-Gapped Policy Transfer:** Offline `PolicyPayload v2` JSON file export and import between Android, Browser Extension, and Windows Desktop with schema validation and pre-sync rollback snapshots.
 - [ ] **F-Droid & Zero-Connection Flavor Hardening:** Strict compile-time and runtime isolation ensuring zero telemetry and zero network calls for offline and F-Droid distributions.
 
-#### Milestone 0.5.0: 3-Axis Sync Governance, Decoupled Protection Engine & Portal Guard [HELP WANTED - PASS 1 & DEVELOPER GATED]
+#### Milestone 0.5 (Shipped — v0.5 / Code 148): Single Compose Shell, Consolidation & Focus Advisor
+- [x] **Phases 0–2 (Purge, Shell & Consolidation):** Removed `universal` flavor, dead XML/Fragments/Adapters, and 5 micro-config screens; promoted 4-tab pure-Compose shell (`Insights`, `Shield`, `Focus`, `Settings`) with no global top app bar/drawer; retired `AdvancedScreen` into `SettingsScreen` (`SECURITY & ANTI-BYPASS`); closed external account-deletion bypass; added `WeeklyUsageReportCalculator` under `Insights`.
+- [x] **Phase 3 (Typography, State, Onboarding & Brand Policy):** Added real `inter_bold.ttf` weights, zeroed demo defaults in `AmniShieldState.kt`, flattened redundant card `BorderStroke` outlines, enforced required Accessibility permission on Onboarding Step 5, and added `BRANDING.md`.
+- [x] **Phase 4 (Tracker Throttling & Watchdog):** Buffered `BrowserSessionTracker` (`15_000L` ms) and `ReelsSessionTracker` (`10L` s) disk writes; added 15-minute `AccessibilityWatchdogWorker` with 6-hour cooldown.
+- [x] **Phase 5 (On-Device Focus Advisor):** Added `FocusHabitAdvisor.kt` surfacing 1-tap `UnifiedBlockRule` cards under `FOCUS ADVISOR` in `Insights`.
+- [x] **Cloudflare App Links Fix:** Added path-scoped Cloudflare Zero Trust Access Bypass rule for `app.amnishield.com/.well-known/assetlinks.json`.
+
+#### Milestone 0.5.x / V1.0: 3-Axis Sync Governance, Decoupled Protection Engine & Portal Guard [HELP WANTED - PASS 1 & DEVELOPER GATED]
 See canonical specification ([docs/ADMIN_CONSOLE_PLAN.md](docs/ADMIN_CONSOLE_PLAN.md)), active gate ledger ([FEATURE_GATES.md](FEATURE_GATES.md)), and [`.github/ISSUE_DRAFTS/help-wanted-3-axis-governance-android.md`](.github/ISSUE_DRAFTS/help-wanted-3-axis-governance-android.md):
 - [x] **Developer-Only Admin Portal Gate (Path B):** Added `FeatureGates.kt` (`ADMIN_PORTAL_PUBLIC_ENABLED = false`, `CLOUD_RULE_SYNC_ENABLED = true`) and Supabase migration `20261214120000_developer_admin_portal_gate.sql` (`profiles.is_developer_admin` + supervision trigger).
 - [ ] **3-Axis Governance & Personal Cloud Sync Removal (Pass 1):** Explicit separation of Axis 1 (`Local / Private` vs `Cloud Sync Only` vs one-way `Managed by Admin Portal`), Axis 2 (`Unified Sync`, `Managed Profile`, `Per-Device`), and Axis 3 (Portal Guard Authority); cleanly migrate `MODE_PERSONAL_SYNC` to `Cloud Connected` (`Portal Guard OFF`), prompt Merge vs Replace on first link, and add 3-5s debounced scope-preserving auto-push.

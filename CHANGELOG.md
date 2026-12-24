@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5] - 2026-12-18 (versionCode 148)
+
+### Added
+- **On-Device Focus Advisor (`FocusHabitAdvisor`)**:
+  - Added pure local heuristic engine (`FocusHabitAdvisor.kt`) evaluating daily app minutes (`>= 45m`), daily open counts (`>= 15`), short-form consumption (`>= 20` videos or `>= 15m`), and top web domains (`>= 20m`) to offer 1-tap `UnifiedBlockRule` cards under `FOCUS ADVISOR` in `Insights` (`StatsAdaptiveScreen.kt`, `StatsScreen.kt`).
+  - Persists dismissals in `focus_advisor_prefs`, skips targets covered by active rules, and respects `isSmartRecommendationsEnabled()`.
+- **Real Weekly Usage Calculator (`WeeklyUsageReportCalculator`)**:
+  - Added `WeeklyUsageReportCalculator.kt` powered by real `ScreenTimeCalculator`, `UsageStatsHelper` sessions, and `BlockingStatsManager` interceptions (replacing synthetic `mins / 5` metrics and hardcoded fallback curves).
+- **Accessibility Service Watchdog (`AccessibilityWatchdogWorker`)**:
+  - Added 15-minute `PeriodicWorkRequest` (`amni_accessibility_watchdog`) checking `AppPreferences`/`isFirstLaunchComplete` and Accessibility status with a 6-hour alert cooldown on `CHANNEL_ID_SECURITY_ALERTS`.
+- **Brand & Fork Policy (`BRANDING.md`)**:
+  - Added GPLv3-compatible `BRANDING.md` notice at repository root.
+- **Permanent Engineering Invariants**:
+  - Codified the **Universal Phase-0 Audit Rule** and **No-Workarounds & Context-First Escalation Rule** in `ARCHITECTURE.md` and `amni-ecosystem/rules/AGENTS.md`.
+- **Expanded Verification Suite**:
+  - Added `AppDestinationsTest`, `WeeklyUsageReportCalculatorTest`, `AccessibilityWatchdogWorkerTest`, and `FocusHabitAdvisorTest` (verified `331` F-Droid / `337` Play Store unit tests passing at pre-bump check; `fdroidDebug` APK should be rebuilt for v0.5).
+
+### Changed
+- **Single 4-Tab Pure-Compose Shell**:
+  - Enabled `adaptive_compose_shell_enabled` by default in `SavedPreferencesLoader.kt`, removed global top app bar and navigation drawer in `AmniShieldAdaptiveApp.kt`, and consolidated tabs to `Insights`, `Shield`, `Focus`, and `Settings` with `PinPromptDialog` bypass gating.
+  - Moved `WeeklyUsageReportScreen` under `Insights` (`AppRoutes.WEEKLY_REPORT`) and retired `AdvancedScreen` inline into `SettingsScreen` (`SECURITY & ANTI-BYPASS`).
+  - Relocated live unique controls from retired micro-config screens into `AlwaysOnShieldsComponents.kt` and `SettingsScreen.kt`.
+- **2-Flavor Build Simplification**:
+  - Dropped the redundant `universal` build flavor (`app/src/universal/` removed); retained `playstore` and `fdroid` flavors only (`release.yml` publishes `AmniShield-${TAG}-foss.apk`).
+- **Typography, Honest State & Onboarding Hardening**:
+  - Added `inter_bold.ttf`, updated `res/font/inter.xml` (`400`/`500`/`600`/`700`), and mapped `SemiBold`/`Bold` in `Type.kt` to `R.font.inter_bold`.
+  - Zeroed placeholder demo counters/lists and empty profile defaults in `AmniShieldState.kt`.
+  - Flattened redundant `BorderStroke` outlines on standard non-selected cards across `StatsScreen.kt`, `UnifiedBlocksDashboardScreen.kt`, and `ProfileScreen.kt`.
+  - Removed `"Skip for now (Protection Off)"` on Step 5 of `OnboardingScreen.kt`, strictly requiring `isAccessibilityGranted == true` to advance.
+- **Tracker Disk I/O Throttling**:
+  - Buffered writes in memory inside `BrowserSessionTracker.kt` (`15_000L` ms threshold) and `ReelsSessionTracker.kt` (`10L` s threshold, keeping 1s in-memory overlay updates).
+- **F-Droid Reproducible Build Hygiene & Release Trigger**:
+  - Removed the Foojay toolchain resolver plugin from `settings.gradle.kts` and `api.foojay.io` URLs from `gradle/gradle-daemon-jvm.properties` (set `toolchainVersion=21`).
+  - Added `dependenciesInfo { includeInApk = false; includeInBundle = false }` to `app/build.gradle.kts`.
+  - Broadened `.github/workflows/release.yml` tag trigger to accept both `v*.*.*` and `v*.*` (so `v0.5` triggers automated builds), and added `fastlane/metadata/android/en-US/changelogs/148.txt`.
+- **Codebase Cleanup, Utility Rewrites & IPC Hardening**:
+  - Deleted unused verbatim files (`RemoteUsageStore.kt`, `SyncEntitlement.kt`, `FcmPush.kt`, `SyncProviderFactory.kt`), rewrote `UnsupportedBrowserGuard.kt` (replacing `BrowserBlocker.kt`), `CloudSyncPushService.kt` (replacing `AmniMessagingService.kt` / fixing `AmnMessagingService` typo), `DisplayTimeFormatter.kt` (replacing `TimeTools.kt`), and `FocusTimerNotificationController.kt` (replacing `NotificationTimerManager.kt`), and rewrote `ReelDetectionEngine.isSubstantialTextChange()` with token Jaccard similarity.
+  - Fixed `HorizontalNumberPicker` nested `decrementButton.apply` copy-paste bug, hardened `ApiPermissionActivity` against tapjacking/overlay occlusion, added `@Synchronized` and SHA-256 signing-cert pinning in `ApiAuthStore`, and removed legacy `TELEGRAM_URL` / `apps/testing` links.
+  - Fixed `BrowserSessionTracker`, `ReelsSessionTracker`, and `AccessibilityWatchdogWorker` edge cases flagged by verification swarm, and added `DisplayTimeFormatterTest` plus expanded `FocusHabitAdvisorTest` and `AccessibilityWatchdogWorkerTest`.
+- **Documentation Sync Across All 14 Repo Docs**:
+  - Updated `ARCHITECTURE.md`, `README.md`, `CHANGELOG.md`, `ROADMAP.md`, `BRANDING.md`, `FDROID_PUBLISHING_GUIDE.md`, `PRIVACY_POLICY.md`, `TERMS_OF_SERVICE.md`, `FOUNDERS.md`, `FEATURE_GATES.md`, `.github/copilot-instructions.md`, `docs/ADMIN_CONSOLE_PLAN.md`, `.github/ISSUE_DRAFTS/help-wanted-3-axis-governance-android.md`, and `.github/ISSUE_TEMPLATE/{bug_report.md,config.yml}` to match `v0.5` (`versionCode 148`).
+- **Cloudflare Asset Links Verification Fix**:
+  - Added path-scoped Cloudflare Zero Trust Access Bypass rule for `app.amnishield.com/.well-known/assetlinks.json` (`HTTP/2 200`, `application/json; charset=utf-8`) while keeping `app.amnishield.com/` protected (`HTTP/2 302`).
+
+### Removed
+- Deleted `CrashRecoveryActivity.kt`, `CrashRecoveryComposeScreen.kt`, `LauncherActivity.kt`, `ManageKeywordsActivity.kt`, `NotificationsActivity.kt`, `RemindersActivity.kt`, `AdvancedScreen.kt`, `AdvancedFragment.kt`, 5 `*ConfigScreen.kt` files, `FeatureConfigFragments.kt`, `WebsiteBlockerConfigFragment.kt`, `TweakUsageTracker.kt`, `NavigationDrawerDrafts.kt`, `activity_main.xml`, `main_menu.xml`, `bottom_nav_menu.xml`, `drawer_menu.xml`, `menu_notifications.xml`, `attrs.xml`, `dialog_config_tracker.xml`, and orphaned legacy XML layouts/fragments/adapters.
+
+### Fixed
+- Closed the external account-deletion bypass in `SettingsScreen.kt` by routing `settings_account_deletion_row` to `ProfileScreen.kt` where `runWithGlobalAntiBypass` and paid-subscription checks apply.
+- Fixed `MainActivity.kt` Activity-leaking `adaptiveViewModel` binding and ensured `!isFirstLaunchComplete()` runs before mounting the Compose shell.
+- Fixed `ScreentimeWidgetProvider` and `QuickFocusWidgetProvider` broadcast action alignment.
+
+---
+
 ## [0.4.1] - 2026-12-06 (versionCode 147)
 
 ### Added
@@ -18,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **F-Droid FOSS Build Isolation**:
-  - Removed the Foojay toolchain resolver plugin from `settings.gradle.kts` and `gradle/gradle-daemon-jvm.properties` for offline reproducible F-Droid builds.
+  - Attempted Foojay toolchain resolver removal *(actually completed in v0.5 across `settings.gradle.kts` and `gradle/gradle-daemon-jvm.properties`)*.
   - Isolated Play Store, Google Auth, Play Billing, and Firebase Messaging dependencies into `app/playstore-dependencies.gradle.kts` (conditionally excluded from F-Droid builds).
 
 ---
@@ -41,13 +95,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **GitHub Release Pipeline**:
   - Fixed `release.yml` keystore conditional check so push events no longer trigger workflow validation failures.
-  - Configured GitHub Releases to publish exclusively the signed Universal APK (`AmniShield-<tag>-universal.apk`).
+  - Configured GitHub Releases to publish exclusively the signed FOSS (`fdroid`) APK (`AmniShield-<tag>-foss.apk`).
 - **Accessibility Engine Hardening & Store Compliance**:
   - Enforced Main Binder Thread safety, non-cancelable prominent disclosure (`AccessibilityDisclosureDialog`), mandatory accessibility onboarding gate (`PermissionsScreen`), and rotation state preservation.
 
 ### Fixed
 - Fixed `DomainBlocklistEngine` failing to match the leading domain in UTF-8 BOM-encoded gzipped blocklists (`pornhub.com` and `stake.com`) by stripping `\uFEFF` during normalization.
-- Fixed `SettingsFragment` web filter toggle broadcast action to dispatch `INTENT_ACTION_REFRESH_WEBSITE_BLOCKER`.
+- Fixed web filter toggle broadcast action to dispatch `INTENT_ACTION_REFRESH_WEBSITE_BLOCKER`.
 - Removed remaining UTF-8 emojis from helper scripts, docs, and webhook templates to enforce zero-emoji compliance.
 
 ---

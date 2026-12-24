@@ -1,7 +1,6 @@
 package com.alhaq.amnishield.trackers
 
 import android.accessibilityservice.AccessibilityService
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -60,6 +59,10 @@ class ReelsSessionTracker(
     private var isScreenOn = true
     private var isTrackingRunning = false
 
+    private val flushLock = Any()
+    private var pendingWatchPackage: String? = null
+    private var pendingWatchSeconds: Long = 0L
+
     private val handler = Handler(Looper.getMainLooper())
     private val watchTickerRunnable = object : Runnable {
         override fun run() {
@@ -81,6 +84,7 @@ class ReelsSessionTracker(
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenOn = false
                     handler.removeCallbacks(watchTickerRunnable)
+                    flushPendingWatchTime()
                     usageStatOverlayManager?.removeOverlay()
                 }
                 Intent.ACTION_SCREEN_ON -> {
@@ -97,6 +101,7 @@ class ReelsSessionTracker(
     private fun syncDailyCountersIfNeeded() {
         val today = LocalDate.now().toString()
         if (today != lastSyncedDayKey) {
+            flushPendingWatchTime()
             lastSyncedDayKey = today
             cachedTodayScrolled = savedPreferencesLoader.getReelsScrolledToday()
             cachedTodayWatchSeconds = savedPreferencesLoader.getReelsWatchTimeSeconds()
@@ -126,12 +131,13 @@ class ReelsSessionTracker(
         isTrackingRunning = false
         isOnActiveReelSurface = false
         handler.removeCallbacks(watchTickerRunnable)
-        ioScope.coroutineContext.cancelChildren()
+        flushPendingWatchTime()
         try {
             service.unregisterReceiver(screenReceiver)
         } catch (_: Exception) {}
         usageStatOverlayManager?.removeOverlay()
         usageStatOverlayManager = null
+        ioScope.coroutineContext.cancelChildren()
     }
 
     /**
@@ -164,6 +170,7 @@ class ReelsSessionTracker(
 
                 if (currentReelsPackage != activePackage) {
                     if (currentReelsPackage != null) {
+                        flushPendingWatchTime()
                         reelDetectionEngine.clearActiveDynamicText(currentReelsPackage)
                     }
                     currentReelsPackage = activePackage
@@ -216,7 +223,8 @@ class ReelsSessionTracker(
 
     private fun tickActiveReelWatchSecond() {
         val isReelsTrackingEnabled = savedPreferencesLoader.isReelsTrackingEnabled(true)
-        val isReelsBlockerEnabled = reelBlocker.isEnabled || savedPreferencesLoader.isReelBlockerEnabled(false)
+        val isReelsBlockerEnabled = (reelBlocker.isEnabled || savedPreferencesLoader.isReelBlockerEnabled(false)) &&
+            isFeatureActive("reel_blocker")
         if (!isReelsTrackingEnabled && !isReelsBlockerEnabled) {
             resetCurrentSession()
             return
@@ -231,14 +239,53 @@ class ReelsSessionTracker(
 
         updateOverlay(pkg)
 
-        ioScope.launch {
-            savedPreferencesLoader.addReelsWatchTime(1L, pkg)
+        accumulateWatchTime(pkg, 1L)
+    }
+
+    private fun accumulateWatchTime(pkg: String, deltaSeconds: Long) {
+        val pendingFlushes = ArrayList<Pair<String, Long>>(2)
+        synchronized(flushLock) {
+            val prevPkg = pendingWatchPackage
+            if (prevPkg != null && prevPkg != pkg && pendingWatchSeconds > 0L) {
+                pendingFlushes.add(prevPkg to pendingWatchSeconds)
+                pendingWatchSeconds = 0L
+            }
+            pendingWatchPackage = pkg
+            pendingWatchSeconds += deltaSeconds
+            if (pendingWatchSeconds >= WATCH_FLUSH_THRESHOLD_SECONDS) {
+                pendingFlushes.add(pkg to pendingWatchSeconds)
+                pendingWatchSeconds = 0L
+            }
+        }
+        if (pendingFlushes.isNotEmpty()) {
+            ioScope.launch {
+                for ((targetPkg, seconds) in pendingFlushes) {
+                    savedPreferencesLoader.addReelsWatchTime(seconds, targetPkg)
+                }
+            }
+        }
+    }
+
+    fun flushPendingWatchTime() {
+        val pkgToFlush: String?
+        val secondsToFlush: Long
+        synchronized(flushLock) {
+            pkgToFlush = pendingWatchPackage
+            secondsToFlush = pendingWatchSeconds
+            pendingWatchPackage = null
+            pendingWatchSeconds = 0L
+        }
+        if (pkgToFlush != null && secondsToFlush > 0L) {
+            ioScope.launch {
+                savedPreferencesLoader.addReelsWatchTime(secondsToFlush, pkgToFlush)
+            }
         }
     }
 
     private fun resetCurrentSession() {
         isOnActiveReelSurface = false
         handler.removeCallbacks(watchTickerRunnable)
+        flushPendingWatchTime()
         if (currentReelsPackage != null) {
             reelDetectionEngine.clearActiveDynamicText(currentReelsPackage)
             currentReelsPackage = null
@@ -269,5 +316,9 @@ class ReelsSessionTracker(
                 overlayMgr.updateCounter(cachedTodayScrolled, cachedTodayWatchSeconds, mode)
             }
         }
+    }
+
+    companion object {
+        private const val WATCH_FLUSH_THRESHOLD_SECONDS = 10L
     }
 }

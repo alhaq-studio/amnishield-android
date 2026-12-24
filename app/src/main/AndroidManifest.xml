@@ -28,9 +28,6 @@
 
 
         <activity android:name=".ui.activity.SelectAppsActivity" android:exported="false" />
-        <activity android:name=".ui.activity.RemindersActivity" android:exported="false" />
-        <activity android:name=".ui.activity.NotificationsActivity" android:exported="false" />
-        <activity android:name=".ui.activity.CrashRecoveryActivity" android:exported="false" />
         <activity android:name=".ui.activity.SplashActivity" android:exported="true" android:theme="@style/Theme.AmniShield">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -64,7 +61,6 @@
                 <data android:scheme="http" android:host="amnishield.com" android:pathPrefix="/pair" />
             </intent-filter>
         </activity>
-        <activity android:name=".ui.activity.LauncherActivity" android:exported="false" android:launchMode="singleTask" />
 
         <service android:name=".services.AmniShieldAccessibilityService" android:exported="true" android:label="@string/app_name" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
@@ -142,9 +138,11 @@
         <receiver android:name=".ui.widgets.QuickFocusWidgetProvider" android:exported="true" android:label="Quick Focus Space">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="${applicationId}.focus.START_15" />
-                <action android:name="${applicationId}.focus.START_30" />
-                <action android:name="${applicationId}.focus.START_60" />
+                <action android:name="${applicationId}.focus.START_P1" />
+                <action android:name="${applicationId}.focus.START_P2" />
+                <action android:name="${applicationId}.focus.START_P3" />
+                <action android:name="${applicationId}.focus.STOP_FOCUS" />
+                <action android:name="${applicationId}.focus.WIDGET_REFRESH" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_focus_metadata" />
         </receiver>

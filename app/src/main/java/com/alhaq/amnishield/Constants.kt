@@ -2,11 +2,11 @@ package com.alhaq.amnishield
 
 class Constants {
     companion object {
-        // available modes for setting up anti-uninstall
+        // Anti-uninstall lock modes
         const val ANTI_UNINSTALL_PASSWORD_MODE = 1
         const val ANTI_UNINSTALL_TIMED_MODE = 2
 
-        // available types of warning screen
+        // Interception overlay modes
         const val WARNING_SCREEN_MODE_VIEW_BLOCKER = 1
         const val WARNING_SCREEN_MODE_APP_BLOCKER = 2
         const val WARNING_SCREEN_MODE_KEYWORD_BLOCKER = 3
@@ -61,10 +61,9 @@ class Constants {
         const val PATREON_URL = "https://www.patreon.com/alhaq"
         const val BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/alhaq"
         const val ALHAQ_INITIATIVE_URL = "https://alhaq-initiative.org"
-        const val ALHAQ_INITIATIVE_DONATE_URL = "https://alhaq-initiative.org/donate"
+        const val ALHAQ_INITIATIVE_DONATE_URL = "https://alhaq.uk/support"
 
         // Community & Social
-        const val TELEGRAM_URL = "https://t.me/amnishield"
         const val DISCORD_URL = "https://discord.gg/zXz7pGVJY"
     }
 }

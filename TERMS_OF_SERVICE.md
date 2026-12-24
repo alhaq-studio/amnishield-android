@@ -1,7 +1,7 @@
 # AmniShield Terms of Service
 
-**Effective Date: 2026-11-25**
-**Version: 1.2**
+**Effective Date: 2026-12-18**
+**Version: 1.3**
 
 ## 1. Acceptance
 
@@ -24,6 +24,7 @@ Some AmniShield features require Android platform permissions and services, incl
 - Optional Device Administrator
 - Optional Camera (for on-device QR code lock registration and unlocking)
 - Exact Alarms, Battery Optimization Exemption, and Do Not Disturb Access (optional, for reliable schedules and Focus Mode)
+- Internet access (optional cloud sync, sign-in, billing, and entitlement verification)
 
 If you deny or revoke required permissions, related features may not function correctly.
 
@@ -36,7 +37,7 @@ AmniShield's core blocking and filtering features are open-source (GPL-3.0) and 
 
 ## 5. Privacy and Data Handling
 
-Please read `PRIVACY_POLICY.md` for details. AmniShield is designed as local-first and privacy-first. Sensitive processing is performed on-device, and sharing diagnostics is user-initiated.
+Please read `PRIVACY_POLICY.md` for details. AmniShield is designed as local-first and privacy-first. Sensitive processing is performed on-device, sharing diagnostics is user-initiated, and optional E2EE Cloud Rule Sync is strictly opt-in. Cloud accounts and synced records can be deleted in-app or at <https://amnishield.com/legal/delete-account/>.
 
 ## 6. Acceptable Use
 

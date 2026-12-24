@@ -5,7 +5,8 @@ import com.alhaq.amnishield.BuildConfig
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 
 class PremiumManager internal constructor(
-    private val preferencesLoader: SavedPreferencesLoader
+    private val preferencesLoader: SavedPreferencesLoader,
+    private val licenseVerifier: (String) -> LicensePayload? = LicenseValidator::verifyLicense
 ) {
     constructor(context: Context) : this(SavedPreferencesLoader(context.applicationContext))
 
@@ -41,7 +42,7 @@ class PremiumManager internal constructor(
         // Verify cryptographic offline ECDSA license key if present
         val communityKey = preferencesLoader.getCompassionateAccessLicenseKey()
         if (!communityKey.isNullOrBlank()) {
-            val payload = LicenseValidator.verifyLicense(communityKey)
+            val payload = licenseVerifier(communityKey)
             if (payload != null && payload.expires > System.currentTimeMillis()) {
                 return true
             }
@@ -57,7 +58,7 @@ class PremiumManager internal constructor(
     fun isLicenseKeyValid(): Boolean {
         val key = preferencesLoader.getLicenseKey() ?: return false
         val email = preferencesLoader.getLicenseEmail() ?: return false
-        val payload = LicenseValidator.verifyLicense(key) ?: return false
+        val payload = licenseVerifier(key) ?: return false
         return payload.email.equals(email, ignoreCase = true) && payload.expires > System.currentTimeMillis()
     }
 
@@ -71,7 +72,7 @@ class PremiumManager internal constructor(
     fun hasActivePaidSubscription(): Boolean {
         val key = preferencesLoader.getLicenseKey()
         if (!key.isNullOrBlank()) {
-            val payload = LicenseValidator.verifyLicense(key)
+            val payload = licenseVerifier(key)
             if (payload != null && payload.expires > System.currentTimeMillis()) {
                 val tier = payload.type.trim().lowercase()
                 if (tier !in setOf("compassionate", "community", "founder", "free")) {
@@ -125,7 +126,7 @@ class PremiumManager internal constructor(
      * Redeem offline license key
      */
     fun redeemLicenseKey(licenseString: String): Boolean {
-        val payload = LicenseValidator.verifyLicense(licenseString) ?: return false
+        val payload = licenseVerifier(licenseString) ?: return false
         preferencesLoader.saveLicenseKey(payload.email, licenseString)
         preferencesLoader.setPremiumUser(true)
         if (!payload.user_id.isNullOrEmpty()) {

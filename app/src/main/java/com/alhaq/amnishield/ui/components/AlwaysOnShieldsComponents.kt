@@ -187,8 +187,30 @@ fun AlwaysOnShieldsTabContent(
     onNavigateToPremium: () -> Unit
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
     val authResolver = remember { AuthResolver.getInstance(context) }
+    val prefsLoader = remember { com.alhaq.amnishield.utils.SavedPreferencesLoader(appContext) }
+    val reelsConfigPrefs = remember { appContext.getSharedPreferences("config_reels", android.content.Context.MODE_PRIVATE) }
+    val kwConfigPrefs = remember { appContext.getSharedPreferences("keyword_blocker_configs", android.content.Context.MODE_PRIVATE) }
+
+    var allowDmReels by remember { mutableStateOf(reelsConfigPrefs.getBoolean("is_reel_inbox", false)) }
+    var allowFirstFeedReel by remember { mutableStateOf(reelsConfigPrefs.getBoolean("is_reel_first", false)) }
+    var safeSearchRedirectUrl by remember {
+        mutableStateOf(kwConfigPrefs.getString("redirect_url", "https://www.google.com/?safe=active") ?: "https://www.google.com/?safe=active")
+    }
+    var showSafeSearchRedirectDialog by remember { mutableStateOf(false) }
+    var isAutoBlockEnabled by remember { mutableStateOf(prefsLoader.isAutoBlockEnabled()) }
+    var autoBlockedCategories by remember { mutableStateOf(prefsLoader.getAutoBlockCategories()) }
+    var showAutoBlockCategoriesDialog by remember { mutableStateOf(false) }
+
+    fun sendShieldConfigBroadcast(action: String) {
+        appContext.sendBroadcast(
+            android.content.Intent(action).apply {
+                setPackage(appContext.packageName)
+            }
+        )
+    }
     var liveHasGlobalPin by remember { mutableStateOf(authResolver.hasGlobalPin()) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -650,6 +672,55 @@ fun AlwaysOnShieldsTabContent(
 
                 HorizontalDivider()
 
+                Text(
+                    text = "Feed Detection Exceptions",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                ShieldSwitchRow(
+                    title = "Allow Reels from Direct Messages",
+                    subtitle = "Skips Instagram Reels block when viewing a reel opened from DMs",
+                    checked = allowDmReels,
+                    testTag = "allow_dm_reels_switch"
+                ) { checked ->
+                    val commit: (Boolean) -> Unit = { value ->
+                        allowDmReels = value
+                        reelsConfigPrefs.edit().putBoolean("is_reel_inbox", value).apply()
+                        sendShieldConfigBroadcast(com.alhaq.amnishield.services.AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_REEL_BLOCKER)
+                    }
+                    if (!checked) {
+                        commit(false)
+                    } else {
+                        gateWeakening(ShieldType.REELS, reels.enabled, reels.lockConfig, "Verify to allow Reels opened from DMs.") {
+                            commit(true)
+                        }
+                    }
+                }
+
+                ShieldSwitchRow(
+                    title = "Allow First Reel in Main Feed",
+                    subtitle = "Allows the top recommended reel before blocking subsequent scrolling",
+                    checked = allowFirstFeedReel,
+                    testTag = "allow_first_feed_reel_switch"
+                ) { checked ->
+                    val commit: (Boolean) -> Unit = { value ->
+                        allowFirstFeedReel = value
+                        reelsConfigPrefs.edit().putBoolean("is_reel_first", value).apply()
+                        sendShieldConfigBroadcast(com.alhaq.amnishield.services.AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_REEL_BLOCKER)
+                    }
+                    if (!checked) {
+                        commit(false)
+                    } else {
+                        gateWeakening(ShieldType.REELS, reels.enabled, reels.lockConfig, "Verify to allow the first Reel in feed.") {
+                            commit(true)
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
                 ShieldUnlockProtectionRow(
                     lockConfig = reels.lockConfig,
                     hasGlobalPin = hasGlobalPin,
@@ -1027,6 +1098,39 @@ fun AlwaysOnShieldsTabContent(
 
                 HorizontalDivider()
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showSafeSearchRedirectDialog = true }
+                        .padding(vertical = 8.dp)
+                        .testTag("shield_kw_redirect_url_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Safe Search Redirect URL",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = safeSearchRedirectUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Edit Safe Search Redirect URL",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider()
+
                 Text(
                     text = "Interception Style",
                     style = MaterialTheme.typography.labelLarge,
@@ -1063,6 +1167,185 @@ fun AlwaysOnShieldsTabContent(
                 )
             }
         }
+
+        // ==================== CARD 4: App Install Guard ====================
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(
+                width = if (isAutoBlockEnabled) 1.5.dp else 1.dp,
+                color = if (isAutoBlockEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("always_on_card_app_install")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isAutoBlockEnabled) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Apps,
+                            contentDescription = null,
+                            tint = if (isAutoBlockEnabled) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App Install Guard",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (isAutoBlockEnabled) {
+                                "Auto-blocking ${autoBlockedCategories.size} Play Store category(s)"
+                            } else {
+                                "Auto-block newly installed apps by Play Store category"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isAutoBlockEnabled,
+                        onCheckedChange = { enabled ->
+                            isAutoBlockEnabled = enabled
+                            prefsLoader.setAutoBlockEnabled(enabled)
+                        },
+                        modifier = Modifier.testTag("auto_block_categories_switch")
+                    )
+                }
+
+                AnimatedVisibility(visible = isAutoBlockEnabled) {
+                    OutlinedButton(
+                        onClick = { showAutoBlockCategoriesDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("configure_auto_block_categories_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Configure Categories (${autoBlockedCategories.size} selected)")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSafeSearchRedirectDialog) {
+        var draftUrl by remember(safeSearchRedirectUrl) { mutableStateOf(safeSearchRedirectUrl) }
+        AlertDialog(
+            onDismissRequest = { showSafeSearchRedirectDialog = false },
+            title = { Text("Safe Search Redirect URL", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter the URL opened when a blocked keyword query is intercepted:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = draftUrl,
+                        onValueChange = { draftUrl = it },
+                        singleLine = true,
+                        label = { Text("Redirect URL") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = draftUrl.trim().ifEmpty { "https://www.google.com/?safe=active" }
+                        safeSearchRedirectUrl = cleaned
+                        kwConfigPrefs.edit().putString("redirect_url", cleaned).apply()
+                        sendShieldConfigBroadcast(com.alhaq.amnishield.services.AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_BLOCKED_KEYWORD_LIST)
+                        showSafeSearchRedirectDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSafeSearchRedirectDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showAutoBlockCategoriesDialog) {
+        val categoryMap = listOf(
+            "0" to "Games",
+            "4" to "Social Apps",
+            "3" to "Video & Media Players",
+            "2" to "Audio & Music",
+            "1" to "Image & Photo",
+            "5" to "News & Magazines",
+            "6" to "Maps & Navigation",
+            "7" to "Productivity"
+        )
+        AlertDialog(
+            onDismissRequest = { showAutoBlockCategoriesDialog = false },
+            title = { Text("Select Categories to Auto-Block") },
+            text = {
+                Column {
+                    categoryMap.forEach { (id, label) ->
+                        val isChecked = autoBlockedCategories.contains(id)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    autoBlockedCategories = if (isChecked) {
+                                        autoBlockedCategories - id
+                                    } else {
+                                        autoBlockedCategories + id
+                                    }
+                                    prefsLoader.setAutoBlockCategories(autoBlockedCategories)
+                                }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Checkbox(
+                                checked = isChecked,
+                                onCheckedChange = { checked ->
+                                    autoBlockedCategories = if (checked) {
+                                        autoBlockedCategories + id
+                                    } else {
+                                        autoBlockedCategories - id
+                                    }
+                                    prefsLoader.setAutoBlockCategories(autoBlockedCategories)
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAutoBlockCategoriesDialog = false }) {
+                    Text("Done")
+                }
+            }
+        )
     }
 }
 

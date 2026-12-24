@@ -12,8 +12,8 @@ import com.alhaq.amnishield.R
 val InterFontFamily = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
     Font(R.font.inter_regular, FontWeight.Medium),
-    Font(R.font.inter_regular, FontWeight.SemiBold),
-    Font(R.font.inter_regular, FontWeight.Bold)
+    Font(R.font.inter_bold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold)
 )
 
 // Complete Material 3 typography ramp bound to Inter

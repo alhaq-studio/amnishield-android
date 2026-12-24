@@ -1,7 +1,6 @@
 package com.alhaq.amnishield.blockers
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
 import android.accessibilityservice.GestureDescription
 import android.content.res.Resources
 import android.graphics.Path
@@ -15,76 +14,515 @@ import com.alhaq.amnishield.utils.recycleCompat
 import java.util.ArrayDeque
 import java.util.Locale
 
+/**
+ * Scans accessibility text, search fields, and supported browser address bars for
+ * user-configured blocked keywords. Strictly respects node ownership: callers retain
+ * ownership of `rootNode`; all obtained/child nodes are recycled in `finally` blocks.
+ */
 class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
+
+    data class BrowserUrlBarInfo(
+        val displayUrlBarId: String,
+        val editUrlBarId: String? = null,
+        val browserSugggestionBoxId: String,
+        val suggestionBoxIndexOfGoBtn: Int = 0,
+        val isSuggestionEqualToGo: Boolean = false,
+    )
+
+    data class KeywordBlockerResult(
+        val isHomePressRequested: Boolean = false,
+        val resultDetectWord: String? = null,
+    )
+
+    lateinit var blockedKeyword: HashSet<String>
+
+    var redirectUrl: String = DEFAULT_REDIRECT_URL
+    var wholeWordOnly: Boolean = true
+    var isSearchAllTextFields: Boolean = false
+    var isUnsupportedBrowserBlockingOn: Boolean = false
+    var ignoredPackages: Set<String> = emptySet()
+
+    private val browserGuard = UnsupportedBrowserGuard(service)
+    private val verdictCache = LruCache<String, String>(CACHE_CAPACITY)
+    private val nonAlnumRegex = Regex("[^a-zA-Z0-9]+")
+    private val urlShapeRegex = Regex("([\\w-]+\\.)+[\\w-]+(/[^?#]*)?\\??([^#]*)?")
+
+    override fun applyCooldown(key: String, expireTimestampMs: Long) {
+        super.applyCooldown(normalizeToken(key), expireTimestampMs)
+        resetDetectionCache()
+    }
+
+    override fun isUnderCooldown(key: String): Boolean =
+        super.isUnderCooldown(normalizeToken(key))
+
+    fun resetDetectionCache() {
+        verdictCache.evictAll()
+    }
+
+    fun checkIfUserGettingFreaky(
+        rootNode: AccessibilityNodeInfo?,
+        event: AccessibilityEvent,
+    ): KeywordBlockerResult {
+        rootNode ?: return KeywordBlockerResult()
+        if (blockedKeyword.isEmpty()) return KeywordBlockerResult()
+
+        val eventPkg = event.packageName?.toString()
+        val windowPkg = rootNode.packageName?.toString()
+        if (isSelfPackage(eventPkg) || isSelfPackage(windowPkg)) {
+            return KeywordBlockerResult()
+        }
+
+        val targetPkg = windowPkg?.takeIf { it.isNotBlank() } ?: eventPkg
+        if (!targetPkg.isNullOrEmpty() && targetPkg in ignoredPackages) {
+            return KeywordBlockerResult()
+        }
+
+        browserGuard.isEnabled = isUnsupportedBrowserBlockingOn
+        if (isUnsupportedBrowserBlockingOn && browserGuard.shouldBlockEvent(event)) {
+            return KeywordBlockerResult(
+                isHomePressRequested = true,
+                resultDetectWord = UNSUPPORTED_BROWSER_MARKER,
+            )
+        }
+
+        var matchedKeyword = scanHierarchyForKeyword(rootNode, targetPkg)
+            ?: scanEventText(event)
+
+        val browserSpec = targetPkg?.let(URL_BAR_ID_LIST::get)
+            ?: return matchedKeyword?.let { KeywordBlockerResult(resultDetectWord = it) } ?: KeywordBlockerResult()
+
+        return handleBrowserMatch(rootNode, targetPkg, browserSpec, matchedKeyword)
+    }
+
+    fun performSmallUpwardScroll() {
+        val metrics = Resources.getSystem().displayMetrics
+        val xMid = metrics.widthPixels / 2f
+        val yStart = metrics.heightPixels * 0.75f
+        val yEnd = yStart - metrics.heightPixels * 0.10f
+        val strokePath = Path().apply {
+            moveTo(xMid, yStart)
+            lineTo(xMid, yEnd)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(strokePath, 0L, SCROLL_DURATION_MS))
+            .build()
+        service.dispatchGesture(gesture, null, null)
+    }
+
+    fun clearOffendingText(rootNode: AccessibilityNodeInfo?, event: AccessibilityEvent?): Boolean {
+        if (tryClearEventSource(event)) return true
+        rootNode ?: return false
+        if (tryClearFocusedInput(rootNode)) return true
+        return tryClearEditableDescendants(rootNode)
+    }
+
+    private fun scanHierarchyForKeyword(
+        rootNode: AccessibilityNodeInfo,
+        targetPkg: String?,
+    ): String? {
+        if (isSearchAllTextFields) {
+            val candidates = collectNodesByClasses(rootNode, GENERAL_TEXT_CLASSES)
+            return inspectAndRecycle(candidates) { node ->
+                matchKeyword(node.text) ?: matchKeyword(node.contentDescription)
+            }
+        }
+        if (targetPkg.isNullOrEmpty()) return null
+
+        val searchCandidates = collectNodesByClasses(rootNode, SEARCH_INPUT_CLASSES)
+        return inspectAndRecycle(searchCandidates) { node ->
+            if (!matchesSearchFieldHeuristics(node, targetPkg)) return@inspectAndRecycle null
+            matchKeyword(node.text)
+                ?: matchKeyword(node.contentDescription)
+                ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) matchKeyword(node.hintText) else null
+        }
+    }
+
+    private fun scanEventText(event: AccessibilityEvent): String? {
+        for (chunk in event.text) {
+            matchKeyword(chunk)?.let { return it }
+        }
+        return null
+    }
+
+    private fun handleBrowserMatch(
+        rootNode: AccessibilityNodeInfo,
+        pkg: String,
+        spec: BrowserUrlBarInfo,
+        existingMatch: String?,
+    ): KeywordBlockerResult {
+        val idPrefix = "$pkg:id/"
+        val urlNode = ViewBlocker.findElementById(rootNode, idPrefix + spec.displayUrlBarId)
+        try {
+            val hit = existingMatch
+                ?: readWebViewTitleMatch(rootNode)
+                ?: matchKeyword(urlNode?.text)
+                ?: return KeywordBlockerResult()
+
+            navigateAwayFromMatch(rootNode, idPrefix, spec, urlNode)
+            return KeywordBlockerResult(resultDetectWord = hit)
+        } finally {
+            urlNode?.recycleCompat()
+        }
+    }
+
+    private fun navigateAwayFromMatch(
+        rootNode: AccessibilityNodeInfo,
+        idPrefix: String,
+        spec: BrowserUrlBarInfo,
+        displayNode: AccessibilityNodeInfo?,
+    ) {
+        performSmallUpwardScroll()
+        Thread.sleep(UI_SETTLE_SHORT_MS)
+        displayNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        Thread.sleep(UI_SETTLE_SHORT_MS)
+
+        val editorId = spec.editUrlBarId ?: spec.displayUrlBarId
+        val editorNode = ViewBlocker.findElementById(rootNode, idPrefix + editorId)
+            ?: findEditableNodeByPackage(rootNode, idPrefix.substringBefore(':'))
+            ?: return
+
+        try {
+            val applied = setNodeText(editorNode, redirectUrl)
+            if (!applied) return
+            Thread.sleep(UI_SETTLE_LONG_MS)
+            clickSuggestionOrGo(rootNode, idPrefix, spec)
+        } finally {
+            editorNode.recycleCompat()
+        }
+    }
+
+    private fun clickSuggestionOrGo(
+        rootNode: AccessibilityNodeInfo,
+        idPrefix: String,
+        spec: BrowserUrlBarInfo,
+    ) {
+        val suggestionContainer = ViewBlocker.findElementById(rootNode, idPrefix + spec.browserSugggestionBoxId)
+            ?: return
+        try {
+            if (spec.isSuggestionEqualToGo) {
+                suggestionContainer.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return
+            }
+            val goChild = suggestionContainer.getChild(spec.suggestionBoxIndexOfGoBtn) ?: return
+            try {
+                goChild.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            } finally {
+                goChild.recycleCompat()
+            }
+        } finally {
+            suggestionContainer.recycleCompat()
+        }
+    }
+
+    private fun readWebViewTitleMatch(rootNode: AccessibilityNodeInfo): String? {
+        val webViews = collectNodesByClasses(rootNode, WEBVIEW_CLASS_ONLY, stopAfterFirst = true)
+        return inspectAndRecycle(webViews) { matchKeyword(it.text) }
+    }
+
+    private fun matchKeyword(source: CharSequence?): String? {
+        if (source.isNullOrBlank() || blockedKeyword.isEmpty()) return null
+        val text = source.toString()
+        verdictCache.get(text)?.let { cached ->
+            return if (cached == CACHE_CLEAN_SENTINEL) null else cached
+        }
+
+        val lowerText = text.lowercase(Locale.ROOT)
+        val spacedText = lowerText.replace(nonAlnumRegex, " ").trim()
+        val tokenSet = tokenizeWithQueryParams(text)
+
+        for (rawEntry in blockedKeyword) {
+            val needle = normalizeToken(rawEntry)
+            if (needle.isEmpty()) continue
+            val isHit = when {
+                !wholeWordOnly -> lowerText.contains(needle)
+                ' ' in needle -> " $spacedText ".contains(" $needle ")
+                else -> needle in tokenSet
+            }
+            if (isHit && !isUnderCooldown(needle)) {
+                verdictCache.put(text, needle)
+                return needle
+            }
+        }
+
+        verdictCache.put(text, CACHE_CLEAN_SENTINEL)
+        return null
+    }
+
+    private fun tokenizeWithQueryParams(input: String): Set<String> {
+        val tokens = mutableSetOf<String>()
+        collectWords(input, tokens)
+        val queryString = urlShapeRegex.find(input)?.groups?.get(3)?.value ?: return tokens
+        for (pair in queryString.split('&')) {
+            val sep = pair.indexOf('=')
+            if (sep >= 0) {
+                collectWords(pair.substring(0, sep), tokens)
+                collectWords(pair.substring(sep + 1), tokens)
+            }
+        }
+        return tokens
+    }
+
+    private fun collectWords(segment: String, sink: MutableSet<String>) {
+        for (piece in segment.split(nonAlnumRegex)) {
+            if (piece.isNotEmpty()) {
+                sink.add(piece.lowercase(Locale.ROOT))
+            }
+        }
+    }
+
+    private fun isSelfPackage(pkg: String?): Boolean {
+        if (pkg.isNullOrBlank()) return false
+        return pkg.equals(SELF_PKG_PRIMARY, ignoreCase = true) ||
+            pkg.equals(SELF_PKG_LEGACY, ignoreCase = true) ||
+            pkg.startsWith("$SELF_PKG_LEGACY.", ignoreCase = true)
+    }
+
+    private fun matchesSearchFieldHeuristics(node: AccessibilityNodeInfo, pkg: String): Boolean {
+        val cls = node.className?.toString()
+        if (!node.isEditable && (cls == null || cls !in SEARCH_INPUT_CLASSES)) return false
+
+        val resId = node.viewIdResourceName?.lowercase(Locale.ROOT)?.removePrefix("$pkg:")
+        if (containsSearchHint(resId)) return true
+        if (containsSearchHint(node.contentDescription?.toString()?.lowercase(Locale.ROOT))) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            containsSearchHint(node.hintText?.toString()?.lowercase(Locale.ROOT))
+        ) {
+            return true
+        }
+
+        val parent = node.parent ?: return false
+        val parentResId = try {
+            parent.viewIdResourceName?.lowercase(Locale.ROOT)
+        } finally {
+            parent.recycleCompat()
+        }
+        return containsSearchHint(parentResId)
+    }
+
+    private fun containsSearchHint(candidate: String?): Boolean =
+        !candidate.isNullOrEmpty() && SEARCH_HINTS.any(candidate::contains)
+
+    private fun collectNodesByClasses(
+        rootNode: AccessibilityNodeInfo,
+        targetClasses: Set<String>,
+        stopAfterFirst: Boolean = false,
+    ): List<AccessibilityNodeInfo> {
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        try {
+            queue.addLast(rootNode.obtainCopyCompat())
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                try {
+                    val cls = current.className?.toString()
+                    if (cls != null && cls in targetClasses) {
+                        matches.add(current.obtainCopyCompat())
+                        if (stopAfterFirst) return matches
+                    }
+                    val count = current.childCount
+                    for (i in 0 until count) {
+                        current.getChild(i)?.let(queue::addLast)
+                    }
+                } finally {
+                    current.recycleCompat()
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().recycleCompat()
+            }
+        }
+        return matches
+    }
+
+    private fun findEditableNodeByPackage(
+        rootNode: AccessibilityNodeInfo,
+        expectedPkg: String,
+    ): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        try {
+            queue.addLast(rootNode.obtainCopyCompat())
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                try {
+                    if (current.packageName?.toString() == expectedPkg &&
+                        current.className?.toString() == EDIT_TEXT_CLASS
+                    ) {
+                        return current.obtainCopyCompat()
+                    }
+                    for (i in 0 until current.childCount) {
+                        current.getChild(i)?.let(queue::addLast)
+                    }
+                } finally {
+                    current.recycleCompat()
+                }
+            }
+        } finally {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().recycleCompat()
+            }
+        }
+        return null
+    }
+
+    private fun inspectAndRecycle(
+        nodes: List<AccessibilityNodeInfo>,
+        predicate: (AccessibilityNodeInfo) -> String?,
+    ): String? {
+        return try {
+            for (node in nodes) {
+                predicate(node)?.let { return it }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            for (node in nodes) {
+                node.recycleCompat()
+            }
+        }
+    }
+
+    private fun tryClearEventSource(event: AccessibilityEvent?): Boolean {
+        val source = runCatching { event?.source }.getOrNull() ?: return false
+        return try {
+            isEditableField(source) && setNodeText(source, "")
+        } catch (_: Exception) {
+            false
+        } finally {
+            source.recycleCompat()
+        }
+    }
+
+    private fun tryClearFocusedInput(rootNode: AccessibilityNodeInfo): Boolean {
+        val focused = runCatching { rootNode.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+            ?: return false
+        return try {
+            isEditableField(focused) && setNodeText(focused, "")
+        } catch (_: Exception) {
+            false
+        } finally {
+            focused.recycleCompat()
+        }
+    }
+
+    private fun tryClearEditableDescendants(rootNode: AccessibilityNodeInfo): Boolean {
+        val editables = collectEditableNodes(rootNode, maxCount = MAX_EDITABLE_CANDIDATES)
+        return try {
+            val matchedHit = editables.any { node ->
+                val text = node.text?.toString()
+                !text.isNullOrBlank() && matchKeyword(text) != null && setNodeText(node, "")
+            }
+            if (matchedHit) return true
+            editables.any { node ->
+                !node.text.isNullOrBlank() && setNodeText(node, "")
+            }
+        } finally {
+            for (node in editables) {
+                node.recycleCompat()
+            }
+        }
+    }
+
+    private fun collectEditableNodes(
+        rootNode: AccessibilityNodeInfo,
+        maxCount: Int,
+    ): List<AccessibilityNodeInfo> {
+        val found = mutableListOf<AccessibilityNodeInfo>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        try {
+            queue.addLast(rootNode.obtainCopyCompat())
+            while (queue.isNotEmpty() && found.size < maxCount) {
+                val current = queue.removeFirst()
+                try {
+                    if (isEditableField(current)) {
+                        found.add(current.obtainCopyCompat())
+                    }
+                    for (i in 0 until current.childCount) {
+                        current.getChild(i)?.let(queue::addLast)
+                    }
+                } finally {
+                    current.recycleCompat()
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().recycleCompat()
+            }
+        }
+        return found
+    }
+
+    private fun isEditableField(node: AccessibilityNodeInfo): Boolean {
+        val cls = node.className?.toString().orEmpty()
+        return node.isEditable ||
+            cls in SEARCH_INPUT_CLASSES ||
+            cls.contains("EditText", ignoreCase = true)
+    }
+
+    private fun setNodeText(node: AccessibilityNodeInfo, value: String): Boolean {
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+        }
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun normalizeToken(raw: String): String = raw.trim().lowercase(Locale.ROOT)
+
     companion object {
         const val DEFAULT_REDIRECT_URL = "https://www.youtube.com/watch?v=x31tDT-4fQw&t=1s"
-        private const val SAFE_STRING_TOKEN = "||SAFE||"
 
-        private val TEXT_NODE_CLASS_NAMES = setOf(
+        private const val CACHE_CAPACITY = 200
+        private const val CACHE_CLEAN_SENTINEL = "||SAFE||"
+        private const val MAX_EDITABLE_CANDIDATES = 10
+        private const val SCROLL_DURATION_MS = 200L
+        private const val UI_SETTLE_SHORT_MS = 200L
+        private const val UI_SETTLE_LONG_MS = 300L
+        private const val UNSUPPORTED_BROWSER_MARKER = "/ unsupported browser"
+        private const val SELF_PKG_PRIMARY = "com.alhaq.amnishield"
+        private const val SELF_PKG_LEGACY = "com.alhaq.deenshield"
+        private const val EDIT_TEXT_CLASS = "android.widget.EditText"
+
+        private val WEBVIEW_CLASS_ONLY = setOf("android.webkit.WebView")
+        private val GENERAL_TEXT_CLASSES = setOf(
             "android.widget.TextView",
-            "android.widget.EditText",
-            "android.widget.Button"
+            EDIT_TEXT_CLASS,
+            "android.widget.Button",
         )
-
-        private val SEARCH_FIELD_CLASS_NAMES = setOf(
-            "android.widget.EditText",
+        private val SEARCH_INPUT_CLASSES = setOf(
+            EDIT_TEXT_CLASS,
             "android.widget.AutoCompleteTextView",
-            "android.widget.SearchView"
+            "android.widget.SearchView",
+        )
+        private val SEARCH_HINTS = listOf(
+            "search", "find", "discover", "query", "omnibox",
+            "url", "address", "browser", "look", "explore",
         )
 
-        private val SEARCH_KEYWORD_HINTS = listOf(
-            "search",
-            "find",
-            "discover",
-            "query",
-            "omnibox",
-            "url",
-            "address",
-            "browser",
-            "look",
-            "explore"
+        private val CHROMIUM_SPEC = BrowserUrlBarInfo(
+            displayUrlBarId = "url_bar",
+            browserSugggestionBoxId = "omnibox_suggestions_dropdown",
+        )
+        private val SAMSUNG_SPEC = BrowserUrlBarInfo(
+            displayUrlBarId = "location_bar_edit_text",
+            browserSugggestionBoxId = "url_bar_suggestions_list",
         )
 
-        val URL_BAR_ID_LIST = mapOf(
-            "com.android.chrome" to BrowserUrlBarInfo(
-                displayUrlBarId = "url_bar",
-                browserSugggestionBoxId = "omnibox_suggestions_dropdown"
-            ),
-            "com.google.android.apps.chrome" to BrowserUrlBarInfo(
-                displayUrlBarId = "url_bar",
-                browserSugggestionBoxId = "omnibox_suggestions_dropdown"
-            ),
-            "com.chrome.beta" to BrowserUrlBarInfo(
-                displayUrlBarId = "url_bar",
-                browserSugggestionBoxId = "omnibox_suggestions_dropdown"
-            ),
-            "com.brave.browser" to BrowserUrlBarInfo(
-                displayUrlBarId = "url_bar",
-                browserSugggestionBoxId = "omnibox_suggestions_dropdown"
-            ),
-            "com.microsoft.emmx" to BrowserUrlBarInfo(
-                displayUrlBarId = "url_bar",
-                browserSugggestionBoxId = "omnibox_suggestions_dropdown"
-            ),
-            "com.sec.android.app.sbrowser" to BrowserUrlBarInfo(
-                displayUrlBarId = "location_bar_edit_text",
-                browserSugggestionBoxId = "url_bar_suggestions_list"
-            ),
-            "com.sec.android.app.sbrowser.beta" to BrowserUrlBarInfo(
-                displayUrlBarId = "location_bar_edit_text",
-                browserSugggestionBoxId = "url_bar_suggestions_list"
-            ),
+        val URL_BAR_ID_LIST: Map<String, BrowserUrlBarInfo> = mapOf(
+            "com.android.chrome" to CHROMIUM_SPEC,
+            "com.google.android.apps.chrome" to CHROMIUM_SPEC,
+            "com.chrome.beta" to CHROMIUM_SPEC,
+            "com.brave.browser" to CHROMIUM_SPEC,
+            "com.microsoft.emmx" to CHROMIUM_SPEC,
+            "com.vivaldi.browser" to CHROMIUM_SPEC,
+            "com.kiwibrowser.browser" to CHROMIUM_SPEC,
+            "com.sec.android.app.sbrowser" to SAMSUNG_SPEC,
+            "com.sec.android.app.sbrowser.beta" to SAMSUNG_SPEC,
             "com.duckduckgo.mobile.android" to BrowserUrlBarInfo(
                 displayUrlBarId = "omnibarTextInput",
-                browserSugggestionBoxId = "autoCompleteSuggestionsList"
-            ),
-            "com.vivaldi.browser" to BrowserUrlBarInfo(
-                displayUrlBarId = "url_bar",
-                browserSugggestionBoxId = "omnibox_suggestions_dropdown"
-            ),
-            "com.kiwibrowser.browser" to BrowserUrlBarInfo(
-                displayUrlBarId = "url_bar",
-                browserSugggestionBoxId = "omnibox_suggestions_dropdown"
+                browserSugggestionBoxId = "autoCompleteSuggestionsList",
             ),
             "org.mozilla.firefox" to BrowserUrlBarInfo(
                 displayUrlBarId = "mozac_browser_toolbar_url_view",
@@ -93,582 +531,8 @@ class KeywordBlocker(val service: AccessibilityService) : BaseBlocker() {
             "com.opera.browser" to BrowserUrlBarInfo(
                 displayUrlBarId = "url_field",
                 browserSugggestionBoxId = "right_state_button",
-                isSuggestionEqualToGo = true
+                isSuggestionEqualToGo = true,
             ),
         )
     }
-
-    lateinit var blockedKeyword: HashSet<String>
-
-    var redirectUrl: String = DEFAULT_REDIRECT_URL
-    var wholeWordOnly: Boolean = true
-    var isSearchAllTextFields = false
-    var isUnsupportedBrowserBlockingOn = false
-    var ignoredPackages: Set<String> = emptySet()
-
-    private val browserBlocker = BrowserBlocker(service)
-    private val detectionCache = LruCache<String, String>(200)
-    private val wordSplitRegex = Regex("[^a-zA-Z0-9]+")
-
-    private val recursionResultNodes: MutableList<AccessibilityNodeInfo> = mutableListOf()
-
-    override fun applyCooldown(key: String, expireTimestampMs: Long) {
-        super.applyCooldown(key.trim().lowercase(Locale.ROOT), expireTimestampMs)
-        resetDetectionCache()
-    }
-
-    override fun isUnderCooldown(key: String): Boolean {
-        return super.isUnderCooldown(key.trim().lowercase(Locale.ROOT))
-    }
-
-    private fun containsBlockedKeyword(text: CharSequence?): String? {
-        if (text.isNullOrBlank()) return null
-        if (blockedKeyword.isEmpty()) return null
-
-        val rawText = text.toString()
-        val cachedResult = detectionCache.get(rawText)
-        if (cachedResult != null) {
-            return if (cachedResult == SAFE_STRING_TOKEN) null else cachedResult
-        }
-
-        val rawLower = rawText.lowercase(Locale.ROOT)
-        val normalizedSpaces = rawLower.replace(wordSplitRegex, " ").trim()
-        val words = parseTextForKeywords(rawText)
-
-        for (keyword in blockedKeyword) {
-            val kw = keyword.trim().lowercase(Locale.ROOT)
-            if (kw.isEmpty()) continue
-            val matched = if (wholeWordOnly) {
-                if (kw.contains(' ')) {
-                    " $normalizedSpaces ".contains(" $kw ")
-                } else {
-                    words.contains(kw)
-                }
-            } else {
-                rawLower.contains(kw)
-            }
-            if (matched && !isUnderCooldown(kw)) {
-                detectionCache.put(rawText, kw)
-                return kw
-            }
-        }
-
-        detectionCache.put(rawText, SAFE_STRING_TOKEN)
-        return null
-    }
-
-    fun resetDetectionCache() {
-        detectionCache.evictAll()
-    }
-
-    private fun parseTextForKeywords(input: String): Set<String> {
-        fun extractWords(text: String): Set<String> {
-            return text.split(wordSplitRegex)
-                .filter { it.isNotEmpty() }
-                .map { it.lowercase(Locale.ROOT) }
-                .toSet()
-        }
-
-        val urlPattern = "([\\w-]+\\.)+[\\w-]+(/[^?#]*)?\\??([^#]*)?"
-        val regex = Regex(urlPattern)
-        val words = mutableSetOf<String>()
-
-        if (regex.find(input) != null) {
-            words.addAll(extractWords(input))
-            regex.find(input)?.groups?.get(3)?.value?.let { queryParams ->
-                queryParams.split('&').forEach { param ->
-                    if ('=' in param) {
-                        val (key, value) = param.split('=', limit = 2)
-                        words.addAll(extractWords(key))
-                        words.addAll(extractWords(value))
-                    }
-                }
-            }
-        } else {
-            words.addAll(extractWords(input))
-        }
-
-        return words
-    }
-
-    fun checkIfUserGettingFreaky(
-        rootNode: AccessibilityNodeInfo?,
-        event: AccessibilityEvent
-    ): KeywordBlockerResult {
-        rootNode ?: return KeywordBlockerResult()
-        if (blockedKeyword.isEmpty()) return KeywordBlockerResult()
-
-        val packageName = event.packageName?.toString()
-        val rootPackage = rootNode.packageName?.toString()
-        
-        // Never let keyword blocker act on AmniShield itself
-        if ((packageName != null && (
-            packageName.equals("com.alhaq.amnishield", ignoreCase = true) ||
-            packageName.equals("com.alhaq.deenshield", ignoreCase = true) ||
-            packageName.startsWith("com.alhaq.deenshield.", ignoreCase = true)
-        )) || (rootPackage != null && (
-            rootPackage.equals("com.alhaq.amnishield", ignoreCase = true) ||
-            rootPackage.equals("com.alhaq.deenshield", ignoreCase = true) ||
-            rootPackage.startsWith("com.alhaq.deenshield.", ignoreCase = true)
-        ))) {
-            return KeywordBlockerResult()
-        }
-        
-        // CRITICAL: Check ignored packages BEFORE any text scanning
-        // This prevents blocking system apps like Settings, launchers, etc.
-        val effectivePackage = rootPackage?.takeIf { it.isNotBlank() } ?: packageName
-        if (!effectivePackage.isNullOrEmpty() && ignoredPackages.contains(effectivePackage)) {
-            return KeywordBlockerResult()
-        }
-
-        browserBlocker.isTurnedOn = isUnsupportedBrowserBlockingOn
-        if (isUnsupportedBrowserBlockingOn && browserBlocker.isAppBrowser(event)) {
-            return KeywordBlockerResult(isHomePressRequested = true, resultDetectWord = "/ unsupported browser")
-        }
-
-        var detectedAdultKeyword: String? = null
-
-        if (isSearchAllTextFields) {
-            recursionResultNodes.clear()
-            for (className in TEXT_NODE_CLASS_NAMES) {
-                findNodesByClassName(rootNode, className, false)
-            }
-
-            try {
-                for (node in recursionResultNodes) {
-                    val textKeyword = containsBlockedKeyword(node.text)
-                    if (textKeyword != null) {
-                        detectedAdultKeyword = textKeyword
-                        break
-                    }
-                    val descKeyword = containsBlockedKeyword(node.contentDescription)
-                    if (descKeyword != null) {
-                        detectedAdultKeyword = descKeyword
-                        break
-                    }
-                }
-            } catch (_: Exception) {
-            } finally {
-                recursionResultNodes.forEach { it.recycleCompat() }
-                recursionResultNodes.clear()
-            }
-        } else if (!effectivePackage.isNullOrEmpty()) {
-            recursionResultNodes.clear()
-            for (className in SEARCH_FIELD_CLASS_NAMES) {
-                findNodesByClassName(rootNode, className, false)
-            }
-
-            try {
-                for (node in recursionResultNodes) {
-                    if (!isLikelySearchField(node, effectivePackage)) continue
-
-                    val textKeyword = containsBlockedKeyword(node.text)
-                    if (textKeyword != null) {
-                        detectedAdultKeyword = textKeyword
-                        break
-                    }
-                    val descKeyword = containsBlockedKeyword(node.contentDescription)
-                    if (descKeyword != null) {
-                        detectedAdultKeyword = descKeyword
-                        break
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val hintKeyword = containsBlockedKeyword(node.hintText)
-                        if (hintKeyword != null) {
-                            detectedAdultKeyword = hintKeyword
-                            break
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            } finally {
-                recursionResultNodes.forEach { it.recycleCompat() }
-                recursionResultNodes.clear()
-            }
-        }
-
-        if (detectedAdultKeyword == null) {
-            event.text.forEach { entry ->
-                containsBlockedKeyword(entry)?.let {
-                    detectedAdultKeyword = it
-                    return@forEach
-                }
-            }
-        }
-
-        val urlBarInfo = effectivePackage?.let { URL_BAR_ID_LIST[it] }
-        if (urlBarInfo == null) {
-            return if (detectedAdultKeyword != null) {
-                KeywordBlockerResult(isHomePressRequested = false, resultDetectWord = detectedAdultKeyword)
-            } else {
-                KeywordBlockerResult()
-            }
-        }
-
-        val idPrefixPart = "$effectivePackage:id/"
-        val displayUrlTextNode =
-            ViewBlocker.findElementById(rootNode, idPrefixPart + urlBarInfo.displayUrlBarId)
-
-        try {
-            if (detectedAdultKeyword == null) {
-                detectedAdultKeyword = searchKeywordsInWebViewTitle(rootNode)
-                    ?: containsBlockedKeyword(displayUrlTextNode?.text)
-                    ?: return KeywordBlockerResult()
-            }
-
-            performSmallUpwardScroll()
-            Thread.sleep(200)
-            displayUrlTextNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            Thread.sleep(200)
-
-            val editUrlBarId = urlBarInfo.editUrlBarId ?: urlBarInfo.displayUrlBarId
-            val editUrlBar = ViewBlocker.findElementById(rootNode, idPrefixPart + editUrlBarId)
-                ?: findFirstEditableField(rootNode, effectivePackage)
-
-            if (editUrlBar == null) {
-                return KeywordBlockerResult(isHomePressRequested = false, resultDetectWord = detectedAdultKeyword)
-            }
-
-            try {
-                editUrlBar.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        redirectUrl
-                    )
-                })
-                Thread.sleep(300)
-                
-                val goBtnNode =
-                    ViewBlocker.findElementById(rootNode, idPrefixPart + urlBarInfo.browserSugggestionBoxId)
-                if (goBtnNode == null) {
-                    return KeywordBlockerResult(resultDetectWord = detectedAdultKeyword)
-                }
-                
-                try {
-                    if (urlBarInfo.isSuggestionEqualToGo) {
-                        goBtnNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    } else {
-                        val goNode = goBtnNode.getChild(urlBarInfo.suggestionBoxIndexOfGoBtn)
-                        if (goNode != null) {
-                            try {
-                                goNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            } finally {
-                                goNode.recycleCompat()
-                            }
-                        } else {
-                            return KeywordBlockerResult(resultDetectWord = detectedAdultKeyword)
-                        }
-                    }
-                } finally {
-                    goBtnNode.recycleCompat()
-                }
-            } finally {
-                editUrlBar.recycleCompat()
-            }
-        } finally {
-            displayUrlTextNode?.recycleCompat()
-        }
-
-        return KeywordBlockerResult(resultDetectWord = detectedAdultKeyword)
-    }
-
-    private fun searchKeywordsInWebViewTitle(rootNode: AccessibilityNodeInfo): String? {
-        recursionResultNodes.clear()
-        return try {
-            findNodesByClassName(rootNode, "android.webkit.WebView")
-            val webView = recursionResultNodes.getOrNull(0)
-            containsBlockedKeyword(webView?.text)
-        } catch (_: Exception) {
-            null
-        } finally {
-            recursionResultNodes.forEach { it.recycleCompat() }
-            recursionResultNodes.clear()
-        }
-    }
-
-    private fun findFirstEditableField(
-        rootNode: AccessibilityNodeInfo,
-        packageName: String?
-    ): AccessibilityNodeInfo? {
-        packageName ?: return null
-        val nodesToVisit: ArrayDeque<AccessibilityNodeInfo> = ArrayDeque()
-        nodesToVisit.add(rootNode.obtainCopyCompat())
-        try {
-            while (nodesToVisit.isNotEmpty()) {
-                val node = nodesToVisit.removeFirst()
-                try {
-                    if (node.packageName == packageName && node.className == "android.widget.EditText") {
-                        return node.obtainCopyCompat()
-                    }
-                    for (i in 0 until node.childCount) {
-                        val child = node.getChild(i)
-                        if (child != null) {
-                            nodesToVisit.addLast(child)
-                        }
-                    }
-                } finally {
-                    node.recycleCompat()
-                }
-            }
-        } finally {
-            while (nodesToVisit.isNotEmpty()) {
-                nodesToVisit.removeFirst().recycleCompat()
-            }
-        }
-        return null
-    }
-
-    private fun findNodesByClassName(
-        node: AccessibilityNodeInfo?,
-        targetClassName: String,
-        returnOnFirstResult: Boolean = true
-    ) {
-        node ?: return
-
-        if (node.className == targetClassName) {
-            recursionResultNodes.add(node.obtainCopyCompat())
-            if (returnOnFirstResult) return
-        }
-
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i)
-            if (child != null) {
-                try {
-                    findNodesByClassName(child, targetClassName, returnOnFirstResult)
-                } finally {
-                    child.recycleCompat()
-                }
-                if (returnOnFirstResult && recursionResultNodes.isNotEmpty()) return
-            }
-        }
-    }
-
-    private fun isLikelySearchField(node: AccessibilityNodeInfo, packageName: String): Boolean {
-        val className = node.className?.toString()
-        val isEditableField = node.isEditable || (className != null && SEARCH_FIELD_CLASS_NAMES.contains(className))
-        if (!isEditableField) return false
-
-        val viewId = node.viewIdResourceName?.lowercase(Locale.ROOT)
-        if (!viewId.isNullOrEmpty()) {
-            val strippedId = if (viewId.startsWith("$packageName:")) {
-                viewId.removePrefix("$packageName:")
-            } else {
-                viewId
-            }
-            if (SEARCH_KEYWORD_HINTS.any { strippedId.contains(it) }) return true
-        }
-
-        val description = node.contentDescription?.toString()?.lowercase(Locale.ROOT)
-        if (!description.isNullOrEmpty() && SEARCH_KEYWORD_HINTS.any { description.contains(it) }) {
-            return true
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val hint = node.hintText?.toString()?.lowercase(Locale.ROOT)
-            if (!hint.isNullOrEmpty() && SEARCH_KEYWORD_HINTS.any { hint.contains(it) }) {
-                return true
-            }
-        }
-
-        val parentNode = node.parent
-        val parentId = try {
-            parentNode?.viewIdResourceName?.lowercase(Locale.ROOT)
-        } finally {
-            parentNode?.recycleCompat()
-        }
-        if (!parentId.isNullOrEmpty() && SEARCH_KEYWORD_HINTS.any { parentId.contains(it) }) {
-            return true
-        }
-
-        return false
-    }
-
-    fun performSmallUpwardScroll() {
-        val path = Path()
-        val screenHeight = Resources.getSystem().displayMetrics.heightPixels
-        val startY = (screenHeight * 0.75).toFloat()
-        val endY = startY - (screenHeight * 0.1).toFloat()
-        val centerX = Resources.getSystem().displayMetrics.widthPixels / 2f
-
-        path.moveTo(centerX, startY)
-        path.lineTo(centerX, endY)
-
-        val gestureBuilder = GestureDescription.Builder()
-        val gestureStroke = GestureDescription.StrokeDescription(
-            path,
-            0,
-            200
-        )
-
-        val gesture = gestureBuilder
-            .addStroke(gestureStroke)
-            .build()
-
-        service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                super.onCompleted(gestureDescription)
-            }
-
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                super.onCancelled(gestureDescription)
-            }
-        }, null)
-    }
-
-    fun clearOffendingText(rootNode: AccessibilityNodeInfo?, event: AccessibilityEvent?): Boolean {
-        var cleared = false
-
-        // 1. Try event.source if it is editable or an input field
-        val sourceNode = try { event?.source } catch (_: Exception) { null }
-        if (sourceNode != null) {
-            try {
-                if (isEditableOrInputField(sourceNode)) {
-                    cleared = sourceNode.performAction(
-                        AccessibilityNodeInfo.ACTION_SET_TEXT,
-                        Bundle().apply {
-                            putCharSequence(
-                                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                ""
-                            )
-                        }
-                    )
-                }
-            } catch (_: Exception) {
-            } finally {
-                sourceNode.recycleCompat()
-            }
-        }
-
-        if (cleared) return true
-
-        // 2. Try currently focused input node
-        rootNode ?: return false
-        val focusedNode = try { rootNode.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (_: Exception) { null }
-        if (focusedNode != null) {
-            try {
-                if (isEditableOrInputField(focusedNode)) {
-                    cleared = focusedNode.performAction(
-                        AccessibilityNodeInfo.ACTION_SET_TEXT,
-                        Bundle().apply {
-                            putCharSequence(
-                                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                ""
-                            )
-                        }
-                    )
-                }
-            } catch (_: Exception) {
-            } finally {
-                focusedNode.recycleCompat()
-            }
-        }
-
-        if (cleared) return true
-
-        // 3. Search editable nodes in the tree containing the blocked keyword or search fields
-        val packageName = event?.packageName?.toString() ?: rootNode.packageName?.toString()
-        val editableNodes = findEditableNodes(rootNode, packageName)
-        try {
-            for (node in editableNodes) {
-                val text = node.text?.toString()
-                if (!text.isNullOrBlank() && containsBlockedKeyword(text) != null) {
-                    val didClear = node.performAction(
-                        AccessibilityNodeInfo.ACTION_SET_TEXT,
-                        Bundle().apply {
-                            putCharSequence(
-                                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                ""
-                            )
-                        }
-                    )
-                    if (didClear) {
-                        cleared = true
-                        break
-                    }
-                }
-            }
-            // Fallback: if not cleared yet and an editable field is present with non-empty text
-            if (!cleared && editableNodes.isNotEmpty()) {
-                for (node in editableNodes) {
-                    val text = node.text?.toString()
-                    if (!text.isNullOrBlank()) {
-                        val didClear = node.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            Bundle().apply {
-                                putCharSequence(
-                                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                    ""
-                                )
-                            }
-                        )
-                        if (didClear) {
-                            cleared = true
-                            break
-                        }
-                    }
-                }
-            }
-        } finally {
-            for (node in editableNodes) {
-                node.recycleCompat()
-            }
-        }
-
-        return cleared
-    }
-
-    private fun isEditableOrInputField(node: AccessibilityNodeInfo): Boolean {
-        val className = node.className?.toString() ?: ""
-        return node.isEditable ||
-                className == "android.widget.EditText" ||
-                className == "android.widget.AutoCompleteTextView" ||
-                className == "android.widget.SearchView" ||
-                className.contains("EditText", ignoreCase = true)
-    }
-
-    private fun findEditableNodes(
-        rootNode: AccessibilityNodeInfo,
-        packageName: String?
-    ): List<AccessibilityNodeInfo> {
-        val results = mutableListOf<AccessibilityNodeInfo>()
-        val nodesToVisit = ArrayDeque<AccessibilityNodeInfo>()
-        try {
-            nodesToVisit.add(rootNode.obtainCopyCompat())
-            while (nodesToVisit.isNotEmpty() && results.size < 10) {
-                val current = nodesToVisit.removeFirst()
-                try {
-                    if (isEditableOrInputField(current)) {
-                        results.add(current.obtainCopyCompat())
-                    }
-                    for (i in 0 until current.childCount) {
-                        val child = current.getChild(i)
-                        if (child != null) {
-                            nodesToVisit.addLast(child)
-                        }
-                    }
-                } finally {
-                    current.recycleCompat()
-                }
-            }
-        } catch (_: Exception) {
-        } finally {
-            while (nodesToVisit.isNotEmpty()) {
-                nodesToVisit.removeFirst().recycleCompat()
-            }
-        }
-        return results
-    }
-
-    data class BrowserUrlBarInfo(
-        val displayUrlBarId: String,
-        val editUrlBarId: String? = null,
-        val browserSugggestionBoxId: String,
-        val suggestionBoxIndexOfGoBtn: Int = 0,
-        val isSuggestionEqualToGo: Boolean = false
-    )
-
-    data class KeywordBlockerResult(
-        val isHomePressRequested: Boolean = false,
-        val resultDetectWord: String? = null
-    )
 }

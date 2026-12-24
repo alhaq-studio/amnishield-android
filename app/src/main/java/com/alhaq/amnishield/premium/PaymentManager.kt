@@ -30,7 +30,7 @@ object PaymentManager {
     }
 
     /**
-     * Start Stripe Checkout session via Supabase Edge Function for Universal & F-Droid builds.
+     * Start Stripe Checkout session via Supabase Edge Function for F-Droid / direct FOSS builds.
      */
     fun openStripeCheckout(
         context: Context,

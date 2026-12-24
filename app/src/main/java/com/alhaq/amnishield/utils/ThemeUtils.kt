@@ -12,6 +12,7 @@ object ThemeUtils {
     const val KEY_THEME_STYLE = "theme_style"
     const val THEME_SYSTEM = "system"
     const val THEME_EMERALD = "emerald"
+    const val THEME_EMERALD_DARK = "emerald_dark"
     const val THEME_PURPLE = "purple"
     const val THEME_SUNSET = "sunset"
     const val THEME_FOUNDER = "founder"
@@ -27,7 +28,9 @@ object ThemeUtils {
         val themeId = resolveTheme(activity)
         activity.setTheme(themeId)
 
-        val isDark = themeId == R.style.Theme_AmniShield_Purple || themeId == R.style.Theme_AmniShield_Gradient
+        val isDark = themeId == R.style.Theme_AmniShield_EmeraldDark ||
+            themeId == R.style.Theme_AmniShield_Purple ||
+            themeId == R.style.Theme_AmniShield_Founder
         try {
             WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
                 isAppearanceLightStatusBars = !isDark
@@ -44,21 +47,14 @@ object ThemeUtils {
             .getString(KEY_THEME_STYLE, THEME_SYSTEM) ?: THEME_SYSTEM
 
         return when (themeStyle) {
-            THEME_FOUNDER, "founder_obsidian" -> R.style.Theme_AmniShield_Purple
+            THEME_FOUNDER, "founder_obsidian" -> R.style.Theme_AmniShield_Founder
             THEME_PURPLE, "cosmic" -> R.style.Theme_AmniShield_Purple
             THEME_EMERALD -> R.style.Theme_AmniShield_Emerald
+            THEME_EMERALD_DARK -> R.style.Theme_AmniShield_EmeraldDark
             THEME_SUNSET -> R.style.Theme_AmniShield_Sunset
-            "gradient" -> R.style.Theme_AmniShield_Gradient
-            THEME_SYSTEM -> {
-                if (isSystemInDarkMode(context)) {
-                    R.style.Theme_AmniShield_Purple
-                } else {
-                    R.style.Theme_AmniShield_Emerald
-                }
-            }
             else -> {
                 if (isSystemInDarkMode(context)) {
-                    R.style.Theme_AmniShield_Purple
+                    R.style.Theme_AmniShield_EmeraldDark
                 } else {
                     R.style.Theme_AmniShield_Emerald
                 }
@@ -75,17 +71,11 @@ object ThemeUtils {
             THEME_FOUNDER, "founder_obsidian" -> AppTheme.FOUNDER_OBSIDIAN
             THEME_SUNSET -> AppTheme.SUNSET_GLOW
             THEME_EMERALD -> AppTheme.EMERALD_CALM
+            THEME_EMERALD_DARK -> AppTheme.EMERALD_DARK
             THEME_PURPLE, "cosmic" -> AppTheme.COSMIC_NIGHT
-            THEME_SYSTEM -> {
-                if (isSystemInDarkMode(context)) {
-                    AppTheme.COSMIC_NIGHT
-                } else {
-                    AppTheme.EMERALD_CALM
-                }
-            }
             else -> {
                 if (isSystemInDarkMode(context)) {
-                    AppTheme.COSMIC_NIGHT
+                    AppTheme.EMERALD_DARK
                 } else {
                     AppTheme.EMERALD_CALM
                 }

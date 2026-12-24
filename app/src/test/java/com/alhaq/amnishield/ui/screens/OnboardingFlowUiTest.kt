@@ -178,13 +178,10 @@ class OnboardingFlowUiTest {
         assertTrue(loader.isStandaloneMode())
         assertFalse(loader.isPersonalCloudSyncEnabled())
 
-        // Step 5 (Device Access) -> Step 6 (Setup Complete) summary must show Local / Private + Settings > Profile
+        // Step 5 (Device Access) strictly blocks advancement until Accessibility is granted
         composeRule.onNodeWithText("Step 5 of 6").assertIsDisplayed()
-        composeRule.onNodeWithText("Skip for now (Protection Off)").performClick()
-        composeRule.onNodeWithText("Step 6 of 6").assertIsDisplayed()
-        composeRule.onNodeWithTag("onboarding_summary_profile_mode").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Local / Private", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Settings > Profile", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_step5_continue").assertIsNotEnabled()
+        composeRule.onNodeWithText("Enable Accessibility to Continue").assertIsDisplayed()
     }
 
     @Test
@@ -224,14 +221,12 @@ class OnboardingFlowUiTest {
         assertTrue(loader.isPersonalCloudSyncEnabled())
 
         composeRule.onNodeWithText("Step 5 of 6").assertIsDisplayed()
-        composeRule.onNodeWithText("Skip for now (Protection Off)").performClick()
-        composeRule.onNodeWithText("Step 6 of 6").assertIsDisplayed()
-        composeRule.onNodeWithTag("onboarding_summary_profile_mode").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Cloud Connected", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_step5_continue").assertIsNotEnabled()
+        composeRule.onNodeWithText("Enable Accessibility to Continue").assertIsDisplayed()
     }
 
     @Test
-    fun step5DeviceAccess_opensNonDismissibleDisclosure_andAdvancesToStep6() {
+    fun step5DeviceAccess_opensNonDismissibleDisclosure_andBlocksWithoutAccessibility() {
         composeRule.setContent {
             OnboardingFlowHost(
                 initialStep = 5,
@@ -250,10 +245,11 @@ class OnboardingFlowUiTest {
         assertFalse(SavedPreferencesLoader(context).isAccessibilityDisclosureAccepted())
         composeRule.onNodeWithText("Step 5 of 6").assertIsDisplayed()
 
-        // Continuing advances to Step 6
-        composeRule.onNodeWithText("Skip for now (Protection Off)").performClick()
-        composeRule.onNodeWithText("Step 6 of 6").assertIsDisplayed()
-        composeRule.onNodeWithTag("onboarding_protection_summary_card").assertIsDisplayed()
+        // Step 5 requires Accessibility permission before continuing
+        composeRule.onNodeWithTag("onboarding_step5_continue").assertIsNotEnabled()
+        composeRule.onNodeWithText("Enable Accessibility to Continue").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip for now (Protection Off)").assertDoesNotExist()
+        composeRule.onNodeWithText("Step 5 of 6").assertIsDisplayed()
     }
 
     @Test

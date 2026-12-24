@@ -48,7 +48,8 @@ import com.alhaq.amnishield.ui.components.bounceClick
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemindersScreen(
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onOpenInbox: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sharedPreferences = remember {
@@ -98,12 +99,10 @@ fun RemindersScreen(
     val unreadInboxCount = remember(inboxItems) { inboxItems.count { !it.read } }
 
     fun openNotificationInbox(expandItemId: Long = -1L) {
-        val intent = Intent(context, com.alhaq.amnishield.ui.activity.NotificationsActivity::class.java).apply {
-            if (expandItemId != -1L) {
-                putExtra(com.alhaq.amnishield.ui.activity.NotificationsActivity.EXTRA_EXPAND_ITEM_ID, expandItemId)
-            }
+        if (onOpenInbox != null) {
+            onOpenInbox(expandItemId)
+            return
         }
-        context.startActivity(intent)
     }
 
     var hasNotifPermission by remember {
@@ -116,10 +115,8 @@ fun RemindersScreen(
     val scrollState = rememberScrollState()
 
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
                         Text(

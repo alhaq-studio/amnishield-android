@@ -3,7 +3,7 @@
     <application>
         <!-- Supabase & FCM Sync Messaging Service (Play Store only) -->
         <service
-            android:name="com.alhaq.amnishield.data.sync.AmnMessagingService"
+            android:name="com.alhaq.amnishield.data.sync.CloudSyncPushService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

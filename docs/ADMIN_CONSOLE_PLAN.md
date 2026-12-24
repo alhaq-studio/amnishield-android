@@ -15,7 +15,8 @@ Codebase investigation across `amnishield-cloud-sync`, `amnishield-site`, and `a
 1. **Conflict A — Global Anti-Bypass <-> Anti-Uninstall Silent Overwrite & Status Mismatch:**
    - `SavedPreferencesLoader.saveGlobalAntiBypassPin()` (`L1829-L1858`) and `setBypassPinLockEnabled()` (`L1911-L1931`) automatically set `anti_uninstall.is_anti_uninstall_on = true` in `PASSWORD_MODE` and overwrite `anti_uninstall.password` with the Global PIN hash (unless `mode == TIMED_MODE`).
    - `setPinCode()` (`L1801`) checks `use_separate_anti_uninstall_password`, but `SetupPasswordModeFragment.setupPasswordMode()` (`L146-L167`) never sets `use_separate_anti_uninstall_password = true`, causing custom Anti-Uninstall passwords to be silently overwritten on Global PIN updates or cloud sync.
-   - `AdvancedFragment.kt` (`L126`) reports Anti-Uninstall as `"OFF"` whenever `DevicePolicyManager.isAdminActive == false`, even while `AntiUninstallDetector` is actively intercepting Settings via Accessibility.
+   - *(Historical note: `AdvancedFragment.kt`, `AdvancedScreen.kt`, and `AppRoutes.ADVANCED_SETTINGS` were retired in v0.5 and consolidated inline into `SettingsScreen.kt` `SECURITY & ANTI-BYPASS`; apply the decoupled rules below directly inside `SettingsScreen.kt` and `AmniShieldAdaptiveApp.kt`.)*
+   - Formerly `AdvancedFragment.kt` (`L126`) reported Anti-Uninstall as `"OFF"` whenever `DevicePolicyManager.isAdminActive == false`, even while `AntiUninstallDetector` is actively intercepting Settings via Accessibility.
 2. **Conflict B — Local Emergency Cooldown Defeats Portal Protection:**
    - `AntiUninstallPasswordActivity` (`L150-L215`), `ChooseModeFragment` (`L257-L283`), and `PinPromptDialog` (`allowForgotPin = true`) allow a local user on a Portal-guarded device to tap **"Forgot PIN?"** or **"Emergency Turn Off"**, wait 2-5 minutes (`emergency_access_cooldown_minutes`), and bypass Settings locks or disable Anti-Uninstall.
 3. **Conflict C — Cloud Master PIN Forcibly Toggles App Launch Lock ("Phone Lock"):**
@@ -24,7 +25,7 @@ Codebase investigation across `amnishield-cloud-sync`, `amnishield-site`, and `a
    - `SavedPreferencesLoader.setAppLockCustomPin()` (`L1891`) stores custom App Lock PINs in plaintext instead of PBKDF2 `v3`.
    - `AccountEmailLinkPolicy.resolveGlobalSyncChallenges()` (`L103`) triggers `GlobalPin` whenever `isAppLockEnabled()` is true, conflating phone-launch lock with sync bypass protection.
 4. **Conflict D — Dual-Host Gate Gaps (`MainActivity` Compose Shell vs. `FragmentActivity`):**
-   - `FragmentActivity.kt` (`L81-L105`) gates `BlocksManagerFragment` and `ChooseModeFragment` behind Global PIN, while `AmniShieldAdaptiveApp.kt` (`L349-L362`) has no bypass gate on `AppRoutes.ADVANCED_SETTINGS`, leaves `onNavigateToAntiUninstall = {}` as a no-op (`L356`), and calls `viewModel.updatePinSettings(...)` without persisting through `SavedPreferencesLoader`.
+   - `FragmentActivity.kt` (`L81-L105`) gates `BlocksManagerFragment` and `ChooseModeFragment` behind Global PIN, while the legacy pre-v0.5 `AmniShieldAdaptiveApp.kt` (`L349-L362`) lacked bypass gating on retired `AppRoutes.ADVANCED_SETTINGS` and left `onNavigateToAntiUninstall` un-wired. *(v0.5 unified Settings inline with `PinPromptDialog` bypass gating.)*
 5. **Conflict E — Per-Rule `PauseOptionType.DELAY` Leaks Into Sync & Push Detaches Profiles:**
    - `AccountEmailLinkPolicy.resolveGlobalSyncChallenges()` (`L89-L114`) delegates directly to `RestoreBypassProtectionResolver.resolveRequiredChallenges()` (`RestoreBypassProtection.kt#L65-L336`), sweeping every active `UnifiedBlockRule.pauseOption` (including the default 10s `PauseOptionType.DELAY`) into `Sync now`, `Merge`, `Push`, `Pull`, `Personal cloud sync`, `Unlink`, `Local / Private`, and `Delete account`.
    - `RestoreBypassChallengeDialog` (`ProfileVerificationDialogs.kt#L1044`) hardcodes `"Pause and confirm you want to overwrite local data with a backup."` on `Delay` even during non-destructive syncs or pushes.
@@ -124,14 +125,14 @@ Controlled exclusively from `app.amnishield.com` via `admin_set_device_guard` wh
    - Challenge types: `NONE`, `PIN` (numeric PBKDF2 `v3`), `PASSWORD` (alphanumeric PBKDF2 `v3`), `DELAY` (5-600s countdown), `PIN_AND_DELAY`, `PASSWORD_AND_DELAY`, `STRICT_PORTAL_ONLY`.
    - Resolves active policy from Portal metadata when `isPortalSupervised() == true`, or local `AppPreferences` when `false`.
    - Exposes `canUseLocalEmergencyReset()` (`true` when unsupervised; `portalAllowLocalEmergencyReset && !portalStrictPortalOnly` when supervised).
-2. **Decoupled `AppLockConfig` (`MainActivity.kt`, `AdvancedFragment.kt`, `AdvancedScreen.kt`, `PolicySyncManager.kt`):**
+2. **Decoupled `AppLockConfig` (`MainActivity.kt`, `SettingsScreen.kt`, `PolicySyncManager.kt`):**
    - `masterPinEnabled` in `PolicySyncManager.applyPolicyPayload` (`L658-L676`) must **no longer** toggle `setAppLockEnabled(true/false)` unless `portal_enforce_app_lock == true`.
    - Disabling Global Anti-Bypass locally must never turn off `DEVICE_LOCK` or `APP_PIN`; if mode was `GLOBAL_PIN`, degrade cleanly to `DEVICE_LOCK`.
    - Remove `loader.isAppLockEnabled()` from `AccountEmailLinkPolicy.resolveGlobalSyncChallenges` (`L103`).
 3. **Fixed `AntiUninstallConfig` (`SetupPasswordModeFragment.kt`, `ChooseModeFragment.kt`, `AntiUninstallPasswordActivity.kt`, `AntiUninstallDetector.kt`):**
    - `SetupPasswordModeFragment` sets `use_separate_anti_uninstall_password = true` explicitly when saving a dedicated password, and `ChooseModeFragment` offers `"Use Global Anti-Bypass Protection"` (`use_separate_anti_uninstall_password = false`).
-   - When `isPortalSupervised() == true && !portalAllowLocalSecurityEdits`: force `is_anti_uninstall_on = true` in `INHERIT_GLOBAL_BYPASS` mode (overriding `TIMED_MODE` and custom passwords), lock `ChooseModeFragment` / `AdvancedScreen` controls (`"Managed by Admin Portal"`), hide `"Forgot PIN?"` / `"Emergency Turn Off"` unless `canUseLocalEmergencyReset()`, and render a 1-tap **"Check Portal Status"** button on `AntiUninstallPasswordComposeScreen`.
-   - Report `"ON"` (Accessibility + Device Admin active) vs. `"NEEDS ADMIN"` (Accessibility active, 1-tap `DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN` prompt) vs. `"OFF"` in `AdvancedFragment` / `AdvancedScreen`.
+   - When `isPortalSupervised() == true && !portalAllowLocalSecurityEdits`: force `is_anti_uninstall_on = true` in `INHERIT_GLOBAL_BYPASS` mode (overriding `TIMED_MODE` and custom passwords), lock `ChooseModeFragment` / `SettingsScreen` controls (`"Managed by Admin Portal"`), hide `"Forgot PIN?"` / `"Emergency Turn Off"` unless `canUseLocalEmergencyReset()`, and render a 1-tap **"Check Portal Status"** button on `AntiUninstallPasswordComposeScreen`.
+   - Report `"ON"` (Accessibility + Device Admin active) vs. `"NEEDS ADMIN"` (Accessibility active, 1-tap `DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN` prompt) vs. `"OFF"` in `SettingsScreen`.
 
 ### Step 1.3 — Action-Scoped Sync Challenges & Dual-Host Gates
 1. **`SyncGuardedAction` in `AccountEmailLinkPolicy.kt` & `RestoreBypassProtection.kt`:**
@@ -143,7 +144,7 @@ Controlled exclusively from `app.amnishield.com` via `admin_set_device_guard` wh
    - `IMPORT_LOCAL_BACKUP` (`RestoreBypassProtectionResolver`): Enforces active rule/shield locks while excluding default `PauseOptionType.DELAY` on inactive/unscheduled rules with `AuthType.NONE`.
 2. **Dialog & Dual-Host Parity:**
    - Extend `RestoreBypassChallengeDialog` (`ProfileVerificationDialogs.kt`) with `BypassProtectionChallenge.GlobalPassword`, `BypassProtectionChallenge.StrictPortalOnly` (with **"Check Portal Status"**), and dynamic `actionSubtitle` text on `Delay`.
-   - Gate `AppRoutes.ADVANCED_SETTINGS` in `AmniShieldAdaptiveApp.kt` behind `GlobalBypassProtectionEngine`, wire `onNavigateToAntiUninstall` (`L356`) to `ChooseModeFragment`, and persist `AdvancedScreen` PIN/AppLock/Bypass toggles through `SavedPreferencesLoader`.
+   - Gate `Settings` / `SECURITY & ANTI-BYPASS` in `AmniShieldAdaptiveApp.kt` behind `GlobalBypassProtectionEngine`, wire `onNavigateToAntiUninstall` to `ChooseModeFragment`, and persist PIN/AppLock/Bypass toggles through `SavedPreferencesLoader`.
 
 ### Step 1.4 — 3-Way Setup, First-Link Prompt, Debounced Scope-Preserving Auto-Push & Asymmetric Guard
 1. **UI Updates (`ProfileScreen.kt`, `CloudSyncProfileComponents.kt`, `OnboardingCloudAccountStep.kt`, `SetupModeScreen.kt`, `SettingsScreen.kt`):**
@@ -164,8 +165,8 @@ Controlled exclusively from `app.amnishield.com` via `admin_set_device_guard` wh
 1. **Foreground-Only Filtered Realtime (`ForegroundRealtimeController.kt`, `RealtimeClient.kt`, `AmniShield.kt`):**
    - Filter `public.devices` by `id=eq.$deviceId` (with `sync_records` filtered by `user_id=eq.$userId`).
    - Start only while `startedActivitiesCount > 0` in `AmniShield`, and call `RealtimeClient.disconnectAll()` in `onActivityStopped` after the 1.5s transition grace period (`startedActivitiesCount == 0`).
-2. **Background Wake-Up & Safe `SyncWorker` (`AmniMessagingService.kt`, `MainActivity.kt`, `SyncWorker.kt`):**
-   - PlayStore flavor only (`app/src/playstore/.../AmniMessagingService.kt`): handle zero-payload `SYNC_POLICY_PING` via REST `PolicySyncManager.syncNow(..., ApplyMode.MERGE)` (preserving 100% FOSS purity in `fdroid`).
+2. **Background Wake-Up & Safe `SyncWorker` (`CloudSyncPushService.kt`, `MainActivity.kt`, `SyncWorker.kt`):**
+   - PlayStore flavor only (`app/src/playstore/.../CloudSyncPushService.kt`): handle zero-payload `SYNC_POLICY_PING` via REST `PolicySyncManager.syncNow(..., ApplyMode.MERGE)` (preserving 100% FOSS purity in `fdroid`).
    - `MainActivity.onResume()`: throttled (>= 15s) REST `syncNow(MERGE)` when `isCloudConnected()`.
    - `SyncWorker.doWork()`: pull via `syncNow(MERGE)`, and only push (`PushTarget.ASSIGNED_SCOPE`) when `!isPortalSupervised() && hasPendingLocalPolicyChanges`.
    - Expose 1-tap **"Check Portal Status"** REST pull button on all Portal-Guarded lock screens.
@@ -173,9 +174,8 @@ Controlled exclusively from `app.amnishield.com` via `admin_set_device_guard` wh
 ### Step 1.6 — Pass 1 Verification
 - New unit/Robolectric suite `ThreeAxisGovernanceAndBypassTest.kt` + updated `ProfileScreenAndSyncSafeguardsTest.kt` and `RestoreBypassProtectionTest.kt`.
 - Commands:
-  - `.\gradlew.bat testFdroidDebugUnitTest testPlaystoreDebugUnitTest`
-  - `node C:\Users\Habib\.gemini\config\plugins\amni-ecosystem\hooks\scripts\check_no_emojis.mjs d:\Dev\amnishield-cloud-sync`
-  - `node C:\Users\Habib\.gemini\config\plugins\amni-ecosystem\hooks\scripts\verify_flavor_sources.mjs d:\Dev\amnishield-cloud-sync`
+  - `./gradlew :app:testFdroidDebugUnitTest` and `./gradlew :app:testPlaystoreDebugUnitTest` (run separately)
+  - `python3 ~/.agents/plugins/amni-ecosystem/hooks/scripts/verify_flavor_sources.py <repo>`
 
 ---
 

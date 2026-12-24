@@ -19,7 +19,9 @@ import com.alhaq.amnishield.data.blockers.ShieldLockConfig
 import com.alhaq.amnishield.data.blockers.ShieldLockMode
 import com.alhaq.amnishield.data.blockers.ShieldType
 import com.alhaq.amnishield.premium.LicensePayload
+import com.alhaq.amnishield.premium.LicenseValidator
 import com.alhaq.amnishield.premium.PremiumManager
+import com.alhaq.amnishield.testing.TestEcdsaKeys
 import com.alhaq.amnishield.security.AuthResolver
 import com.alhaq.amnishield.security.AuthResult
 import com.alhaq.amnishield.security.ShieldAuthTarget
@@ -29,10 +31,6 @@ import com.alhaq.amnishield.ui.theme.AmniShieldTheme
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.google.gson.Gson
 import java.io.File
-import java.security.KeyFactory
-import java.security.Signature
-import java.security.spec.PKCS8EncodedKeySpec
-import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -78,7 +76,7 @@ class FlavorAndProExpiryGuardrailTest {
         )
         loader.setPremiumUser(false)
         loader.saveLicenseKey("expired-pro@amnishield.com", expiredLicense)
-        val pm = PremiumManager(context)
+        val pm = PremiumManager(loader) { LicenseValidator.verifyLicense(it, TestEcdsaKeys.keyring) }
         assertFalse("Expired ECDSA license must not grant Pro status", pm.isLicenseKeyValid())
         assertFalse(pm.isPremium())
 
@@ -180,7 +178,7 @@ class FlavorAndProExpiryGuardrailTest {
         )
 
         val flavorNonBridgeFiles = mutableMapOf<String, MutableSet<String>>()
-        for (flavor in listOf("fdroid", "playstore", "universal")) {
+        for (flavor in listOf("fdroid", "playstore")) {
             val flavorDir = File(srcRoot, "$flavor/java")
             if (!flavorDir.exists()) continue
             val nonBridges = mutableSetOf<String>()
@@ -263,15 +261,6 @@ class FlavorAndProExpiryGuardrailTest {
     }
 
     private fun signTestEcdsaLicense(payload: LicensePayload): String {
-        val privateKeyBase64 = "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCADPX9tuEQ27m1lup+nj/tar6XV7sqbp3IHCWE/7Yh1qQ=="
-        val payloadJson = Gson().toJson(payload)
-        val payloadBase64 = Base64.getEncoder().encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
-        val sig = Signature.getInstance("SHA256withECDSA")
-        val privateKey = KeyFactory.getInstance("EC")
-            .generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(privateKeyBase64)))
-        sig.initSign(privateKey)
-        sig.update(Base64.getDecoder().decode(payloadBase64))
-        val sigBase64 = Base64.getEncoder().encodeToString(sig.sign())
-        return "$payloadBase64.$sigBase64"
+        return TestEcdsaKeys.signLicensePayload(payload)
     }
 }

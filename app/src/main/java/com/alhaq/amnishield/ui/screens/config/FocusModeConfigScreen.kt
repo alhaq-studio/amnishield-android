@@ -41,10 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alhaq.amnishield.Constants
 import com.alhaq.amnishield.blockers.FocusModeBlocker
-import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.ui.activity.FragmentActivity
 import com.alhaq.amnishield.ui.activity.SelectAppsActivity
+import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.ui.components.bounceClick
+import com.alhaq.amnishield.ui.screens.focus.FocusWebsitesSelectorCard
 import com.alhaq.amnishield.ui.fragments.BlocksManagerFragment
 import com.alhaq.amnishield.ui.widgets.QuickFocusWidgetProvider
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
@@ -233,6 +234,34 @@ fun FocusModeConfigScreen(
                         Text("Configure", fontWeight = FontWeight.SemiBold)
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val configuredWebsites = remember {
+                    mutableStateListOf<String>().apply {
+                        addAll(loader.getFocusModeSelectedWebsites())
+                    }
+                }
+                FocusWebsitesSelectorCard(
+                    focusModeType = focusModeType,
+                    websites = configuredWebsites,
+                    onAddWebsite = { domain ->
+                        configuredWebsites.add(domain)
+                        loader.saveFocusModeSelectedWebsites(configuredWebsites.toList())
+                        context.sendBroadcast(
+                            android.content.Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
+                                .setPackage(context.packageName)
+                        )
+                    },
+                    onRemoveWebsite = { domain ->
+                        configuredWebsites.remove(domain)
+                        loader.saveFocusModeSelectedWebsites(configuredWebsites.toList())
+                        context.sendBroadcast(
+                            android.content.Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
+                                .setPackage(context.packageName)
+                        )
+                    }
+                )
             }
 
             // 3. Quick-Focus Duration Presets
