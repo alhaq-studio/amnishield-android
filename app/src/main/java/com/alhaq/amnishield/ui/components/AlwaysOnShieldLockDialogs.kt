@@ -1267,7 +1267,7 @@ fun ShieldIgnoredAppsSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${ignoredPackages.size} app(s) excluded from Keyword Filter",
+                        text = "${ignoredPackages.size} ${if (ignoredPackages.size == 1) "app" else "apps"} excluded from Keyword Filter",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

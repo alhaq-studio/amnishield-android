@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -82,7 +83,8 @@ data class ComputedWeeklyReport(
 @Composable
 fun WeeklyUsageReportScreen(
     savedPreferencesLoader: SavedPreferencesLoader,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenAppBreakdown: (packageName: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var metricMode by remember { mutableStateOf(ReportMetricMode.SCREEN_TIME) }
@@ -223,7 +225,7 @@ fun WeeklyUsageReportScreen(
                     onClick = { metricMode = ReportMetricMode.TIMES_OPENED }
                 )
                 ReportMetricChip(
-                    label = "Interceptions",
+                    label = "Blocks",
                     selected = metricMode == ReportMetricMode.INTERCEPTIONS,
                     onClick = { metricMode = ReportMetricMode.INTERCEPTIONS }
                 )
@@ -278,7 +280,11 @@ fun WeeklyUsageReportScreen(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenAppBreakdown(entry.packageName) }
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -496,7 +502,9 @@ private fun DeltaPercentBadge(deltaPercent: Int) {
             text = "${abs(deltaPercent)}%",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = tint
+            color = tint,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

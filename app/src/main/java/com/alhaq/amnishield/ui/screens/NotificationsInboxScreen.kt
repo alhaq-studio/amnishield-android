@@ -107,7 +107,7 @@ fun NotificationsInboxScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Notification Center",
+                            text = "Notifications",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -120,7 +120,7 @@ fun NotificationsInboxScreen(
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ) {
                                 Text(
-                                    text = "$unreadCount new",
+                                    text = "$unreadCount",
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
@@ -173,27 +173,69 @@ fun NotificationsInboxScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
+            contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp)
         ) {
-            // Cross-Navigation & Live Report Generator Header Card
+            // Compact action strip (replaces cluttered banner card)
             item {
-                InboxCrossConnectBanner(
-                    totalCount = items.size,
-                    unreadCount = unreadCount,
-                    onOpenSmartReminders = onOpenSmartReminders,
-                    onGenerateLiveReport = {
-                        val created = NotificationHelper.getInstance(context).showDailyReportNotification()
-                        items = NotificationInboxStore.getAll(context)
-                        expandedIds = setOf(created.id)
-                    },
-                    onClearAll = {
-                        NotificationInboxStore.clearAll(context)
-                        items = emptyList()
-                        expandedIds = emptySet()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            val created = NotificationHelper.getInstance(context).showDailyReportNotification()
+                            items = NotificationInboxStore.getAll(context)
+                            expandedIds = setOf(created.id)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("inbox_generate_report_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Assessment,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Generate Report",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                )
+                    if (items.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                NotificationInboxStore.clearAll(context)
+                                items = emptyList()
+                                expandedIds = emptySet()
+                            },
+                            modifier = Modifier.testTag("inbox_clear_all_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteSweep,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
 
             // Category Filter Chips

@@ -61,6 +61,7 @@ fun FocusModeConfigScreen(
     onBack: () -> Unit,
     onSelectAppsClick: () -> Unit,
     onSelectAlwaysWhitelistedClick: () -> Unit,
+    onOpenGeneralSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -102,22 +103,13 @@ fun FocusModeConfigScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(
-                            text = "Focus Mode Settings",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Configure whitelist strategy & presets",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = "Focus Settings",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -127,11 +119,29 @@ fun FocusModeConfigScreen(
                         )
                     }
                 },
+                actions = {
+                    TextButton(
+                        onClick = onOpenGeneralSettings,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                    actionIconContentColor = MaterialTheme.colorScheme.primary
                 )
             )
         },
@@ -143,33 +153,22 @@ fun FocusModeConfigScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Accessibility Service Banner if disabled
             if (!isServiceEnabled) {
                 ServiceRequiredCard(onEnableClick = onEnableServiceClick)
             }
 
             // =========================================================================
-            // CATEGORY 1: QUICK FOCUS CONFIGURATIONS
+            // PROTECTION MODE
             // =========================================================================
-            CategoryHeaderBanner(
-                title = "QUICK FOCUS DEFAULTS",
-                subtitle = "Configuration applied when starting instant Quick Focus sessions or tapping the Home Screen widget.",
-                icon = Icons.Outlined.Timer
-            )
-
-            // 1. Protection Strategy (Blacklist vs Strict Whitelist)
-            ConfigSectionCard(
-                title = "DEFAULT PROTECTION STRATEGY",
-                icon = Icons.Outlined.Shield,
-                badge = "QUICK FOCUS"
-            ) {
+            ConfigSectionLabel("PROTECTION MODE")
+            TonalConfigCard {
                 val isBlockSelected = focusModeType == Constants.FOCUS_MODE_BLOCK_SELECTED
-                ModeSelectionOptionCard(
-                    title = "Block Selected Distractions (Default)",
-                    description = "Only chosen distracting apps are blocked; all other work and system tools remain accessible.",
+                CompactRadioRow(
+                    title = "Block Selected",
+                    description = "Block only chosen distracting apps",
                     selected = isBlockSelected,
                     onClick = {
                         focusModeType = Constants.FOCUS_MODE_BLOCK_SELECTED
@@ -178,13 +177,14 @@ fun FocusModeConfigScreen(
                         broadcastFocusRefresh(context)
                     }
                 )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                )
                 val isBlockAllExcept = focusModeType == Constants.FOCUS_MODE_BLOCK_ALL_EX_SELECTED
-                ModeSelectionOptionCard(
-                    title = "Strict Whitelist (Block All Except Allowed)",
-                    description = "All apps are locked during focus mode EXCEPT explicitly chosen allowed apps and emergency tools.",
+                CompactRadioRow(
+                    title = "Strict Whitelist",
+                    description = "Block everything except allowed apps",
                     selected = isBlockAllExcept,
                     onClick = {
                         focusModeType = Constants.FOCUS_MODE_BLOCK_ALL_EX_SELECTED
@@ -195,228 +195,76 @@ fun FocusModeConfigScreen(
                 )
             }
 
-            // 2. Target Focus Apps
-            ConfigSectionCard(
-                title = "TARGET FOCUS APPS",
-                icon = Icons.Outlined.Apps,
-                badge = "QUICK FOCUS"
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (focusModeType == Constants.FOCUS_MODE_BLOCK_SELECTED) "Distracting Apps List" else "Allowed Focus Apps List",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "$selectedAppsCount apps currently configured",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Button(
-                        onClick = onSelectAppsClick,
-                        modifier = Modifier.bounceClick(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Configure", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                val configuredWebsites = remember {
-                    mutableStateListOf<String>().apply {
-                        addAll(loader.getFocusModeSelectedWebsites())
-                    }
-                }
-                FocusWebsitesSelectorCard(
-                    focusModeType = focusModeType,
-                    websites = configuredWebsites,
-                    onAddWebsite = { domain ->
-                        configuredWebsites.add(domain)
-                        loader.saveFocusModeSelectedWebsites(configuredWebsites.toList())
-                        context.sendBroadcast(
-                            android.content.Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
-                                .setPackage(context.packageName)
-                        )
-                    },
-                    onRemoveWebsite = { domain ->
-                        configuredWebsites.remove(domain)
-                        loader.saveFocusModeSelectedWebsites(configuredWebsites.toList())
-                        context.sendBroadcast(
-                            android.content.Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
-                                .setPackage(context.packageName)
-                        )
-                    }
-                )
-            }
-
-            // 3. Quick-Focus Duration Presets
-            ConfigSectionCard(
-                title = "QUICK-FOCUS DURATION PRESETS",
-                icon = Icons.Outlined.Timer,
-                badge = "QUICK FOCUS"
-            ) {
-                Text(
-                    text = "Preset button options available on the main Focus tab and Home Screen widget.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PresetBadge("PRESET 1", preset1, Modifier.weight(1f))
-                    PresetBadge("PRESET 2", preset2, Modifier.weight(1f))
-                    PresetBadge("PRESET 3", preset3, Modifier.weight(1f))
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedButton(
-                    onClick = { showPresetDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bounceClick(),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                ) {
-                    Icon(imageVector = Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Customize Durations", fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-
             // =========================================================================
-            // CATEGORY 2: GLOBAL FOCUS & SECURITY ENGINE
+            // TARGETS & PRESETS
             // =========================================================================
-            CategoryHeaderBanner(
-                title = "GLOBAL FOCUS & SECURITY ENGINE",
-                subtitle = "System-wide rules that govern all focus sessions, widgets, and scheduled automation rules.",
-                icon = Icons.Outlined.Security
-            )
-
-            // 4. Always-Ignored / Global Whitelist (Emergency & Essential Tools)
-            ConfigSectionCard(
-                title = "ALWAYS-WHITELISTED APPS (EMERGENCY)",
-                icon = Icons.Outlined.VerifiedUser,
-                badge = "GLOBAL"
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Emergency & Essential Apps",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "$alwaysWhitelistedCount custom apps whitelisted",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onSelectAlwaysWhitelistedClick,
-                        modifier = Modifier.bounceClick(),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            ConfigSectionLabel("TARGETS & PRESETS")
+            TonalConfigCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AddModerator,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Whitelist", fontWeight = FontWeight.SemiBold)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (focusModeType == Constants.FOCUS_MODE_BLOCK_SELECTED) "Distracting Apps" else "Allowed Apps",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "$selectedAppsCount app" + (if (selectedAppsCount != 1) "s" else "") + " selected",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = onSelectAppsClick,
+                            modifier = Modifier.bounceClick(),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Edit", fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                }
-            }
 
-            // 5. Interception Reaction Style
-            ConfigSectionCard(
-                title = "INTERCEPTION REACTION STYLE",
-                icon = Icons.Outlined.Visibility,
-                badge = "GLOBAL"
-            ) {
-                Text(
-                    text = "Choose what happens when you attempt to open a blocked distraction during an active focus session.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Option 1: Focus Space Workspace Overlay (Recommended)
-                ModeSelectionOptionCard(
-                    title = "Focus Space Workspace Overlay (Recommended)",
-                    description = "Takes you to your distraction-free session workspace with live countdown and allowed tools.",
-                    selected = interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE,
-                    onClick = {
-                        interceptionStyle = Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE
-                        loader.setFocusModeInterceptionStyle(Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE)
+                    val configuredWebsites = remember {
+                        mutableStateListOf<String>().apply {
+                            addAll(loader.getFocusModeSelectedWebsites())
+                        }
                     }
-                )
+                    FocusWebsitesSelectorCard(
+                        focusModeType = focusModeType,
+                        websites = configuredWebsites,
+                        onAddWebsite = { domain ->
+                            configuredWebsites.add(domain)
+                            loader.saveFocusModeSelectedWebsites(configuredWebsites.toList())
+                            context.sendBroadcast(
+                                Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
+                                    .setPackage(context.packageName)
+                            )
+                        },
+                        onRemoveWebsite = { domain ->
+                            configuredWebsites.remove(domain)
+                            loader.saveFocusModeSelectedWebsites(configuredWebsites.toList())
+                            context.sendBroadcast(
+                                Intent(AmniShieldAccessibilityService.INTENT_ACTION_REFRESH_FOCUS_MODE)
+                                    .setPackage(context.packageName)
+                            )
+                        }
+                    )
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Option 2: Focus Warning Dialog (Default when Workspace is OFF)
-                ModeSelectionOptionCard(
-                    title = "Focus Warning Dialog (Default)",
-                    description = "Informative popup reminding you that a Focus Session is running with remaining time.",
-                    selected = interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_DIALOG,
-                    onClick = {
-                        interceptionStyle = Constants.FOCUS_INTERCEPTION_STYLE_DIALOG
-                        loader.setFocusModeInterceptionStyle(Constants.FOCUS_INTERCEPTION_STYLE_DIALOG)
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Option 3: Silent Instant Exit
-                ModeSelectionOptionCard(
-                    title = "Silent Instant Exit (Opt-in)",
-                    description = "Silently closes restricted apps and returns to the device home screen without an overlay.",
-                    selected = interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_SILENT,
-                    onClick = {
-                        interceptionStyle = Constants.FOCUS_INTERCEPTION_STYLE_SILENT
-                        loader.setFocusModeInterceptionStyle(Constants.FOCUS_INTERCEPTION_STYLE_SILENT)
-                    }
-                )
-
-                // Sub-action for Workspace (Configure allowed workspace apps)
-                if (interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 12.dp),
+                        modifier = Modifier.padding(vertical = 14.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
                     )
 
@@ -425,108 +273,130 @@ fun FocusModeConfigScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Allowed Workspace Apps",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "$amnispaceAppsCount essential tools accessible inside workspace",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Button(
-                            onClick = onSelectAlwaysWhitelistedClick,
-                            modifier = Modifier.bounceClick(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                        Text(
+                            text = "Quick-Focus Presets",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(
+                            onClick = { showPresetDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Apps,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Manage", fontWeight = FontWeight.SemiBold)
+                            Text("Customize", fontWeight = FontWeight.SemiBold)
                         }
                     }
-                }
 
-                // Sub-action for Dialog (Configure Warning Message)
-                if (interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_DIALOG) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-                    )
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bounceClick()
-                            .clickable { showWarningMessageDialog = true }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.EditNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "Focus Warning Dialog Message",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Customize reminder text shown during focus lockdown",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = "Configure",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        PresetBadge("1", preset1, Modifier.weight(1f))
+                        PresetBadge("2", preset2, Modifier.weight(1f))
+                        PresetBadge("3", preset3, Modifier.weight(1f))
                     }
                 }
             }
 
-            // 6. Strictness & Lock Rules
-            ConfigSectionCard(
-                title = "STRICTNESS & LOCK PREFERENCES",
-                icon = Icons.Outlined.Lock,
-                badge = "GLOBAL"
-            ) {
-                // Strictness Selector
+            // =========================================================================
+            // INTERCEPTION STYLE
+            // =========================================================================
+            ConfigSectionLabel("INTERCEPTION STYLE")
+            TonalConfigCard {
+                CompactRadioRow(
+                    title = "Focus Space Workspace",
+                    description = "Distraction-free overlay with countdown",
+                    selected = interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE,
+                    onClick = {
+                        interceptionStyle = Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE
+                        loader.setFocusModeInterceptionStyle(Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE)
+                    }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                )
+                CompactRadioRow(
+                    title = "Warning Dialog",
+                    description = "Popup reminder with remaining time",
+                    selected = interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_DIALOG,
+                    onClick = {
+                        interceptionStyle = Constants.FOCUS_INTERCEPTION_STYLE_DIALOG
+                        loader.setFocusModeInterceptionStyle(Constants.FOCUS_INTERCEPTION_STYLE_DIALOG)
+                    }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                )
+                CompactRadioRow(
+                    title = "Silent Exit",
+                    description = "Closes blocked app with no overlay",
+                    selected = interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_SILENT,
+                    onClick = {
+                        interceptionStyle = Constants.FOCUS_INTERCEPTION_STYLE_SILENT
+                        loader.setFocusModeInterceptionStyle(Constants.FOCUS_INTERCEPTION_STYLE_SILENT)
+                    }
+                )
+
+                if (interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_WORKSPACE) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                    )
+                    CompactActionRow(
+                        icon = Icons.Outlined.Apps,
+                        title = "Workspace Apps",
+                        subtitle = "$amnispaceAppsCount essential tools",
+                        onClick = onSelectAlwaysWhitelistedClick
+                    )
+                }
+
+                if (interceptionStyle == Constants.FOCUS_INTERCEPTION_STYLE_DIALOG) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                    )
+                    CompactActionRow(
+                        icon = Icons.Outlined.EditNote,
+                        title = "Warning Message",
+                        subtitle = warningMessageInput,
+                        onClick = { showWarningMessageDialog = true }
+                    )
+                }
+            }
+
+            // =========================================================================
+            // ENFORCEMENT & SAFETY
+            // =========================================================================
+            ConfigSectionLabel("ENFORCEMENT")
+            TonalConfigCard {
+                CompactActionRow(
+                    icon = Icons.Outlined.VerifiedUser,
+                    title = "Always-Whitelisted Apps",
+                    subtitle = "$alwaysWhitelistedCount emergency & essential apps",
+                    onClick = onSelectAlwaysWhitelistedClick
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Strict Focus Enforcement",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            text = "Strict Enforcement",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (strictnessMode == FocusModeBlocker.STRICTNESS_HARD_LOCK) "Aggressive interception & instant exit" else "Standard friendly reminder",
+                            text = if (strictnessMode == FocusModeBlocker.STRICTNESS_HARD_LOCK) "Instant exit on blocked app" else "Standard reminder",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -540,26 +410,25 @@ fun FocusModeConfigScreen(
                         }
                     )
                 }
-
                 HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
                 )
-
-                // Allow Early Stop
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Allow Early Session Stop",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            text = "Allow Early Stop",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (allowEarlyStop) "Can pause/stop session early from app" else "Session cannot be cancelled until timer expires",
+                            text = if (allowEarlyStop) "Can stop session before timer ends" else "Locked until timer expires",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -574,53 +443,26 @@ fun FocusModeConfigScreen(
                 }
             }
 
-            // 7. Active Focus Mode Automation Rules Link
-            ConfigSectionCard(
-                title = "AUTOMATED FOCUS SCHEDULES",
-                icon = Icons.Outlined.CalendarMonth,
-                badge = "GLOBAL"
-            ) {
-                Text(
-                    text = "Recurring focus sessions that activate automatically based on time of day and active days.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "$autoFocusRulesCount automated schedule" + if (autoFocusRulesCount != 1) "s" else "",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    Button(
-                        onClick = {
-                            val intent = Intent(context, FragmentActivity::class.java).apply {
-                                putExtra("fragment", BlocksManagerFragment.FRAGMENT_ID)
-                                putExtra("filter_type", "Focus Mode")
-                            }
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier.bounceClick(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    ) {
-                        Icon(imageVector = Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Manage Schedules", fontWeight = FontWeight.SemiBold)
+            // =========================================================================
+            // SCHEDULES
+            // =========================================================================
+            ConfigSectionLabel("SCHEDULES")
+            TonalConfigCard {
+                CompactActionRow(
+                    icon = Icons.Outlined.CalendarMonth,
+                    title = "Automated Schedules",
+                    subtitle = "$autoFocusRulesCount schedule" + if (autoFocusRulesCount != 1) "s" else "",
+                    onClick = {
+                        val intent = Intent(context, FragmentActivity::class.java).apply {
+                            putExtra("fragment", BlocksManagerFragment.FRAGMENT_ID)
+                            putExtra("filter_type", "Focus Mode")
+                        }
+                        context.startActivity(intent)
                     }
-                }
+                )
             }
+
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 
@@ -716,58 +558,22 @@ fun FocusModeConfigScreen(
 }
 
 @Composable
-private fun CategoryHeaderBanner(
+private fun ConfigSectionLabel(
     title: String,
-    subtitle: String,
-    icon: ImageVector,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                letterSpacing = 0.5.sp
-            )
-        }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 36.dp)
-        )
-    }
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        letterSpacing = 0.8.sp,
+        modifier = modifier.padding(start = 4.dp, top = 8.dp)
+    )
 }
 
 @Composable
-private fun ConfigSectionCard(
-    title: String,
-    icon: ImageVector,
-    badge: String? = null,
+private fun TonalConfigCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -775,102 +581,87 @@ private fun ConfigSectionCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        letterSpacing = 0.8.sp
-                    )
-                }
-
-                if (badge != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    ) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            content()
-        }
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
 @Composable
-private fun ModeSelectionOptionCard(
+private fun CompactRadioRow(
     title: String,
     description: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .bounceClick()
             .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = selected,
-                onClick = onClick
+        RadioButton(
+            selected = selected,
+            onClick = onClick
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+    }
+}
+
+@Composable
+private fun CompactActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

@@ -64,6 +64,8 @@ object AppRoutes {
     const val FOCUS_CONFIG = "focus_config"
     const val REELS_METRICS = "reels_metrics"
     const val WEEKLY_REPORT = "weekly_report"
+    const val DETAILED_USAGE = "detailed_usage"
+    const val APP_BREAKDOWN = "app_breakdown/{packageName}"
     const val DIAGNOSTICS = "diagnostics"
     const val NOTIFICATIONS = "notifications"
     const val REMINDERS = "reminders"
@@ -71,4 +73,6 @@ object AppRoutes {
     const val ONBOARDING_PERMISSIONS = "onboarding_permissions"
     const val SETUP_MODE = "setup_mode"
     const val ACCESSIBILITY_GUIDE = "accessibility_guide"
+
+    fun appBreakdown(packageName: String): String = "app_breakdown/$packageName"
 }

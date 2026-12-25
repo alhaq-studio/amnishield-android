@@ -191,7 +191,7 @@ class NotificationHelper(private val context: Context) {
             title = fullTitle,
             body = achievementDescription,
             category = "achievement",
-            customActionLabel = "View Focus & Streak Hub",
+            customActionLabel = "Focus & Insights",
             customActionTarget = "OPEN_FOCUS"
         )
 

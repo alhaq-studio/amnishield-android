@@ -141,6 +141,7 @@ fun ProfileScreen(
     onGoogleSignIn: () -> Unit,
     onGoogleSignOut: () -> Unit,
     onBack: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     showTopAppBar: Boolean = true
 ) {
     val context = LocalContext.current
@@ -763,29 +764,11 @@ fun ProfileScreen(
                         }
                     },
                     actions = {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.padding(end = 16.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.VerifiedUser,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = tierBadgeLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Settings"
+                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -815,6 +798,7 @@ fun ProfileScreen(
                 item {
                     HeroIdentitySection(
                         displayName = name.trim().ifBlank { "Guardian" },
+                        tierBadgeLabel = tierBadgeLabel,
                         guardianLevel = guardianLevel,
                         guardianRank = guardianRank,
                         shortAppId = shortAppId,
@@ -1694,6 +1678,7 @@ fun ProfileScreen(
 @Composable
 private fun HeroIdentitySection(
     displayName: String,
+    tierBadgeLabel: String = "Free",
     guardianLevel: Int,
     guardianRank: String,
     shortAppId: String,
@@ -1798,14 +1783,31 @@ private fun HeroIdentitySection(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = displayName,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("hero_display_name")
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("hero_display_name")
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = tierBadgeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
             Text(
                 text = "Level $guardianLevel · $guardianRank",
                 style = MaterialTheme.typography.bodyMedium,

@@ -137,9 +137,23 @@ object WeeklyUsageReportCalculator {
 
         val totalMinsFromDaily = dailyMinutes.sumOf { it.second }
         val totalMins = if (totalMinsFromDaily > 0) totalMinsFromDaily else sortedEntries.sumOf { it.currentWeekMinutes }
-        val prevTotalMins = prevStatsByPkg.entries
-            .filter { UsageStatsHelper.isTrackableApp(appContext, it.key, excludedPackages) }
-            .sumOf { (it.value.totalTime / 60_000L).toInt() }
+        val prevDailyMinutes = runCatching {
+            val result = mutableListOf<Int>()
+            for (offset in 13 downTo 7) {
+                val startOfDay = ScreenTimeCalculator.getStartOfDayMillis(offset)
+                val endOfDay = ScreenTimeCalculator.getEndOfDayMillis(offset)
+                val ms = ScreenTimeCalculator.getScreenTimeInRange(appContext, startOfDay, endOfDay)
+                result.add((ms / 60_000L).toInt())
+            }
+            result.sum()
+        }.getOrDefault(0)
+        val prevTotalMins = if (prevDailyMinutes > 0) {
+            prevDailyMinutes
+        } else {
+            prevStatsByPkg.entries
+                .filter { UsageStatsHelper.isTrackableApp(appContext, it.key, excludedPackages) }
+                .sumOf { (it.value.totalTime / 60_000L).toInt() }
+        }
 
         val topIncrease = sortedEntries
             .filter { it.previousWeekMinutes > 0 && it.deltaMinutes > 0 }

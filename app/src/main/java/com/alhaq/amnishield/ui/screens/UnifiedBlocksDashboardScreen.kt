@@ -862,10 +862,10 @@ private fun UnifiedBlockRuleCard(
                     ) {
                         Text(
                             text = rule.name,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
@@ -874,35 +874,36 @@ private fun UnifiedBlockRuleCard(
                                 imageVector = Icons.Outlined.NotificationsOff,
                                 contentDescription = "Notifications blocked",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                        if (lockBadgeLabel != null) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (rule.pauseOption.type == PauseOptionType.STRICT_NO_PAUSING) {
-                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-                                } else {
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)
-                                }
+                    }
+                    if (lockBadgeLabel != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (rule.pauseOption.type == PauseOptionType.STRICT_NO_PAUSING) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Lock,
-                                        contentDescription = null,
-                                        tint = if (rule.pauseOption.type == PauseOptionType.STRICT_NO_PAUSING) {
-                                            MaterialTheme.colorScheme.onErrorContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        },
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                    Text(
-                                        text = lockBadgeLabel,
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = if (rule.pauseOption.type == PauseOptionType.STRICT_NO_PAUSING) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = lockBadgeLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Medium,
                                         color = if (rule.pauseOption.type == PauseOptionType.STRICT_NO_PAUSING) {
@@ -914,7 +915,6 @@ private fun UnifiedBlockRuleCard(
                                 }
                             }
                         }
-                    }
 
                     Text(
                         text = rule.statusSubtitle(nowElapsed, nowWall),

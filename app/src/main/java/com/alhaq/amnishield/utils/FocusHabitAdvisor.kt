@@ -12,6 +12,7 @@ import com.alhaq.amnishield.data.blockers.OpenLimitTrigger
 import com.alhaq.amnishield.data.blockers.ScreenTimeLimitTrigger
 import com.alhaq.amnishield.data.blockers.ShortformInterceptionStyle
 import com.alhaq.amnishield.data.blockers.UnifiedBlockRule
+import com.alhaq.amnishield.data.blockers.WeeklyScheduleTrigger
 
 enum class AppDistractionCategory {
     SOCIAL,
@@ -22,12 +23,18 @@ enum class AppDistractionCategory {
     EXEMPT
 }
 
+enum class RecommendationScope {
+    BLOCKING,
+    FOCUS
+}
+
 data class FocusRecommendation(
     val id: String,
     val title: String,
     val reason: String,
     val actionLabel: String,
-    val suggestedRule: UnifiedBlockRule
+    val suggestedRule: UnifiedBlockRule,
+    val scope: RecommendationScope = RecommendationScope.BLOCKING
 )
 
 data class AppHabitSignal(
@@ -213,6 +220,39 @@ object FocusHabitAdvisor {
         return AppDistractionCategory.OTHER
     }
 
+    /**
+     * Generates Focus Mode and Auto Focus Schedule suggestions intended exclusively
+     * for the Focus screen (kept separate from Insights blocking suggestions).
+     */
+    fun suggestFocusSuggestions(
+        hasActiveFocusSession: Boolean,
+        focusScheduleCount: Int,
+        dismissedIds: Set<String> = emptySet(),
+    ): List<FocusRecommendation> {
+        val suggestions = mutableListOf<FocusRecommendation>()
+        if (focusScheduleCount == 0 && "focus_schedule_daily" !in dismissedIds) {
+            suggestions += FocusRecommendation(
+                id = "focus_schedule_daily",
+                title = "Create a daily focus schedule",
+                reason = "Automate recurring distraction-free blocks during work or study hours.",
+                actionLabel = "Create Schedule",
+                suggestedRule = UnifiedBlockRule(name = "Daily Focus Schedule"),
+                scope = RecommendationScope.FOCUS
+            )
+        }
+        if (!hasActiveFocusSession && "focus_session_quick" !in dismissedIds) {
+            suggestions += FocusRecommendation(
+                id = "focus_session_quick",
+                title = "Start a 30m Quick Focus session",
+                reason = "Block selected distractions right now and protect your deep work.",
+                actionLabel = "Start Focus",
+                suggestedRule = UnifiedBlockRule(name = "Quick Focus Session"),
+                scope = RecommendationScope.FOCUS
+            )
+        }
+        return suggestions
+    }
+
     fun analyze(
         snapshot: HabitSnapshot,
         maxRecommendations: Int = 3
@@ -247,35 +287,57 @@ object FocusHabitAdvisor {
                 .thenByDescending { it.todayMinutes }
         )
 
-        // Heuristic 1: High daily screen-time app -> daily time limit rule
+        // Heuristic 1: High daily screen-time app
+        // - Known distraction categories (Social/Video/Game/News) -> daily time limit
+        // - General apps (OTHER) -> daily schedule window (avoids harsh daily lockouts)
         prioritizedApps.forEach { app ->
-            val minThreshold = if (app.category == AppDistractionCategory.OTHER) {
+            val isGeneralApp = app.category == AppDistractionCategory.OTHER
+            val minThreshold = if (isGeneralApp) {
                 OTHER_DAILY_MINUTES_THRESHOLD
             } else {
                 DISTRACTION_DAILY_MINUTES_THRESHOLD
             }
             if (app.todayMinutes < minThreshold) return@forEach
 
-            val recId = "app_limit_${app.packageName}"
+            val recId = if (isGeneralApp) "app_schedule_${app.packageName}" else "app_limit_${app.packageName}"
             if (recId !in snapshot.dismissedIds && app.packageName !in suggestedPackages) {
-                val targetMinutes = (app.todayMinutes * 0.75).toInt().coerceIn(20, 90)
                 val displayName = app.appName.ifBlank { app.packageName }
-                recommendations += FocusRecommendation(
-                    id = recId,
-                    title = "Cap $displayName at ${targetMinutes}m/day",
-                    reason = "You spent ${app.todayMinutes}m in $displayName today.",
-                    actionLabel = "Apply Rule",
-                    suggestedRule = UnifiedBlockRule(
-                        name = "$displayName Daily Limit",
-                        appTargets = mapOf(app.packageName to AppInterceptionLevel.BLOCK_ENTIRE_APP),
-                        screenTimeLimits = listOf(
-                            ScreenTimeLimitTrigger(
-                                period = LimitPeriod.DAILY,
-                                maxMinutes = targetMinutes
+                if (isGeneralApp) {
+                    recommendations += FocusRecommendation(
+                        id = recId,
+                        title = "Schedule $displayName (22:00 - 06:30)",
+                        reason = "You spent ${app.todayMinutes}m in $displayName today. A daily schedule is gentler than a hard cap for general apps.",
+                        actionLabel = "Apply Schedule",
+                        suggestedRule = UnifiedBlockRule(
+                            name = "$displayName Daily Schedule",
+                            appTargets = mapOf(app.packageName to AppInterceptionLevel.BLOCK_ENTIRE_APP),
+                            weeklySchedules = listOf(
+                                WeeklyScheduleTrigger(
+                                    startTimeMinutes = 22 * 60,
+                                    endTimeMinutes = 6 * 60 + 30
+                                )
                             )
                         )
                     )
-                )
+                } else {
+                    val targetMinutes = (app.todayMinutes * 0.75).toInt().coerceIn(20, 90)
+                    recommendations += FocusRecommendation(
+                        id = recId,
+                        title = "Cap $displayName at ${targetMinutes}m/day",
+                        reason = "You spent ${app.todayMinutes}m in $displayName today.",
+                        actionLabel = "Apply Rule",
+                        suggestedRule = UnifiedBlockRule(
+                            name = "$displayName Daily Limit",
+                            appTargets = mapOf(app.packageName to AppInterceptionLevel.BLOCK_ENTIRE_APP),
+                            screenTimeLimits = listOf(
+                                ScreenTimeLimitTrigger(
+                                    period = LimitPeriod.DAILY,
+                                    maxMinutes = targetMinutes
+                                )
+                            )
+                        )
+                    )
+                }
                 suggestedPackages += app.packageName
             }
         }
@@ -367,6 +429,112 @@ object FocusHabitAdvisor {
                         blockedDomains = listOf(normalizedDomain)
                     )
                 )
+            }
+        }
+
+        // Heuristic 5: Social Media Pack (opt-in pack suggestion; adds to existing pack if present)
+        val existingSocialPack = activeRules.firstOrNull {
+            it.name.contains("social", ignoreCase = true)
+        }
+        val socialApps = eligibleApps
+            .filter { it.category == AppDistractionCategory.SOCIAL && it.todayMinutes >= DISTRACTION_DAILY_MINUTES_THRESHOLD }
+            .sortedByDescending { it.todayMinutes }
+        if (socialApps.isNotEmpty()) {
+            if (existingSocialPack != null) {
+                val candidate = socialApps.firstOrNull { it.packageName !in existingSocialPack.appTargets.keys }
+                if (candidate != null) {
+                    val recId = "social_pack_add_${candidate.packageName}"
+                    if (recId !in snapshot.dismissedIds) {
+                        val displayName = candidate.appName.ifBlank { candidate.packageName }
+                        recommendations += FocusRecommendation(
+                            id = recId,
+                            title = "Add $displayName to ${existingSocialPack.name}",
+                            reason = "Group social media apps together instead of creating a separate rule.",
+                            actionLabel = "Add to Pack",
+                            suggestedRule = existingSocialPack.copy(
+                                appTargets = existingSocialPack.appTargets + (candidate.packageName to AppInterceptionLevel.BLOCK_ENTIRE_APP)
+                            )
+                        )
+                    }
+                }
+            } else {
+                val recId = "social_media_pack"
+                if (recId !in snapshot.dismissedIds) {
+                    val targets = socialApps.associate { it.packageName to AppInterceptionLevel.BLOCK_ENTIRE_APP }
+                    val names = socialApps.take(3).joinToString(", ") { it.appName.ifBlank { it.packageName } }
+                    recommendations += FocusRecommendation(
+                        id = recId,
+                        title = "Create Social Media Pack (45m/day)",
+                        reason = "Bundle $names into one shared pack instead of separate rules.",
+                        actionLabel = "Add Pack",
+                        suggestedRule = UnifiedBlockRule(
+                            name = "Social Media Pack",
+                            appTargets = targets,
+                            screenTimeLimits = listOf(
+                                ScreenTimeLimitTrigger(
+                                    period = LimitPeriod.DAILY,
+                                    maxMinutes = 45
+                                )
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        // Heuristic 6: Bedtime Pack (opt-in schedule 22:30-06:30 with non-productivity distracting apps)
+        val existingBedtimePack = activeRules.firstOrNull {
+            it.name.contains("bedtime", ignoreCase = true)
+        }
+        val bedtimeApps = eligibleApps
+            .filter {
+                it.category == AppDistractionCategory.SOCIAL ||
+                    it.category == AppDistractionCategory.VIDEO ||
+                    it.category == AppDistractionCategory.GAME ||
+                    it.category == AppDistractionCategory.NEWS
+            }
+            .filter { it.todayMinutes >= DISTRACTION_DAILY_MINUTES_THRESHOLD }
+            .sortedByDescending { it.todayMinutes }
+        if (bedtimeApps.isNotEmpty()) {
+            if (existingBedtimePack != null) {
+                val candidate = bedtimeApps.firstOrNull { it.packageName !in existingBedtimePack.appTargets.keys }
+                if (candidate != null) {
+                    val recId = "bedtime_pack_add_${candidate.packageName}"
+                    if (recId !in snapshot.dismissedIds) {
+                        val displayName = candidate.appName.ifBlank { candidate.packageName }
+                        recommendations += FocusRecommendation(
+                            id = recId,
+                            title = "Add $displayName to ${existingBedtimePack.name}",
+                            reason = "Keep late-night distractions out of your bedtime schedule.",
+                            actionLabel = "Add to Pack",
+                            suggestedRule = existingBedtimePack.copy(
+                                appTargets = existingBedtimePack.appTargets + (candidate.packageName to AppInterceptionLevel.BLOCK_ENTIRE_APP)
+                            )
+                        )
+                    }
+                }
+            } else {
+                val recId = "bedtime_pack"
+                if (recId !in snapshot.dismissedIds) {
+                    val targets = bedtimeApps.take(5).associate { it.packageName to AppInterceptionLevel.BLOCK_ENTIRE_APP }
+                    val names = bedtimeApps.take(3).joinToString(", ") { it.appName.ifBlank { it.packageName } }
+                    recommendations += FocusRecommendation(
+                        id = recId,
+                        title = "Create Bedtime Pack (22:30 - 06:30)",
+                        reason = "Schedule $names overnight — productivity & utility apps stay allowed.",
+                        actionLabel = "Add Pack",
+                        suggestedRule = UnifiedBlockRule(
+                            name = "Bedtime Pack",
+                            appTargets = targets,
+                            weeklySchedules = listOf(
+                                WeeklyScheduleTrigger(
+                                    startTimeMinutes = 22 * 60 + 30,
+                                    endTimeMinutes = 6 * 60 + 30
+                                )
+                            )
+                        )
+                    )
+                }
             }
         }
 

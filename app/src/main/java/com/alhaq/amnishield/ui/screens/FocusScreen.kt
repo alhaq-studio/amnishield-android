@@ -23,8 +23,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -187,7 +187,7 @@ fun FocusScreen(
                             )
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Settings,
+                            imageVector = Icons.Outlined.Tune,
                             contentDescription = "Focus Settings",
                             tint = if (isFocusModeActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
@@ -307,6 +307,91 @@ fun FocusScreen(
                 }
             }
         }
+        }
+
+        // Focus Mode & Schedule Suggestions (kept separate from Insights blocking suggestions)
+        item {
+            val advisorPrefs = remember {
+                context.getSharedPreferences("focus_advisor_prefs", android.content.Context.MODE_PRIVATE)
+            }
+            var dismissedFocusIds by remember {
+                mutableStateOf(advisorPrefs.getStringSet("dismissed_ids", emptySet()).orEmpty().toSet())
+            }
+            val focusSuggestions = remember(isFocusModeActive, focusSchedules.size, dismissedFocusIds) {
+                com.alhaq.amnishield.utils.FocusHabitAdvisor.suggestFocusSuggestions(
+                    hasActiveFocusSession = isFocusModeActive,
+                    focusScheduleCount = focusSchedules.size,
+                    dismissedIds = dismissedFocusIds
+                )
+            }
+            if (focusSuggestions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "FOCUS SUGGESTIONS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 1.sp
+                    )
+                    focusSuggestions.forEach { suggestion ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = suggestion.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = suggestion.reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            val updated = dismissedFocusIds + suggestion.id
+                                            dismissedFocusIds = updated
+                                            advisorPrefs.edit().putStringSet("dismissed_ids", updated).apply()
+                                        }
+                                    ) {
+                                        Text("Dismiss")
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    FilledTonalButton(
+                                        onClick = {
+                                            if (suggestion.id == "focus_schedule_daily") {
+                                                onCreateFocusSchedule()
+                                            } else if (isServiceEnabled) {
+                                                showQuickFocusDialog = true
+                                            } else {
+                                                onEnableService()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text(suggestion.actionLabel, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Auto Focus Schedules Section Card
@@ -469,7 +554,7 @@ fun FocusScreen(
                     }
                 }
             }
-        }
+
     }
 }
 
@@ -547,4 +632,5 @@ fun FocusItemRow(
             )
         }
     }
+}
 }

@@ -100,96 +100,6 @@ fun StatsScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
         contentPadding = PaddingValues(top = 16.dp, bottom = 40.dp)
     ) {
-        // Personalized Guardian Goal Sync Header
-        item {
-            val goalHours = userGoalMinutes / 60
-            val goalMins = userGoalMinutes % 60
-            val goalFormatted = when {
-                goalHours > 0 && goalMins > 0 -> "${goalHours}h ${goalMins}m"
-                goalHours > 0 -> "${goalHours}h"
-                else -> "${goalMins}m"
-            }
-            val usedMinutes = (todayScreenTimeMs / 60_000L).toInt()
-            val remainingMinutes = (userGoalMinutes - usedMinutes).coerceAtLeast(0)
-            val remH = remainingMinutes / 60
-            val remM = remainingMinutes % 60
-            val remainingText = if (usedMinutes <= userGoalMinutes) {
-                when {
-                    remH > 0 && remM > 0 -> "${remH}h ${remM}m left of $goalFormatted daily goal"
-                    remH > 0 -> "${remH}h left of $goalFormatted daily goal"
-                    else -> "${remM}m left of $goalFormatted daily goal"
-                }
-            } else {
-                val overMins = usedMinutes - userGoalMinutes
-                "${overMins}m over your $goalFormatted daily goal"
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "${userName.ifBlank { "Guardian" }}'s Wellness Pulse",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = remainingText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (usedMinutes <= userGoalMinutes) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                }
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    ) {
-                        Text(
-                            text = "Goal: $goalFormatted",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         // Interactive Overview Card (Today vs 7 Days + Clickable Weekly Bars)
         item {
             InteractiveOverviewCard(
@@ -985,7 +895,12 @@ fun InteractiveOverviewCard(
 
                     OverviewSegmentedToggle(
                         selectedRange = selectedRange,
-                        onRangeSelected = { selectedRange = it }
+                        onRangeSelected = { newRange ->
+                            selectedRange = newRange
+                            if (newRange == OverviewTimeRange.TODAY && weeklyStats.isNotEmpty()) {
+                                selectedDayIndex = weeklyStats.lastIndex
+                            }
+                        }
                     )
                 }
 
@@ -997,8 +912,9 @@ fun InteractiveOverviewCard(
 
                 val displayTimeMs = when {
                     selectedRange == OverviewTimeRange.LAST_7_DAYS -> {
-                        if (weeklyStats.isNotEmpty()) {
-                            (weeklyStats.map { it.minutes * 60_000L }.average()).toLong()
+                        val completedDays = if (weeklyStats.size > 1) weeklyStats.dropLast(1) else weeklyStats
+                        if (completedDays.isNotEmpty()) {
+                            (completedDays.map { it.minutes * 60_000L }.average()).toLong()
                         } else 0L
                     }
                     isInspectingHistoricalDay -> {
@@ -1112,7 +1028,7 @@ fun InteractiveOverviewCard(
 
                     InteractiveWeeklyBarChart(
                         weeklyStats = weeklyStats,
-                        selectedIndex = selectedDayIndex,
+                        selectedIndex = if (selectedRange == OverviewTimeRange.LAST_7_DAYS) -1 else selectedDayIndex,
                         onDayClick = { index ->
                             selectedDayIndex = index
                             if (selectedRange == OverviewTimeRange.LAST_7_DAYS) {

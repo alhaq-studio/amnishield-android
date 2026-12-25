@@ -60,57 +60,7 @@ object ScreenTimeCalculator {
     fun getScreenTimeInRange(context: Context, startMillis: Long, endMillis: Long): Long {
         val safeEnd = minOf(endMillis, System.currentTimeMillis())
         if (safeEnd <= startMillis) return 0L
-
-        val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return 0L
-
-        val events = try {
-            usageStatsManager.queryEvents(startMillis, safeEnd)
-        } catch (_: Exception) {
-            null
-        } ?: return 0L
-
-        var totalScreenOnTimeMs = 0L
-        var lastInteractiveTimestamp = 0L
-        var isScreenOn = false
-        var hasInteractiveEvents = false
-
-        val event = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val ts = event.timeStamp
-            if (ts < startMillis || ts > safeEnd) continue
-
-            when (event.eventType) {
-                UsageEvents.Event.SCREEN_INTERACTIVE -> {
-                    hasInteractiveEvents = true
-                    if (!isScreenOn) {
-                        lastInteractiveTimestamp = ts
-                        isScreenOn = true
-                    }
-                }
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
-                    hasInteractiveEvents = true
-                    if (isScreenOn && lastInteractiveTimestamp > 0L) {
-                        totalScreenOnTimeMs += (ts - lastInteractiveTimestamp).coerceAtLeast(0L)
-                        isScreenOn = false
-                    }
-                }
-            }
-        }
-
-        if (isScreenOn && lastInteractiveTimestamp > 0L) {
-            totalScreenOnTimeMs += (safeEnd - lastInteractiveTimestamp).coerceAtLeast(0L)
-        }
-
-        val maxPossibleDuration = (safeEnd - startMillis).coerceAtLeast(0L)
-        val calculated = totalScreenOnTimeMs.coerceIn(0L, maxPossibleDuration)
-
-        if (!hasInteractiveEvents || calculated == 0L) {
-            return getFallbackForegroundScreenTime(context, startMillis, safeEnd)
-        }
-
-        return calculated
+        return getFallbackForegroundScreenTime(context, startMillis, safeEnd)
     }
 
     /**

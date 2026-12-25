@@ -783,9 +783,11 @@ fun AlwaysOnShieldsTabContent(
                         )
                         Text(
                             text = buildString {
-                                append("${customDomainsList.size} custom domain(s)")
+                                val domCount = customDomainsList.size
+                                append("$domCount custom ${if (domCount == 1) "domain" else "domains"}")
                                 if (activePackCount > 0) {
-                                    append(" • $bundledActiveTotal bundled across $activePackCount pack(s)")
+                                    val formattedTotal = String.format(java.util.Locale.getDefault(), "%,d", bundledActiveTotal)
+                                    append(" • $formattedTotal bundled across $activePackCount ${if (activePackCount == 1) "pack" else "packs"}")
                                 }
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -999,7 +1001,11 @@ fun AlwaysOnShieldsTabContent(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "${kw.effectiveKeywords().size} filtered term(s) (${kw.enabledPackIds.size} pack${if (kw.enabledPackIds.size == 1) "" else "s"}, ${kw.customKeywords.size} custom)",
+                            text = run {
+                                val termCount = kw.effectiveKeywords().size
+                                val packCount = kw.enabledPackIds.size
+                                "$termCount filtered ${if (termCount == 1) "term" else "terms"} ($packCount ${if (packCount == 1) "pack" else "packs"}, ${kw.customKeywords.size} custom)"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1060,7 +1066,10 @@ fun AlwaysOnShieldsTabContent(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "${kw.ignoredPackages.size} whitelisted app(s) excluded from keyword scanning",
+                            text = run {
+                                val ignoredCount = kw.ignoredPackages.size
+                                "$ignoredCount whitelisted ${if (ignoredCount == 1) "app" else "apps"} excluded from keyword scanning"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1217,7 +1226,8 @@ fun AlwaysOnShieldsTabContent(
                         )
                         Text(
                             text = if (isAutoBlockEnabled) {
-                                "Auto-blocking ${autoBlockedCategories.size} Play Store category(s)"
+                                val catCount = autoBlockedCategories.size
+                                "Auto-blocking $catCount Play Store ${if (catCount == 1) "category" else "categories"}"
                             } else {
                                 "Auto-block newly installed apps by Play Store category"
                             },

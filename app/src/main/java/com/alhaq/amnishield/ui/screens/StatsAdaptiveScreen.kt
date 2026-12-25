@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -206,6 +207,21 @@ fun StatsAdaptiveScreen(
                     }
                 }
 
+                val profileBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                    initialValue = null,
+                    state.profileImageUri
+                ) {
+                    value = withContext(Dispatchers.IO) {
+                        state.profileImageUri?.let { path ->
+                            runCatching {
+                                val file = java.io.File(path)
+                                if (file.exists()) {
+                                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                                } else null
+                            }.getOrNull()
+                        }
+                    }
+                }
                 val initials = remember(userName) {
                     userName.trim()
                         .split(Regex("\\s+"))
@@ -221,7 +237,15 @@ fun StatsAdaptiveScreen(
                         .clickable(onClick = onOpenProfile),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (initials.isNotBlank()) {
+                    val bmp = profileBitmap
+                    if (bmp != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = bmp,
+                            contentDescription = "Profile",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (initials.isNotBlank()) {
                         Text(
                             text = initials,
                             style = MaterialTheme.typography.labelMedium,
@@ -369,7 +393,9 @@ private fun loadRealStatsSnapshot(
     val reelsWatchRem = reelsWatchSec % 60
     val formattedReelsTime = if (reelsWatchMins > 0) "${reelsWatchMins}m ${reelsWatchRem}s" else "${reelsWatchRem}s"
 
+    val ignoredDomains = loader.loadIgnoredWebDomains().map { it.trim().lowercase() }.toSet()
     val domainStats = loader.loadWebsiteUsageStats()
+        .filter { (domain, _) -> domain.trim().lowercase() !in ignoredDomains }
     val totalWebMillis = domainStats.values.sum()
     val totalWebHours = totalWebMillis / (1000 * 60 * 60)
     val totalWebMins = (totalWebMillis % (1000 * 60 * 60)) / (1000 * 60)
@@ -423,7 +449,7 @@ private fun loadRealStatsSnapshot(
                 dismissedIds = dismissedIds,
                 ignoredPackages = ignoredByUser + excludedPackages
             )
-        )
+        ).filter { it.scope == com.alhaq.amnishield.utils.RecommendationScope.BLOCKING }
     } else {
         emptyList()
     }

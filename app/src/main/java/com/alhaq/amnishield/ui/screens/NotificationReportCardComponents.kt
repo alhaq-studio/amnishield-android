@@ -68,26 +68,28 @@ fun SwipeableNotificationReportCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(bgColor)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isDismissing) bgColor else Color.Transparent)
                     .padding(horizontal = 20.dp),
                 contentAlignment = alignment
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Delete notification",
-                        tint = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    Text(
-                        text = "Remove",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
+                if (isDismissing) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = "Delete notification",
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = "Remove",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
                 }
             }
         }
@@ -126,22 +128,20 @@ private fun NotificationAccordionCard(
             .fillMaxWidth()
             .testTag("notification_card_${item.id}")
             .clickable { onToggleExpand() },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (!item.read) {
-                MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp)
+                MaterialTheme.colorScheme.surfaceContainerHigh
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.surfaceContainer
             }
         ),
-        border = BorderStroke(
-            width = if (isExpanded || !item.read) 1.5.dp else 1.dp,
-            color = when {
-                isExpanded -> categoryColor.copy(alpha = 0.7f)
-                !item.read -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-            }
-        )
+        border = if (isExpanded) {
+            BorderStroke(1.dp, categoryColor.copy(alpha = 0.5f))
+        } else {
+            null
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             // Card Header Row
@@ -343,41 +343,40 @@ private fun InlineNotificationReportSection(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.QueryStats,
-                            contentDescription = null,
-                            tint = progressColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Screen Time vs. Daily Goal",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = progressColor.copy(alpha = 0.15f)
-                    ) {
-                        Text(
-                            text = "${NotificationInboxStore.formatMinutesShort(item.screenTimeMinutes)} / ${NotificationInboxStore.formatMinutesShort(item.dailyGoalMinutes)} ($goalPercent%)",
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = progressColor
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.QueryStats,
+                        contentDescription = null,
+                        tint = progressColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Screen Time vs. Goal",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = progressColor.copy(alpha = 0.15f)
+                ) {
+                    Text(
+                        text = "${NotificationInboxStore.formatMinutesShort(item.screenTimeMinutes)} / ${NotificationInboxStore.formatMinutesShort(item.dailyGoalMinutes)} ($goalPercent%)",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = progressColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
                 LinearProgressIndicator(
                     progress = { goalRatio },
@@ -422,7 +421,7 @@ private fun InlineNotificationReportSection(
                 ReportStatTile(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Outlined.SlowMotionVideo,
-                    label = "Reels/Shorts",
+                    label = "Reels",
                     count = item.reelsBlockedToday,
                     tint = Color(0xFFEC4899)
                 )
@@ -449,28 +448,35 @@ private fun InlineNotificationReportSection(
             color = accentColor.copy(alpha = 0.1f),
             border = BorderStroke(1.dp, accentColor.copy(alpha = 0.3f))
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Psychology,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Smart Behavioral Insight",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Psychology,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Behavioral Insight",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surface
@@ -502,11 +508,12 @@ private fun InlineNotificationReportSection(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = accentColor
+                                color = accentColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
-                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = item.behavioralInsight,
@@ -640,8 +647,9 @@ fun EmptyInboxCard(
             .padding(vertical = 24.dp),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        )
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -665,21 +673,27 @@ fun EmptyInboxCard(
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "Your Notification Inbox is Clear",
+                text = "You're all caught up",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Generate a live daily report snapshot right now or configure your Smart Reminders schedule.",
+                text = "Generate a live daily report or configure your reminders schedule.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(modifier = Modifier.height(20.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Button(
                     onClick = onGenerateReport,
-                    modifier = Modifier.testTag("empty_generate_report_button"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_generate_report_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(
@@ -688,14 +702,16 @@ fun EmptyInboxCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Generate Live Report")
+                    Text("Generate Live Report", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onOpenSmartReminders,
-                    modifier = Modifier.testTag("empty_open_reminders_button"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_open_reminders_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Smart Settings")
+                    Text("Reminder Settings", maxLines = 1)
                 }
             }
         }

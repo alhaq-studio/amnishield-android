@@ -39,8 +39,10 @@ import com.alhaq.amnishield.ui.components.PinPromptDialog
 import com.alhaq.amnishield.ui.navigation.AppRoutes
 import com.alhaq.amnishield.ui.navigation.TopLevelDestination
 import com.alhaq.amnishield.ui.screens.AccessibilityGuideScreen
+import com.alhaq.amnishield.ui.screens.AppUsageBreakdownScreen
 import com.alhaq.amnishield.ui.screens.BlocksManagerAdaptiveScreen
 import com.alhaq.amnishield.ui.screens.CreateFocusModeRuleScreen
+import com.alhaq.amnishield.ui.screens.DetailedUsageScreen
 import com.alhaq.amnishield.ui.screens.FocusAppItem
 import com.alhaq.amnishield.ui.screens.FocusScreen
 import com.alhaq.amnishield.ui.screens.JourneyAndFoundersScreen
@@ -295,7 +297,13 @@ fun AmniShieldAdaptiveApp(
                     onOpenProfile = { navController.navigate(AppRoutes.PROFILE) },
                     onOpenReelsMetrics = { navController.navigate(AppRoutes.REELS_METRICS) },
                     onOpenWeeklyReport = { navController.navigate(AppRoutes.WEEKLY_REPORT) },
-                    onOpenDetailedUsage = { targetPackage -> onOpenAllAppsUsage(targetPackage) }
+                    onOpenDetailedUsage = { targetPackage ->
+                        if (!targetPackage.isNullOrBlank()) {
+                            navController.navigate(AppRoutes.appBreakdown(targetPackage))
+                        } else {
+                            navController.navigate(AppRoutes.DETAILED_USAGE)
+                        }
+                    }
                 )
             }
 
@@ -495,6 +503,15 @@ fun AmniShieldAdaptiveApp(
                     onGoogleSignIn = onGoogleSignIn,
                     onGoogleSignOut = onVerifiedSignOut,
                     onBack = { navController.popBackStack() },
+                    onOpenSettings = {
+                        if (!navController.popBackStack(TopLevelDestination.SETTINGS.route, inclusive = false)) {
+                            navController.navigate(TopLevelDestination.SETTINGS.route) {
+                                popUpTo(TopLevelDestination.STATS.route) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = false
+                            }
+                        }
+                    },
                     showTopAppBar = true
                 )
             }
@@ -557,6 +574,29 @@ fun AmniShieldAdaptiveApp(
             composable(AppRoutes.WEEKLY_REPORT) {
                 WeeklyUsageReportScreen(
                     savedPreferencesLoader = loader,
+                    onBack = { navController.popBackStack() },
+                    onOpenAppBreakdown = { pkg ->
+                        navController.navigate(AppRoutes.appBreakdown(pkg))
+                    }
+                )
+            }
+
+            composable(AppRoutes.DETAILED_USAGE) {
+                DetailedUsageScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenAppBreakdown = { pkg ->
+                        navController.navigate(AppRoutes.appBreakdown(pkg))
+                    },
+                    onOpenWeeklyReport = {
+                        navController.navigate(AppRoutes.WEEKLY_REPORT)
+                    }
+                )
+            }
+
+            composable(AppRoutes.APP_BREAKDOWN) { backStackEntry ->
+                val pkg = backStackEntry.arguments?.getString("packageName").orEmpty()
+                AppUsageBreakdownScreen(
+                    packageName = pkg,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -579,6 +619,13 @@ fun AmniShieldAdaptiveApp(
                         isServiceEnabled = state.isMainServiceEnabled,
                         onEnableServiceClick = onOpenAccessibilitySettings,
                         onBack = { navController.popBackStack() },
+                        onOpenGeneralSettings = {
+                            navController.navigate(TopLevelDestination.SETTINGS.route) {
+                                popUpTo(TopLevelDestination.STATS.route) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
                         onSelectAppsClick = {
                             val selectIntent = Intent(context, SelectAppsActivity::class.java).apply {
                                 putStringArrayListExtra(

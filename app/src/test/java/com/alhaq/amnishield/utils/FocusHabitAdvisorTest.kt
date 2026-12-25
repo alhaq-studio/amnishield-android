@@ -28,7 +28,7 @@ class FocusHabitAdvisorTest {
     fun analyze_generatesAppTimeLimit_openLimit_reelsGuard_andWebDomainRules() {
         val snapshot = HabitSnapshot(
             apps = listOf(
-                AppHabitSignal("com.social.heavy", "HeavySocial", todayMinutes = 80, launchesToday = 22),
+                AppHabitSignal("com.social.heavy", "HeavySocial", todayMinutes = 80, launchesToday = 22, category = AppDistractionCategory.SOCIAL),
                 AppHabitSignal("com.chat.frequent", "QuickChat", todayMinutes = 18, launchesToday = 25)
             ),
             reelsWatchedToday = 35,

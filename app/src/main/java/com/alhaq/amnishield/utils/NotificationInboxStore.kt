@@ -188,7 +188,7 @@ object NotificationInboxStore {
         return when (category.lowercase()) {
             "report" -> "View Full Usage & Stats" to "OPEN_STATS"
             "blocking" -> "Configure Active Blockers" to "OPEN_BLOCKERS"
-            "achievement", "streak" -> "View Focus & Streak Hub" to "OPEN_FOCUS"
+            "achievement", "streak" -> "Focus & Insights" to "OPEN_FOCUS"
             "smart" -> "Tune Smart Reminders" to "OPEN_REMINDERS"
             else -> "Open Usage Dashboard" to "OPEN_STATS"
         }

@@ -645,11 +645,52 @@ data class WeeklyScheduleTrigger(
     }
 }
 
+private fun isWithinOptionalWindow(
+    calendar: Calendar,
+    daysOfWeek: Set<Int>?,
+    startTimeMinutes: Int?,
+    endTimeMinutes: Int?
+): Boolean {
+    if (startTimeMinutes == null || endTimeMinutes == null) return true
+    val allowedDays = daysOfWeek?.filter { it in Calendar.SUNDAY..Calendar.SATURDAY }?.toSet()
+    val currentDay = calendar.get(Calendar.DAY_OF_WEEK)
+    val currentMinutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
+    return if (startTimeMinutes <= endTimeMinutes) {
+        (allowedDays.isNullOrEmpty() || currentDay in allowedDays) &&
+            currentMinutes in startTimeMinutes until endTimeMinutes
+    } else {
+        // Overnight window (e.g., 22:00 - 06:30)
+        if (currentMinutes >= startTimeMinutes) {
+            allowedDays.isNullOrEmpty() || currentDay in allowedDays
+        } else if (currentMinutes < endTimeMinutes) {
+            val prevDay = if (currentDay == Calendar.SUNDAY) Calendar.SATURDAY else currentDay - 1
+            allowedDays.isNullOrEmpty() || prevDay in allowedDays
+        } else {
+            false
+        }
+    }
+}
+
+private fun formatOptionalWindow(startTimeMinutes: Int?, endTimeMinutes: Int?): String {
+    if (startTimeMinutes == null || endTimeMinutes == null) return ""
+    val sh = (startTimeMinutes / 60) % 24
+    val sm = startTimeMinutes % 60
+    val eh = (endTimeMinutes / 60) % 24
+    val em = endTimeMinutes % 60
+    return String.format(" (%02d:%02d - %02d:%02d)", sh, sm, eh, em)
+}
+
 data class ScreenTimeLimitTrigger(
     val id: String = UUID.randomUUID().toString(),
     val period: LimitPeriod = LimitPeriod.DAILY,
-    val maxMinutes: Int = 60
+    val maxMinutes: Int = 60,
+    val daysOfWeek: Set<Int>? = null,
+    val startTimeMinutes: Int? = null,
+    val endTimeMinutes: Int? = null
 ) {
+    fun isActiveAt(calendar: Calendar): Boolean =
+        isWithinOptionalWindow(calendar, daysOfWeek, startTimeMinutes, endTimeMinutes)
+
     fun formatSummary(): String {
         val hours = maxMinutes / 60
         val mins = maxMinutes % 60
@@ -659,18 +700,24 @@ data class ScreenTimeLimitTrigger(
             else -> "${mins}m"
         }
         val periodLabel = if (period == LimitPeriod.HOURLY) "hr" else "day"
-        return "$durationStr / $periodLabel"
+        return "$durationStr / $periodLabel${formatOptionalWindow(startTimeMinutes, endTimeMinutes)}"
     }
 }
 
 data class OpenLimitTrigger(
     val id: String = UUID.randomUUID().toString(),
     val period: LimitPeriod = LimitPeriod.DAILY,
-    val maxLaunches: Int = 10
+    val maxLaunches: Int = 10,
+    val daysOfWeek: Set<Int>? = null,
+    val startTimeMinutes: Int? = null,
+    val endTimeMinutes: Int? = null
 ) {
+    fun isActiveAt(calendar: Calendar): Boolean =
+        isWithinOptionalWindow(calendar, daysOfWeek, startTimeMinutes, endTimeMinutes)
+
     fun formatSummary(): String {
         val periodLabel = if (period == LimitPeriod.HOURLY) "hr" else "day"
-        return "${maxLaunches}x / $periodLabel"
+        return "${maxLaunches}x / $periodLabel${formatOptionalWindow(startTimeMinutes, endTimeMinutes)}"
     }
 }
 
