@@ -366,20 +366,20 @@
 
     <!-- Strict Premium Scope & Boundaries -->
     <string name="premium_required_title">AmniShield Pro Security</string>
-    <string name="premium_required_message">Anti-Uninstall Protection, Triple-Layer PIN Security, Rule Backup &amp; Restore, and Bulk List Import/Export are Pro features.</string>
-    <string name="premium_required_message_short">Pro Supporter Pass required for advanced security and data tools.</string>
+    <string name="premium_required_message">Core blocking, focus, PIN, and anti-uninstall features are free. Optional Supporter Passes help fund open-source development.</string>
+    <string name="premium_required_message_short">Optional Supporter Pass — helps fund open-source development.</string>
     <string name="premium_view_plans">View Pro Security Plans</string>
     <string name="premium_nav_upgrade">Upgrade to Pro</string>
     <string name="premium_nav_manage">Pro Security (Active)</string>
     <string name="premium_locked">Pro Security</string>
     <string name="premium_unlock_chip">Pro</string>
-    <string name="premium_reminder_title">Unlock Tamper-Proof Defense &amp; Triple-Layer PIN</string>
-    <string name="premium_reminder_message">Upgrade to AmniShield Pro to enable Password-Based or Time-Based Anti-Uninstall, App Lock PIN, Bypass PIN, Per-Rule PINs, and full JSON Backup &amp; Restore.</string>
+    <string name="premium_reminder_title">Support AmniShield Development</string>
+    <string name="premium_reminder_message">All core local blocking and protection features are free. Support open-source development with an optional Supporter Pass.</string>
     <string name="premium_features_title">AmniShield Pro</string>
-    <string name="premium_features_subtitle">Tamper-Proof Anti-Uninstall, Triple-Layer PIN Security, Rule Backup &amp; Bulk Tools.</string>
+    <string name="premium_features_subtitle">All core local blocking and protection features are free forever. Optional Supporter Passes unlock cloud sync and help fund development.</string>
     <string name="premium_features_includes">AmniShield Pro includes:</string>
-    <string name="premium_benefit_anti_uninstall">1. Tamper-Proof Anti-Uninstall — Password-Based &amp; Time-Based Device Admin lockdown</string>
-    <string name="premium_benefit_app_guard">2. Triple-Layer PIN Security — App Lock PIN, Bypass PIN, and Per-Rule PIN barriers</string>
+    <string name="premium_benefit_anti_uninstall">1. Free Core Protection — App, website, keyword, Reels, PIN, and anti-uninstall tools stay free</string>
+    <string name="premium_benefit_app_guard">2. Optional Cloud Sync — Sync end-to-end encrypted rules across your devices</string>
     <string name="premium_benefit_app_blocker">3. Rule Backup &amp; Restore — Full local JSON export and import for all rules and settings</string>
     <string name="premium_benefit_priority_support">4. Advanced Bulk List Import/Export — Bulk CSV/TXT file loading for Keyword &amp; Website lists</string>
     <string name="premium_benefit_view_blocker">100% Free Core Forever — App Blocker, Reels/Shorts Blocker, Web Filter, and Focus Mode are completely free for everyone</string>

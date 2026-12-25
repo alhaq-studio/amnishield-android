@@ -84,6 +84,8 @@ fun SettingsScreen(
     val isFounderThemeUnlocked = remember { preferencesLoader.isFounderThemeUnlocked() }
     var showPinCooldownDialog by remember { mutableStateOf(false) }
     var showEmergencyCooldownDialog by remember { mutableStateOf(false) }
+    var isWidgetsExpanded by remember { mutableStateOf(false) }
+    var isAdvancedExpanded by remember { mutableStateOf(false) }
     var appLockMode by remember { mutableStateOf(preferencesLoader.getAppLockMode()) }
     var showAppLockPinSetupDialog by remember { mutableStateOf(false) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
@@ -1000,16 +1002,6 @@ fun SettingsScreen(
 
             // HOME SCREEN WIDGETS
             item {
-                Text(
-                    text = "HOME SCREEN WIDGETS",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 1.sp
-                )
-            }
-
-            item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -1018,79 +1010,132 @@ fun SettingsScreen(
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        WidgetPinRow(
-                            icon = Icons.Outlined.BarChart,
-                            title = "Screen Time & Usage Widget",
-                            description = "Track total screen time and top 3 used apps in real-time.",
-                            onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.ScreentimeWidgetProvider") }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-
-                        WidgetPinRow(
-                            icon = Icons.Outlined.Movie,
-                            title = "Reels & Shorts Metrics Widget",
-                            description = "Monitor daily Reels scrolled count, usage limit progress, and blocker status.",
-                            onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.ReelsMetricsWidgetProvider") }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-
-                        WidgetPinRow(
-                            icon = Icons.Outlined.Timer,
-                            title = "Quick Focus Space Widget",
-                            description = "Start instant Quick Focus sessions with customized duration presets directly from your Home screen.",
-                            onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.QuickFocusWidgetProvider") }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-
-                        WidgetPinRow(
-                            icon = Icons.Outlined.SelfImprovement,
-                            title = "Mindful Breathing Space Widget",
-                            description = "Launches full-screen AmniSpace breathing directly from your home screen.",
-                            onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.BreathingWidgetProvider") }
-                        )
-
-                        // Widget Breathing Duration Selector
-                        val prefsLoader = remember { SavedPreferencesLoader(context) }
-                        var widgetDurationMins by remember { mutableIntStateOf(prefsLoader.getBreathingWidgetDurationMinutes()) }
-
-                        Column(
+                    Column {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 4.dp)
+                                .clickable { isWidgetsExpanded = !isWidgetsExpanded }
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Widget Session Duration: ${widgetDurationMins} min",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                listOf(1, 2, 3, 5).forEach { mins ->
-                                    val isSelected = widgetDurationMins == mins
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = {
-                                            widgetDurationMins = mins
-                                            prefsLoader.setBreathingWidgetDurationMinutes(mins)
-                                        },
-                                        label = { Text("${mins}m", fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Widgets,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
                                     )
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column {
+                                    Text(
+                                        text = "Home Screen Widgets",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "4 widgets available to pin",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (isWidgetsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (isWidgetsExpanded) "Collapse widgets" else "Expand widgets",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        androidx.compose.animation.AnimatedVisibility(visible = isWidgetsExpanded) {
+                            Column(
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                WidgetPinRow(
+                                    icon = Icons.Outlined.BarChart,
+                                    title = "Screen Time & Usage Widget",
+                                    description = "Track total screen time and top 3 used apps in real-time.",
+                                    onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.ScreentimeWidgetProvider") }
+                                )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                                WidgetPinRow(
+                                    icon = Icons.Outlined.Movie,
+                                    title = "Reels & Shorts Metrics Widget",
+                                    description = "Monitor daily Reels scrolled count, usage limit progress, and blocker status.",
+                                    onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.ReelsMetricsWidgetProvider") }
+                                )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                                WidgetPinRow(
+                                    icon = Icons.Outlined.Timer,
+                                    title = "Quick Focus Space Widget",
+                                    description = "Start instant Quick Focus sessions with customized duration presets directly from your Home screen.",
+                                    onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.QuickFocusWidgetProvider") }
+                                )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                                WidgetPinRow(
+                                    icon = Icons.Outlined.SelfImprovement,
+                                    title = "Mindful Breathing Space Widget",
+                                    description = "Launches full-screen AmniSpace breathing directly from your home screen.",
+                                    onPin = { pinWidgetToHomeScreen(context, "com.alhaq.amnishield.ui.widgets.BreathingWidgetProvider") }
+                                )
+
+                                // Widget Breathing Duration Selector
+                                val prefsLoader = remember { SavedPreferencesLoader(context) }
+                                var widgetDurationMins by remember { mutableIntStateOf(prefsLoader.getBreathingWidgetDurationMinutes()) }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Widget Session Duration: ${widgetDurationMins} min",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(1, 2, 3, 5).forEach { mins ->
+                                            val isSelected = widgetDurationMins == mins
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    widgetDurationMins = mins
+                                                    prefsLoader.setBreathingWidgetDurationMinutes(mins)
+                                                },
+                                                label = { Text("${mins}m", fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1223,10 +1268,157 @@ fun SettingsScreen(
                 }
             }
 
-            // HELP & DIAGNOSTICS
+            // ADVANCED
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isAdvancedExpanded = !isAdvancedExpanded }
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column {
+                                    Text(
+                                        text = "Advanced",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Smart insights, diagnostics & crash logs",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (isAdvancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (isAdvancedExpanded) "Collapse advanced settings" else "Expand advanced settings",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        androidx.compose.animation.AnimatedVisibility(visible = isAdvancedExpanded) {
+                            Column {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val next = !state.smartRecommendationsEnabled
+                                            preferencesLoader.setSmartRecommendationsEnabled(next)
+                                            viewModel.toggleSmartRecommendations()
+                                        }
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(16.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Smart focus insights",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "On-device pattern suggestions",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = state.smartRecommendationsEnabled,
+                                        onCheckedChange = {
+                                            val next = !state.smartRecommendationsEnabled
+                                            preferencesLoader.setSmartRecommendationsEnabled(next)
+                                            viewModel.toggleSmartRecommendations()
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                )
+                                SettingsNavigationRow(
+                                    icon = Icons.Outlined.Terminal,
+                                    title = "Diagnostics & Logs",
+                                    subtitle = "View and inspect real-time system logs",
+                                    onClick = onDiagnostics
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                )
+                                SettingsNavigationRow(
+                                    icon = Icons.Outlined.BugReport,
+                                    title = "Share Crash Logs",
+                                    subtitle = "Export and share system diagnostic logs",
+                                    onClick = onShareCrashLogs
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // HELP & SUPPORT
             item {
                 Text(
-                    text = "HELP & DIAGNOSTICS",
+                    text = "HELP & SUPPORT",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1255,20 +1447,51 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                         )
                         SettingsNavigationRow(
-                            icon = Icons.Outlined.BugReport,
-                            title = "Share Crash Logs",
-                            subtitle = "Export and share system diagnostic logs",
-                            onClick = onShareCrashLogs
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "Supporter Pass & Pro Plans",
+                            subtitle = "Optional cross-device sync & supporter benefits",
+                            onClick = onNavigateToPremium
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                         )
                         SettingsNavigationRow(
-                            icon = Icons.Outlined.Terminal,
-                            title = "Diagnostics & Logs",
-                            subtitle = "View and inspect real-time system logs",
-                            onClick = onDiagnostics
+                            icon = Icons.Outlined.FavoriteBorder,
+                            title = "Support Amni Initiative",
+                            subtitle = "Community support and open-source backing",
+                            onClick = onNavigateToSupport
+                        )
+                    }
+                }
+            }
+
+            // ABOUT & INFO
+            item {
+                Text(
+                    text = "ABOUT & INFO",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 1.sp
+                )
+            }
+
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column {
+                        SettingsNavigationRow(
+                            icon = Icons.Outlined.Info,
+                            title = "About AmniShield",
+                            subtitle = "App version, mission & open source links",
+                            onClick = onAbout
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
@@ -1294,40 +1517,10 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                         )
                         SettingsNavigationRow(
-                            icon = Icons.Outlined.AutoAwesome,
-                            title = "Supporter Pass & Pro Plans",
-                            subtitle = "Optional cross-device sync & supporter benefits",
-                            onClick = onNavigateToPremium
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-                        SettingsNavigationRow(
                             icon = Icons.Outlined.Map,
                             title = "Roadmap & Vision",
                             subtitle = "Upcoming milestones and ecosystem plans",
                             onClick = onNavigateToRoadmap
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-                        SettingsNavigationRow(
-                            icon = Icons.Outlined.FavoriteBorder,
-                            title = "Support Amni Initiative",
-                            subtitle = "Community support and open-source backing",
-                            onClick = onNavigateToSupport
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                        )
-                        SettingsNavigationRow(
-                            icon = Icons.Outlined.Info,
-                            title = "About AmniShield",
-                            subtitle = "App version, mission & open source links",
-                            onClick = onAbout
                         )
                     }
                 }

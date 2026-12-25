@@ -56,17 +56,9 @@ fun JourneyAndFoundersScreen(
     var showClaimSheet by remember { mutableStateOf(false) }
 
     var supporters by remember { mutableStateOf(loadFoundingSupporters(context)) }
-
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val remoteList = fetchFoundersFromNetwork(context)
-            if (remoteList.isNotEmpty()) {
-                withContext(Dispatchers.Main) {
-                    supporters = remoteList
-                }
-            }
-        }
-    }
+    var isRefreshingSupporters by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    // Local-only by default: do not contact Supabase automatically on screen open (F-Droid privacy compliance).
 
     Scaffold(
         topBar = {
@@ -86,6 +78,35 @@ fun JourneyAndFoundersScreen(
                         )
                     }
                 },
+                actions = {
+                    IconButton(
+                        enabled = !isRefreshingSupporters,
+                        onClick = {
+                            isRefreshingSupporters = true
+                            coroutineScope.launch {
+                                val remoteList = withContext(Dispatchers.IO) {
+                                    fetchFoundersFromNetwork(context)
+                                }
+                                if (remoteList.isNotEmpty()) {
+                                    supporters = remoteList
+                                }
+                                isRefreshingSupporters = false
+                            }
+                        }
+                    ) {
+                        if (isRefreshingSupporters) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh supporters list"
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
@@ -100,6 +121,21 @@ fun JourneyAndFoundersScreen(
             contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Offline by default: tapping Refresh downloads the public list of founding supporters from our Supabase server. No user data is sent, but the server will see your IP address as with any website.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 JourneyHeroCard(

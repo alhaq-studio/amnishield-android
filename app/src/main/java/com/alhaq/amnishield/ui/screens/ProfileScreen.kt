@@ -142,7 +142,9 @@ fun ProfileScreen(
     onGoogleSignOut: () -> Unit,
     onBack: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
-    showTopAppBar: Boolean = true
+    onAbout: () -> Unit = {},
+    showTopAppBar: Boolean = true,
+    hasCloudSessionOverride: Boolean? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -171,6 +173,8 @@ fun ProfileScreen(
     var isCurrentEmailVerified by remember(savedVerifiedEmail) {
         mutableStateOf(preferencesLoader.isProfileEmailVerified(savedVerifiedEmail))
     }
+    val usernamePrefs = remember { context.getSharedPreferences("profile_prefs", Context.MODE_PRIVATE) }
+    var username by remember { mutableStateOf(usernamePrefs.getString("username", "").orEmpty()) }
     var showEmailVerificationDialog by remember { mutableStateOf(false) }
     var pendingSaveAfterEmailVerification by remember { mutableStateOf(false) }
 
@@ -205,15 +209,17 @@ fun ProfileScreen(
             runCatching { !SecureKeyStore(context.applicationContext).dekB64.isNullOrBlank() }.getOrDefault(false)
         )
     }
-    var hasCloudSession by remember {
+    var hasCloudSession by remember(hasCloudSessionOverride) {
         mutableStateOf(
-            runCatching {
+            hasCloudSessionOverride ?: runCatching {
                 val keys = SecureKeyStore(context.applicationContext)
                 !keys.accessToken.isNullOrBlank() || !keys.refreshToken.isNullOrBlank()
             }.getOrDefault(false)
         )
     }
     var showCloudSignInDialog by remember { mutableStateOf(false) }
+    var showCloudConsentDialog by remember { mutableStateOf(false) }
+    val cloudConsentPrefs = remember { context.getSharedPreferences("amnishield_cloud_consent", Context.MODE_PRIVATE) }
     var lastSyncTimestamp by remember { mutableLongStateOf(preferencesLoader.getLastPolicySyncTimestamp()) }
     var hasPreSyncBackup by remember { mutableStateOf(preferencesLoader.hasPreSyncRuleSnapshot()) }
     var preSyncBackupTimestamp by remember { mutableLongStateOf(preferencesLoader.getPreSyncRuleSnapshotTimestamp()) }
@@ -259,7 +265,7 @@ fun ProfileScreen(
         isVaultUnlocked = runCatching {
             !SecureKeyStore(context.applicationContext).dekB64.isNullOrBlank()
         }.getOrDefault(false)
-        hasCloudSession = runCatching {
+        hasCloudSession = hasCloudSessionOverride ?: runCatching {
             val keys = SecureKeyStore(context.applicationContext)
             !keys.accessToken.isNullOrBlank() || !keys.refreshToken.isNullOrBlank()
         }.getOrDefault(false)
@@ -824,6 +830,58 @@ fun ProfileScreen(
                     )
                 }
 
+                // 1b. PROFILE MODE (STANDALONE TOP CARD — LOCAL / PRIVATE VS CLOUD CONNECTED)
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ProfileModeSelectorRow(
+                            isLocalPrivateMode = isLocalPrivateMode,
+                            isConsoleManaged = isConsoleManaged,
+                            onSelectLocalPrivate = {
+                                runWithGlobalAntiBypass(
+                                    actionTitle = "Switch to Local / Private Mode",
+                                    actionSubtitle = "Verify active protections before disabling Cloud Sync and disconnecting background sync."
+                                ) {
+                                    preferencesLoader.setStandaloneMode()
+                                    runCatching { SyncWorker.cancel(context) }
+                                    RealtimeClient.disconnectAll()
+                                    if (state.syncRulesEnabled) {
+                                        viewModel.toggleSyncRules()
+                                    }
+                                    refreshCloudSyncState()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Switched to Local / Private mode (100% offline)")
+                                    }
+                                }
+                            },
+                            onSelectCloudConnected = {
+                                if (!cloudConsentPrefs.getBoolean("accepted", false)) {
+                                    showCloudConsentDialog = true
+                                } else {
+                                    runWithGlobalAntiBypass(
+                                        actionTitle = "Switch to Cloud Connected Mode",
+                                        actionSubtitle = "Verify active protections before enabling Cloud Sync."
+                                    ) {
+                                        preferencesLoader.setPersonalCloudSyncEnabled(true)
+                                        runCatching { SyncWorker.schedule(context) }
+                                        if (!state.syncRulesEnabled) {
+                                            viewModel.toggleSyncRules()
+                                        }
+                                        refreshCloudSyncState()
+                                        isSyncHubExpanded = true
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("Cloud Connected mode enabled")
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+
                 // 2. DAILY SCREEN TIME GOAL (SYNCED WITH ONBOARDING & STATS)
                 item {
                     DailyScreenTimeGoalSection(
@@ -838,8 +896,14 @@ fun ProfileScreen(
                 item {
                     PersonalDetailsSection(
                         isEditing = isEditingDetails,
+                        isLocalPrivateMode = isLocalPrivateMode,
                         displayName = name,
                         onDisplayNameChange = { name = it },
+                        username = username,
+                        onUsernameChange = { updated ->
+                            username = updated.trim().lowercase()
+                            usernamePrefs.edit().putString("username", username).apply()
+                        },
                         email = email,
                         savedEmail = savedVerifiedEmail,
                         isEmailVerified = isCurrentEmailVerified,
@@ -861,8 +925,43 @@ fun ProfileScreen(
                             }
                         },
                         onRequestEmailVerification = {
-                            pendingSaveAfterEmailVerification = false
-                            showEmailVerificationDialog = true
+                            if (!hasCloudSession) {
+                                showCloudSignInDialog = true
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Sign in or create an account first to verify a recovery email")
+                                }
+                            } else {
+                                pendingSaveAfterEmailVerification = false
+                                showEmailVerificationDialog = true
+                            }
+                        },
+                        saveFeedbackActive = saveFeedbackActive,
+                        onSaveChanges = {
+                            val trimmedEmail = email.trim().lowercase()
+                            val emailChanged = trimmedEmail != savedVerifiedEmail.trim().lowercase()
+
+                            if (emailChanged && trimmedEmail.isNotBlank()) {
+                                if (!Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches()) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Enter a valid recovery email address")
+                                    }
+                                    return@PersonalDetailsSection
+                                }
+                                if (!hasCloudSession) {
+                                    showCloudSignInDialog = true
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Sign in or create an account first to verify a recovery email")
+                                    }
+                                    return@PersonalDetailsSection
+                                }
+                                pendingSaveAfterEmailVerification = true
+                                showEmailVerificationDialog = true
+                            } else {
+                                persistProfileDetails(
+                                    committedEmail = savedVerifiedEmail,
+                                    emailVerified = isCurrentEmailVerified
+                                )
+                            }
                         }
                     )
                 }
@@ -915,15 +1014,19 @@ fun ProfileScreen(
                             }
                         },
                         onSelectCloudConnected = {
-                            preferencesLoader.setPersonalCloudSyncEnabled(true)
-                            runCatching { SyncWorker.schedule(context) }
-                            if (!state.syncRulesEnabled) {
-                                viewModel.toggleSyncRules()
-                            }
-                            refreshCloudSyncState()
-                            isSyncHubExpanded = true
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("Cloud Connected mode enabled")
+                            if (!cloudConsentPrefs.getBoolean("accepted", false)) {
+                                showCloudConsentDialog = true
+                            } else {
+                                preferencesLoader.setPersonalCloudSyncEnabled(true)
+                                runCatching { SyncWorker.schedule(context) }
+                                if (!state.syncRulesEnabled) {
+                                    viewModel.toggleSyncRules()
+                                }
+                                refreshCloudSyncState()
+                                isSyncHubExpanded = true
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Cloud Connected mode enabled")
+                                }
                             }
                         },
                         isSyncHubExpanded = isSyncHubExpanded,
@@ -1021,13 +1124,7 @@ fun ProfileScreen(
                                 }
                             }
                         },
-                        onExportBackup = { showBackupScopeDialog = true },
-                        smartInsightsEnabled = state.smartRecommendationsEnabled,
-                        onToggleSmartInsights = {
-                            val next = !state.smartRecommendationsEnabled
-                            preferencesLoader.setSmartRecommendationsEnabled(next)
-                            viewModel.toggleSmartRecommendations()
-                        }
+                        onExportBackup = { showBackupScopeDialog = true }
                     )
                 }
 
@@ -1045,49 +1142,53 @@ fun ProfileScreen(
                     )
                 }
 
-                // 6. BOTTOM PRIMARY SAVE ACTION (VISIBLE ONLY IN EDIT MODE)
+                // 6. ABOUT & INFO
                 item {
-                    AnimatedVisibility(
-                        visible = isEditingDetails,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                val trimmedEmail = email.trim().lowercase()
-                                val emailChanged = trimmedEmail != savedVerifiedEmail.trim().lowercase()
-
-                                if (emailChanged && trimmedEmail.isNotBlank()) {
-                                    if (!Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches()) {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("Enter a valid recovery email address")
-                                        }
-                                        return@Button
-                                    }
-                                    pendingSaveAfterEmailVerification = true
-                                    showEmailVerificationDialog = true
-                                } else {
-                                    persistProfileDetails(
-                                        committedEmail = savedVerifiedEmail,
-                                        emailVerified = isCurrentEmailVerified
-                                    )
-                                }
-                            },
-                            enabled = !saveFeedbackActive,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("save_profile_changes_btn")
+                                .clickable(onClick = onAbout)
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = if (saveFeedbackActive) "Changes saved" else "Save changes",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column {
+                                    Text(
+                                        text = "About & Info",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "App version, mission & open source links",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1340,6 +1441,60 @@ fun ProfileScreen(
                 }
             }
         }
+    }
+
+    // FIRST-TIME CLOUD CONNECTED DISCLOSURE DIALOG
+    if (showCloudConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloudConsentDialog = false },
+            title = {
+                Text(
+                    text = "Enable Cloud Connected Mode?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "What syncs (end-to-end encrypted on your device before upload):\n" +
+                        "• Your blocking rules, schedules, and focus settings\n\n" +
+                        "What stays 100% on this device:\n" +
+                        "• App usage stats, browsing history, and screen content\n\n" +
+                        "You can switch back to Local / Private mode (100% offline) anytime.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        cloudConsentPrefs.edit().putBoolean("accepted", true).apply()
+                        showCloudConsentDialog = false
+                        runWithGlobalAntiBypass(
+                            actionTitle = "Switch to Cloud Connected Mode",
+                            actionSubtitle = "Verify active protections before enabling Cloud Sync."
+                        ) {
+                            preferencesLoader.setPersonalCloudSyncEnabled(true)
+                            runCatching { SyncWorker.schedule(context) }
+                            if (!state.syncRulesEnabled) {
+                                viewModel.toggleSyncRules()
+                            }
+                            refreshCloudSyncState()
+                            isSyncHubExpanded = true
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Cloud Connected mode enabled")
+                            }
+                        }
+                    }
+                ) {
+                    Text("Enable Cloud Mode")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloudConsentDialog = false }) {
+                    Text("Stay Local")
+                }
+            }
+        )
     }
 
     // REDEEM SUPPORTER LICENSE KEY DIALOG
@@ -2125,8 +2280,11 @@ private fun DailyScreenTimeGoalSection(
 @Composable
 private fun PersonalDetailsSection(
     isEditing: Boolean,
+    isLocalPrivateMode: Boolean = false,
     displayName: String,
     onDisplayNameChange: (String) -> Unit,
+    username: String = "",
+    onUsernameChange: (String) -> Unit = {},
     email: String,
     savedEmail: String,
     isEmailVerified: Boolean,
@@ -2134,7 +2292,9 @@ private fun PersonalDetailsSection(
     motto: String,
     onMottoChange: (String) -> Unit,
     onToggleEdit: () -> Unit,
-    onRequestEmailVerification: () -> Unit
+    onRequestEmailVerification: () -> Unit,
+    saveFeedbackActive: Boolean = false,
+    onSaveChanges: () -> Unit = {}
 ) {
     val hasExistingEmail = savedEmail.isNotBlank()
 
@@ -2192,96 +2352,126 @@ private fun PersonalDetailsSection(
                     testTag = "profile_display_name_input"
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                if (!isLocalPrivateMode) {
+                    ProfileDetailField(
+                        label = "Username",
+                        value = username,
+                        onValueChange = onUsernameChange,
+                        icon = Icons.Outlined.AlternateEmail,
+                        placeholder = if (isEditing) "Choose a handle" else "No username set",
+                        readOnly = !isEditing,
+                        testTag = "profile_username_input"
+                    )
+                }
+
+                if (!isLocalPrivateMode) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Recovery email",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (isEmailVerified && savedEmail.isNotBlank()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = "Verified",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isEditing) {
+                                Surface(
+                                    onClick = onRequestEmailVerification,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.testTag("change_or_verify_email_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (hasExistingEmail) Icons.Outlined.VerifiedUser else Icons.Outlined.MarkEmailRead,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (hasExistingEmail) "Verify to change" else "Verify with code",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        ProfileDetailFieldBox(
+                            value = email,
+                            onValueChange = onEmailChange,
+                            icon = Icons.Outlined.Mail,
+                            placeholder = if (isEditing) "name@domain.com" else "Not set",
+                            readOnly = !isEditing || hasExistingEmail,
+                            showEditingSurface = isEditing && !hasExistingEmail,
+                            keyboardType = KeyboardType.Email,
+                            onLockedClick = if (isEditing && hasExistingEmail) onRequestEmailVerification else null,
+                            testTag = "profile_email_input"
+                        )
+
+                        if (isEditing && hasExistingEmail) {
                             Text(
-                                text = "Recovery email",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "Requires a verification code sent to your current email before editing, then a second code to confirm your new email.",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (isEmailVerified && savedEmail.isNotBlank()) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = "Verified",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
                         }
-
-                        if (isEditing) {
-                            Surface(
-                                onClick = onRequestEmailVerification,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.testTag("change_or_verify_email_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (hasExistingEmail) Icons.Outlined.VerifiedUser else Icons.Outlined.MarkEmailRead,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (hasExistingEmail) "Verify to change" else "Verify with code",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    ProfileDetailFieldBox(
-                        value = email,
-                        onValueChange = onEmailChange,
-                        icon = Icons.Outlined.Mail,
-                        placeholder = if (isEditing) "name@domain.com" else "Not set",
-                        readOnly = !isEditing || hasExistingEmail,
-                        showEditingSurface = isEditing && !hasExistingEmail,
-                        keyboardType = KeyboardType.Email,
-                        onLockedClick = if (isEditing && hasExistingEmail) onRequestEmailVerification else null,
-                        testTag = "profile_email_input"
-                    )
-
-                    if (isEditing && hasExistingEmail) {
-                        Text(
-                            text = "Requires a verification code sent to your current email before editing, then a second code to confirm your new email.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
-                ProfileDetailField(
-                    label = "Focus motto",
-                    value = motto,
-                    onValueChange = onMottoChange,
-                    icon = Icons.Outlined.EditNote,
-                    placeholder = if (isEditing) "Write a calm intention..." else "No motto set",
-                    readOnly = !isEditing,
-                    testTag = "profile_motto_input"
-                )
+                AnimatedVisibility(
+                    visible = isEditing,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Button(
+                        onClick = onSaveChanges,
+                        enabled = !saveFeedbackActive,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("save_profile_changes_btn")
+                    ) {
+                        Text(
+                            text = if (saveFeedbackActive) "Changes saved" else "Save changes",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }
@@ -2456,9 +2646,7 @@ private fun SyncAndPassSection(
     maxDevicesLimit: Int = PolicySyncManager.MAX_PAIRED_DEVICES,
     deviceDisplayName: String = "This Phone",
     adminPortalEnabled: Boolean = FeatureGates.isAdminPortalEnabled(),
-    onExportBackup: () -> Unit = {},
-    smartInsightsEnabled: Boolean,
-    onToggleSmartInsights: () -> Unit
+    onExportBackup: () -> Unit = {}
 ) {
     val chevronRotation by animateFloatAsState(
         targetValue = if (isPassExpanded) 180f else 0f,
@@ -2559,138 +2747,130 @@ private fun SyncAndPassSection(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                FilledTonalButton(
-                                    onClick = onRedeemKey,
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 42.dp)
+                            if (!(isPremiumActive || isFounderActive)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Key,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Redeem key",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
-                                    )
-                                }
+                                    FilledTonalButton(
+                                        onClick = onRedeemKey,
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 42.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Key,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Redeem key",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1
+                                        )
+                                    }
 
-                                OutlinedButton(
-                                    onClick = onManagePass,
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 42.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isPremiumActive || isFounderActive) "Manage pass" else "Get pass",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
-                                    )
+                                    OutlinedButton(
+                                        onClick = onManagePass,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 42.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Get pass",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                SectionCardDivider()
+                // 2. Google Account Row (Play Store only — hidden in F-Droid FOSS builds)
+                if (com.alhaq.amnishield.BuildConfig.IS_PLAYSTORE) {
+                    SectionCardDivider()
 
-                // 2. Google Account Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainer),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AccountCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.padding(end = 8.dp)) {
+                                Text(
+                                    text = "Google Account",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isGoogleSignedIn) {
+                                        googleEmail.ifBlank { "Linked" }
+                                    } else {
+                                        "Not linked"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Column(modifier = Modifier.padding(end = 8.dp)) {
-                            Text(
-                                text = "Google Account",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (isGoogleSignedIn) {
-                                    googleEmail.ifBlank { "Linked" }
-                                } else {
-                                    "Not linked"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
 
-                    FilledTonalButton(
-                        onClick = onGoogleAction,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
-                    ) {
-                        Text(
-                            text = if (isGoogleSignedIn) "Sign out" else "Link",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        FilledTonalButton(
+                            onClick = onGoogleAction,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                        ) {
+                            Text(
+                                text = if (isGoogleSignedIn) "Sign out" else "Link",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
-
-                SectionCardDivider()
-
-                // 3. Profile Mode Selector (Local / Private vs Cloud Connected)
-                ProfileModeSelectorRow(
-                    isLocalPrivateMode = isLocalPrivateMode,
-                    isConsoleManaged = isConsoleManaged,
-                    onSelectLocalPrivate = onSelectLocalPrivate,
-                    onSelectCloudConnected = onSelectCloudConnected
-                )
-
-                SectionCardDivider()
 
                 // 4. Sync Hub (Grayed out in Local / Private mode; Active expandable in Cloud Connected mode)
                 SyncHubSectionRow(
@@ -2725,40 +2905,6 @@ private fun SyncAndPassSection(
                     deviceDisplayName = deviceDisplayName,
                     adminPortalEnabled = adminPortalEnabled
                 )
-
-                SectionCardDivider()
-
-                // 5. Smart Focus Insights (Active On-Device Switch)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onToggleSmartInsights)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp)
-                    ) {
-                        Text(
-                            text = "Smart focus insights",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "On-device pattern suggestions",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = smartInsightsEnabled,
-                        onCheckedChange = { onToggleSmartInsights() }
-                    )
-                }
             }
         }
     }
@@ -3032,9 +3178,7 @@ private fun ProfileScreenDarkPreview() {
                     onUnlinkDevice = {},
                     onOpenPullRules = {},
                     onPushLocalRules = {},
-                    onRestorePreSyncSnapshot = {},
-                    smartInsightsEnabled = true,
-                    onToggleSmartInsights = {}
+                    onRestorePreSyncSnapshot = {}
                 )
                 DataAndPrivacySection(
                     isBusy = false,

@@ -577,7 +577,7 @@ fun SyncHubSectionRow(
                     }
                 }
 
-                // Remote Rules Pull / Push / Snapshot Restore
+                // Remote Rules Pull / Push (only shown when signed in)
                 if (hasCloudSession) {
                     Button(
                         onClick = onOpenPullRules,
@@ -596,62 +596,25 @@ fun SyncHubSectionRow(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                } else {
-                    FilledTonalButton(
-                        onClick = onOpenPullRules,
+
+                    OutlinedButton(
+                        onClick = onPushLocalRules,
                         enabled = !isSyncActionInProgress,
                         shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 44.dp)
-                            .testTag("pull_remote_rules_btn")
+                            .defaultMinSize(minHeight = 42.dp)
+                            .testTag("push_local_rules_btn")
                     ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Pull / Force Apply remote rules",
+                            text = "Push local rules to cloud",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                }
-
-                OutlinedButton(
-                    onClick = onPushLocalRules,
-                    enabled = !isSyncActionInProgress,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 42.dp)
-                        .testTag("push_local_rules_btn")
-                ) {
-                    Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Push local rules to cloud",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onExportBackup,
-                    enabled = !isSyncActionInProgress,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 42.dp)
-                        .testTag("sync_hub_export_backup_btn")
-                ) {
-                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Backup (All / Rules / Stats)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
                 }
 
                 if (!hasCloudSession) {

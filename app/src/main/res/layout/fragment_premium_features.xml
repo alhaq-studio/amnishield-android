@@ -142,7 +142,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
                             android:lineSpacingExtra="3dp"
-                            android:text="• Cross-Platform Cloud Sync (Android, Windows, Web)\n• Anti-Uninstall &amp; Removal Enforcement\n• Passcode &amp; PIN Settings Protection\n• Support Open-Source AI Filter Development"
+                            android:text="• All core blocking &amp; protection features are free\n• Voluntary support for open-source development\n• Helps keep AmniShield ad-free &amp; private\n• Supporter badge on your profile"
                             android:textColor="?attr/colorOnSurface" />
 
                     </LinearLayout>
@@ -273,6 +273,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
+                    android:visibility="gone"
                     app:cardCornerRadius="16dp"
                     app:cardElevation="0dp"
                     app:strokeColor="#8B5CF6"

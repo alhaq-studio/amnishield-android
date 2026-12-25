@@ -81,6 +81,7 @@ class ProfileScreenAndSyncSafeguardsTest {
         context.getSharedPreferences("founder_pass_state", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("security_auth_locks", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("amnishield_cloud_consent", Context.MODE_PRIVATE).edit().clear().commit()
         loader = SavedPreferencesLoader(context)
     }
 
@@ -224,24 +225,25 @@ class ProfileScreenAndSyncSafeguardsTest {
         composeRule.onNodeWithTag("personal_cloud_sync_row").assertDoesNotExist()
         composeRule.onNodeWithTag("personal_cloud_sync_switch").assertDoesNotExist()
 
-        // Switch Profile Mode to Cloud Connected -> Sync Hub unlocks
+        // Switch Profile Mode to Cloud Connected -> first-time disclosure dialog appears
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("profile_mode_cloud_btn"))
         composeRule.onNodeWithTag("profile_mode_cloud_btn").performClick()
+        composeRule.onNodeWithText("Enable Cloud Connected Mode?").assertIsDisplayed()
+        composeRule.onNodeWithText("Enable Cloud Mode").performClick()
 
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !loader.isStandaloneMode() }
         assertFalse(loader.isStandaloneMode())
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("sync_hub_row_active"))
         composeRule.onNodeWithTag("sync_hub_row_active").assertIsDisplayed()
 
-        // Switching to Cloud Connected auto-expands Sync Hub showing E2EE vault and Pull/Push controls;
-        // Web Admin Console link (`app.amnishield.com`) stays hidden for public users (Path B gate).
+        // Switching to Cloud Connected auto-expands Sync Hub showing E2EE vault;
+        // Pull/Push remain hidden until signed in, and Web Admin Console link stays hidden (Path B gate).
         composeRule.onNodeWithTag("open_sync_hub_web_btn").assertDoesNotExist()
         composeRule.onNodeWithText("app.amnishield.com", substring = true).assertDoesNotExist()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("unlock_e2ee_vault_btn"))
         composeRule.onNodeWithTag("unlock_e2ee_vault_btn").assertIsDisplayed()
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("pull_remote_rules_btn"))
-        composeRule.onNodeWithTag("pull_remote_rules_btn").assertIsDisplayed()
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("push_local_rules_btn"))
-        composeRule.onNodeWithTag("push_local_rules_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("pull_remote_rules_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("push_local_rules_btn").assertDoesNotExist()
 
         composeRule.onNodeWithTag("personal_cloud_sync_row").assertDoesNotExist()
         composeRule.onNodeWithTag("personal_cloud_sync_switch").assertDoesNotExist()
@@ -263,7 +265,8 @@ class ProfileScreenAndSyncSafeguardsTest {
                     isGoogleSignedIn = true,
                     onGoogleSignIn = {},
                     onGoogleSignOut = {},
-                    onBack = {}
+                    onBack = {},
+                    hasCloudSessionOverride = true
                 )
             }
         }
@@ -306,7 +309,8 @@ class ProfileScreenAndSyncSafeguardsTest {
                     isGoogleSignedIn = true,
                     onGoogleSignIn = {},
                     onGoogleSignOut = {},
-                    onBack = {}
+                    onBack = {},
+                    hasCloudSessionOverride = true
                 )
             }
         }
@@ -708,8 +712,8 @@ class ProfileScreenAndSyncSafeguardsTest {
 
         composeRule.onNodeWithTag("cloud_sign_in_btn").assertExists().assertIsEnabled()
         composeRule.onNodeWithTag("unlock_e2ee_vault_btn").assertExists().assertIsEnabled()
-        composeRule.onNodeWithTag("pull_remote_rules_btn").assertExists().assertIsEnabled()
-        composeRule.onNodeWithTag("push_local_rules_btn").assertExists().assertIsEnabled()
+        composeRule.onNodeWithTag("pull_remote_rules_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("push_local_rules_btn").assertDoesNotExist()
     }
 
     @Test
@@ -853,8 +857,8 @@ class ProfileScreenAndSyncSafeguardsTest {
 
         composeRule.onNodeWithTag("open_sync_hub_web_btn").assertDoesNotExist()
         composeRule.onNodeWithText("AmniShield Sync Hub").assertDoesNotExist()
-        composeRule.onNodeWithTag("sync_hub_export_backup_btn").performScrollTo().assertIsDisplayed().performClick()
-        assertTrue(exportBackupTapped)
+        composeRule.onNodeWithTag("sync_hub_export_backup_btn").assertDoesNotExist()
+        assertFalse(exportBackupTapped)
     }
 
     @Test

@@ -512,6 +512,7 @@ fun AmniShieldAdaptiveApp(
                             }
                         }
                     },
+                    onAbout = onAbout,
                     showTopAppBar = true
                 )
             }

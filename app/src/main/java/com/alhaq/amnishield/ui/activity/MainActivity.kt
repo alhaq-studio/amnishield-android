@@ -583,7 +583,7 @@ class MainActivity : AppCompatActivity() {
                         openUrl(Constants.ALHAQ_STUDIO_URL)
                     },
                     onOpenAntiUninstall = {
-                        openFeatureConfigActivity("anti_uninstall", requiresPremium = true)
+                        openFeatureConfigActivity("anti_uninstall", requiresPremium = BuildConfig.IS_PLAYSTORE)
                     },
                     onOpenAllAppsUsage = { targetPackage ->
                         openAllAppsUsageScreen(targetPackage)
@@ -996,7 +996,6 @@ class MainActivity : AppCompatActivity() {
                         Thank you for using AmniShield!<br/><br/>
                         My name is Habibur Rahman, founder of <a href="${Constants.ALHAQ_STUDIO_URL}"><b>Al-Haq Studio</b></a>. I'm a student dedicated to building open-source digital wellbeing tools to help maintain a healthy, balanced digital lifestyle.<br/><br/>
                         AmniShield is <b>100% open-source, free, and ad-free</b>. If you find it beneficial, please consider supporting ongoing development:<br/>
-                        • <a href="${Constants.ALHAQ_INITIATIVE_DONATE_URL}"><b>Al-Haq Central Funding Hub</b></a><br/>
                         • <a href="${Constants.GITHUB_SPONSORS_INITIATIVE_URL}"><b>GitHub Sponsors (Initiative)</b></a><br/>
                         • <a href="${Constants.GITHUB_SPONSORS_PERSONAL_URL}"><b>GitHub Sponsors (Developer)</b></a><br/>
                         • <a href="${Constants.KOFI_URL}"><b>Ko-fi</b></a> • <a href="${Constants.BUY_ME_A_COFFEE_URL}"><b>Buy Me a Coffee</b></a> • <a href="${Constants.PATREON_URL}"><b>Patreon</b></a><br/>
@@ -1177,7 +1176,6 @@ class MainActivity : AppCompatActivity() {
             • Upgrade in Settings to support open source development<br/><br/>
             """.trimIndent() else """
             <b>Support Development:</b><br/>
-            • <a href="${Constants.ALHAQ_INITIATIVE_DONATE_URL}">Al-Haq Central Funding Hub</a><br/>
             • <a href="${Constants.GITHUB_SPONSORS_INITIATIVE_URL}">GitHub Sponsors (Initiative)</a><br/>
             • <a href="${Constants.GITHUB_SPONSORS_PERSONAL_URL}">GitHub Sponsors (Developer)</a><br/>
             • <a href="${Constants.KOFI_URL}">Ko-fi</a> • <a href="${Constants.BUY_ME_A_COFFEE_URL}">Buy Me a Coffee</a> • <a href="${Constants.PATREON_URL}">Patreon</a><br/><br/>
@@ -1283,6 +1281,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun maybeShowPremiumReminder() {
+        if (!BuildConfig.IS_PLAYSTORE) return
         if (!premiumManager.isPremium() && premiumManager.shouldShowReminder()) {
             premiumManager.markReminderShown()
             MaterialAlertDialogBuilder(this)
@@ -1393,7 +1392,7 @@ class MainActivity : AppCompatActivity() {
             "How can I support AmniShield?" to if (BuildConfig.IS_PLAYSTORE) {
                 "You can support AmniShield development by:<br/><br/>• <a href=\"${Constants.GITHUB_REPO_URL}\"><b>Starring us on GitHub</b></a><br/>• Sharing AmniShield with friends and community<br/>• Joining our <a href=\"${Constants.DISCORD_URL}\"><b>Discord</b></a><br/>• Upgrading to the Supporter Pass in App Settings"
             } else {
-                "There are many ways to support AmniShield development:<br/><br/>• <a href=\"${Constants.ALHAQ_INITIATIVE_DONATE_URL}\"><b>Al-Haq Central Funding Hub</b></a><br/>• <a href=\"${Constants.GITHUB_SPONSORS_INITIATIVE_URL}\"><b>GitHub Sponsors (Initiative)</b></a><br/>• <a href=\"${Constants.GITHUB_SPONSORS_PERSONAL_URL}\"><b>GitHub Sponsors (Developer)</b></a><br/>• <a href=\"${Constants.KOFI_URL}\"><b>Ko-fi</b></a><br/>• <a href=\"${Constants.BUY_ME_A_COFFEE_URL}\"><b>Buy Me a Coffee</b></a><br/>• <a href=\"${Constants.PATREON_URL}\"><b>Patreon</b></a><br/><br/>You can also <a href=\"${Constants.GITHUB_REPO_URL}\"><b>star us on GitHub</b></a> and share AmniShield with others!"
+                "There are many ways to support AmniShield development:<br/><br/>• <a href=\"${Constants.GITHUB_SPONSORS_INITIATIVE_URL}\"><b>GitHub Sponsors (Initiative)</b></a><br/>• <a href=\"${Constants.GITHUB_SPONSORS_PERSONAL_URL}\"><b>GitHub Sponsors (Developer)</b></a><br/>• <a href=\"${Constants.KOFI_URL}\"><b>Ko-fi</b></a><br/>• <a href=\"${Constants.BUY_ME_A_COFFEE_URL}\"><b>Buy Me a Coffee</b></a><br/>• <a href=\"${Constants.PATREON_URL}\"><b>Patreon</b></a><br/><br/>You can also <a href=\"${Constants.GITHUB_REPO_URL}\"><b>star us on GitHub</b></a> and share AmniShield with others!"
             }
         )
         

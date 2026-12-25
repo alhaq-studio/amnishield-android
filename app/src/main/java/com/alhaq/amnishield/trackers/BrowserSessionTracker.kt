@@ -102,7 +102,18 @@ class BrowserSessionTracker(
         activeBrowserPackage = null
         activeDomain = null
         handler.removeCallbacks(pollingRunnable)
-        flushPendingUsage()
+        // Flush synchronously on stop before cancelling background jobs so trailing usage is never lost
+        val domainToFlush: String?
+        val msToFlush: Long
+        synchronized(flushLock) {
+            domainToFlush = pendingDomain
+            msToFlush = pendingUsageMs
+            pendingDomain = null
+            pendingUsageMs = 0L
+        }
+        if (domainToFlush != null && msToFlush > 0L) {
+            runCatching { savedPreferencesLoader.recordWebsiteUsage(domainToFlush, msToFlush) }
+        }
         try {
             service.unregisterReceiver(screenReceiver)
         } catch (_: Exception) {}
@@ -130,17 +141,17 @@ class BrowserSessionTracker(
             if (domain != null) {
                 val previousDomain = activeDomain
                 activeDomain = domain
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && domain != previousDomain) {
+                if (previousDomain != null && domain != previousDomain) {
+                    // Domain changed within the same tab or window: flush the previous site immediately
                     flushPendingUsage()
+                    accumulateUsage(domain, 1000L)
+                } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && previousDomain == null) {
                     accumulateUsage(domain, 1000L)
                 }
             }
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val isTransientSystemWindow = pkg.equals("com.android.systemui", ignoreCase = true) ||
-                pkg.equals("android", ignoreCase = true) ||
-                pkg.equals(service.packageName, ignoreCase = true) ||
-                pkg.equals("com.alhaq.amnishield", ignoreCase = true) ||
-                pkg.equals("com.alhaq.deenshield", ignoreCase = true)
+                pkg.equals("android", ignoreCase = true)
             if (!isTransientSystemWindow) {
                 activeBrowserPackage = null
                 activeDomain = null
@@ -199,6 +210,6 @@ class BrowserSessionTracker(
     }
 
     companion object {
-        private const val FLUSH_THRESHOLD_MS = 15_000L
+        private const val FLUSH_THRESHOLD_MS = 6_000L
     }
 }

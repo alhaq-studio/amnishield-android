@@ -18,4 +18,6 @@ Zero-Knowledge & 100% On-Device
 All filtering operations execute locally on your hardware using Android Accessibility Service APIs. Your browsing history, typed text, screen content, and application usage never leave your phone.
 
 Free and Open Source (GPL-3.0)
-AmniShield is built and maintained as a public good for digital wellness. The core application is completely free forever. Optional supporter passes unlock offline-verified supporter perks via offline NIST P-256 cryptographic verification without requiring an account or network check-in.
+AmniShield is built and maintained as a public good for digital wellness. The core local app is completely free, including all blocking, focus, PIN, and anti-uninstall protection features.
+
+Optional network connections: AmniShield runs in Local / Private (offline) mode by default. Opening "Our Journey & Founders" stays offline until you tap Refresh to download a public list of founding supporters from our Supabase server; no user data is sent, but the server will see your IP address, as with any website. Optional Cloud Connected mode requires explicit opt-in after an in-app disclosure and syncs only end-to-end encrypted blocking rules, schedules, and focus settings — usage stats, browsing history, and screen content stay strictly on your device. Supporter Passes and donations are voluntary support for the project and do not lock any core local feature; supporting opens an external link in your browser.
