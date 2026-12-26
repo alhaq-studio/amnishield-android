@@ -1,0 +1,6 @@
+AmniShield v0.5 (148)
+- Redesigned 4-tab layout (Insights, Shield, Focus, Settings) with cleaner typography and flat cards.
+- Improved usage tracking reliability for apps, websites, and Reels, plus on-device Focus Advisor suggestions.
+- Core blocking, focus, PIN, and anti-uninstall features are free and work offline by default.
+- Added clear disclosures and manual Refresh for "Our Journey & Founders", plus opt-in Cloud Connected mode.
+- Bug fixes, accessibility onboarding improvements, and UI cleanup.

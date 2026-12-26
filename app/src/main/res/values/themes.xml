@@ -1,0 +1,570 @@
+<resources>
+    <!-- Base application theme. -->
+    <style name="Base.Theme.AmniShield" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/md_theme_primary</item>
+        <item name="colorOnPrimary">@color/md_theme_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/md_theme_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/md_theme_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/md_theme_secondary</item>
+        <item name="colorOnSecondary">@color/md_theme_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/md_theme_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/md_theme_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/md_theme_tertiary</item>
+        <item name="colorOnTertiary">@color/md_theme_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/md_theme_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/md_theme_onTertiaryContainer</item>
+        <item name="colorError">@color/md_theme_error</item>
+        <item name="colorOnError">@color/md_theme_onError</item>
+        <item name="colorErrorContainer">@color/md_theme_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/md_theme_onErrorContainer</item>
+        <item name="android:colorBackground">@color/md_theme_background</item>
+        <item name="colorOnBackground">@color/md_theme_onBackground</item>
+        <item name="colorSurface">@color/md_theme_surface</item>
+        <item name="colorOnSurface">@color/md_theme_onSurface</item>
+        <item name="colorSurfaceVariant">@color/md_theme_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/md_theme_onSurfaceVariant</item>
+        <item name="colorOutline">@color/md_theme_outline</item>
+        <item name="colorOutlineVariant">@color/md_theme_outlineVariant</item>
+        <item name="colorSurfaceInverse">@color/md_theme_inverseSurface</item>
+        <item name="colorOnSurfaceInverse">@color/md_theme_inverseOnSurface</item>
+        <item name="colorPrimaryInverse">@color/md_theme_inversePrimary</item>
+        <item name="colorPrimaryFixed">@color/md_theme_primaryFixed</item>
+        <item name="colorOnPrimaryFixed">@color/md_theme_onPrimaryFixed</item>
+        <item name="colorPrimaryFixedDim">@color/md_theme_primaryFixedDim</item>
+        <item name="colorOnPrimaryFixedVariant">@color/md_theme_onPrimaryFixedVariant</item>
+        <item name="colorSecondaryFixed">@color/md_theme_secondaryFixed</item>
+        <item name="colorOnSecondaryFixed">@color/md_theme_onSecondaryFixed</item>
+        <item name="colorSecondaryFixedDim">@color/md_theme_secondaryFixedDim</item>
+        <item name="colorOnSecondaryFixedVariant">@color/md_theme_onSecondaryFixedVariant</item>
+        <item name="colorTertiaryFixed">@color/md_theme_tertiaryFixed</item>
+        <item name="colorOnTertiaryFixed">@color/md_theme_onTertiaryFixed</item>
+        <item name="colorTertiaryFixedDim">@color/md_theme_tertiaryFixedDim</item>
+        <item name="colorOnTertiaryFixedVariant">@color/md_theme_onTertiaryFixedVariant</item>
+        <item name="colorSurfaceDim">@color/md_theme_surfaceDim</item>
+        <item name="colorSurfaceBright">@color/md_theme_surfaceBright</item>
+        <item name="colorSurfaceContainerLowest">@color/md_theme_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/md_theme_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/md_theme_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/md_theme_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/md_theme_surfaceContainerHighest</item>
+
+        <!-- Typography -->
+        <item name="android:fontFamily">@font/inter</item>
+        <item name="fontFamily">@font/inter</item>
+
+        <!-- Set default dialog and button styles -->
+        <item name="alertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="materialButtonStyle">@style/Widget.AmniShield.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.AmniShield.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.AmniShield.Button.Text</item>
+    </style>
+
+    <style name="Theme.AmniShield" parent="Base.Theme.AmniShield" />
+
+    <style name="Theme.AmniShield.TransparentOverlay" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
+    </style>
+
+    <!-- Modern Gradient Theme -->
+    <!-- Pass 1 readability tune-up: full M3 token coverage so dialogs, sheets,
+         chips, text fields, and icons all pick up legible colors on top of the
+         deep indigo/purple gradient instead of falling back to default light
+         tones. Surfaces are translucent dark layers (not fully transparent) so
+         text always has a contrast cushion above the gradient. -->
+    <style name="Theme.AmniShield.Gradient" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@drawable/gradient_background</item>
+
+        <!-- Primary / Secondary / Tertiary -->
+        <item name="colorPrimary">@color/gradient_primary</item>
+        <item name="colorOnPrimary">@color/gradient_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/gradient_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/gradient_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/gradient_secondary</item>
+        <item name="colorOnSecondary">@color/gradient_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/gradient_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/gradient_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/gradient_tertiary</item>
+        <item name="colorOnTertiary">@color/gradient_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/gradient_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/gradient_onTertiaryContainer</item>
+
+        <!-- Error -->
+        <item name="colorError">@color/gradient_error</item>
+        <item name="colorOnError">@color/gradient_onError</item>
+        <item name="colorErrorContainer">@color/gradient_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/gradient_onErrorContainer</item>
+
+        <!-- Background / Surface -->
+        <item name="android:colorBackground">@color/gradient_background</item>
+        <item name="colorOnBackground">@color/gradient_onBackground</item>
+        <!-- Use a translucent dark surface instead of fully transparent: cards,
+             dialogs, and bottom sheets need a contrast cushion to stay readable
+             on top of the gradient. Components that should reveal the gradient
+             explicitly use windowBackground or null background. -->
+        <item name="colorSurface">@color/gradient_surfaceContainer</item>
+        <item name="colorOnSurface">@color/gradient_onSurface</item>
+        <item name="colorSurfaceVariant">@color/gradient_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/gradient_onSurfaceVariant</item>
+        <item name="colorOutline">@color/gradient_outline</item>
+        <item name="colorOutlineVariant">@color/gradient_outlineVariant</item>
+
+        <!-- Surface container ramps used by cards, navigation, dialogs. -->
+        <item name="colorSurfaceContainerLowest">@color/gradient_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/gradient_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/gradient_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/gradient_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/gradient_surfaceContainerHighest</item>
+
+        <!-- Inverse tokens: drive Snackbar background, undo action color, and
+             any component that flips contrast against a dark surface. Without
+             these, Snackbars fall back to the default light theme and become
+             unreadable on top of our gradient. -->
+        <item name="colorSurfaceInverse">#F1DFD9</item>
+        <item name="colorOnSurfaceInverse">#331A12</item>
+        <item name="colorPrimaryInverse">@color/gradient_primaryContainer</item>
+
+        <!--
+            Edge-to-edge: do NOT set android:statusBarColor /
+            android:navigationBarColor / android:windowLightStatusBar /
+            android:windowLightNavigationBar here. They are deprecated as of
+            Android 15 (API 35) and ignored under enableEdgeToEdge(). System
+            bar appearance is now fully driven from each activity by
+            androidx.activity.enableEdgeToEdge().
+        -->
+
+        <!-- Button Styles -->
+        <item name="materialButtonStyle">@style/Widget.AmniShield.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.AmniShield.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.AmniShield.Button.Text</item>
+    </style>
+
+    <style name="Theme.AmniShield.TransparentDialog" parent="Theme.Material3.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+    </style>
+
+    <!-- Enhanced Button Styles -->
+    <style name="Widget.AmniShield.Button" parent="Widget.Material3.Button">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="cornerRadius">14dp</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:letterSpacing">0.01</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="Widget.AmniShield.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="cornerRadius">14dp</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:letterSpacing">0.01</item>
+    </style>
+
+    <style name="Widget.AmniShield.Button.Text" parent="Widget.Material3.Button.TextButton">
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="cornerRadius">12dp</item>
+        <item name="android:letterSpacing">0.01</item>
+    </style>
+
+    <style name="Widget.AmniShield.NavigationDrawer" parent="Widget.Material3.NavigationView">
+        <item name="android:background">?attr/colorSurface</item>
+        <item name="itemIconTint">@color/nav_item_tint</item>
+        <item name="itemTextColor">@color/nav_item_tint</item>
+        <item name="itemBackground">@drawable/bg_nav_drawer_item</item>
+        <item name="itemIconPadding">12dp</item>
+        <item name="itemHorizontalPadding">16dp</item>
+        <item name="itemVerticalPadding">4dp</item>
+        <item name="android:elevation">0dp</item>
+        <item name="drawerLayoutCornerSize">16dp</item>
+    </style>
+
+    <!-- Fallbacks for Material3 button variants on older Material Components releases -->
+    <style name="Widget.Material3.Button.FilledButton" parent="Widget.Material3.Button" />
+
+    <style name="Widget.Material3.Button.FilledTonalButton" parent="Widget.Material3.Button" />
+
+    <!-- Enhanced Card Styles for High Readability -->
+    <style name="Widget.AmniShield.CardView" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardCornerRadius">16dp</item>
+        <item name="cardElevation">2dp</item>
+        <item name="cardBackgroundColor">?attr/colorSurface</item>
+        <item name="contentPadding">16dp</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+
+    <style name="Widget.AmniShield.CardView.Outlined" parent="Widget.Material3.CardView.Outlined">
+        <item name="cardCornerRadius">16dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="cardBackgroundColor">?attr/colorSurface</item>
+        <item name="strokeColor">?attr/colorOutline</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="contentPadding">16dp</item>
+    </style>
+
+    <!-- Dialog & Chip Styles for High Readability -->
+    <style name="Widget.AmniShield.MaterialAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="materialAlertDialogTitleTextStyle">@style/TextAppearance.AmniShield.DialogTitle</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/TextAppearance.AmniShield.DialogBody</item>
+    </style>
+
+    <style name="TextAppearance.AmniShield.DialogTitle" parent="MaterialAlertDialog.Material3.Title.Text">
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="TextAppearance.AmniShield.DialogBody" parent="MaterialAlertDialog.Material3.Body.Text">
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+
+    <style name="Widget.AmniShield.Chip" parent="Widget.Material3.Chip.Filter">
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="chipIconTint">?attr/colorOnSurfaceVariant</item>
+        <item name="strokeColor">?attr/colorOutline</item>
+        <item name="strokeWidth">1dp</item>
+    </style>
+
+    <!-- Legacy & Material Text Field Styles for High Readability -->
+    <style name="Widget.AmniShield.TextInputLayout" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="boxStrokeColor">?attr/colorOutline</item>
+        <item name="boxStrokeWidth">1dp</item>
+        <item name="boxBackgroundColor">?attr/colorSurfaceContainerHigh</item>
+        <item name="hintTextColor">?attr/colorOnSurfaceVariant</item>
+        <item name="placeholderTextColor">?attr/colorOnSurfaceVariant</item>
+        <item name="startIconTint">?attr/colorOnSurfaceVariant</item>
+        <item name="endIconTint">?attr/colorOnSurfaceVariant</item>
+        <item name="boxCornerRadiusTopStart">12dp</item>
+        <item name="boxCornerRadiusTopEnd">12dp</item>
+        <item name="boxCornerRadiusBottomStart">12dp</item>
+        <item name="boxCornerRadiusBottomEnd">12dp</item>
+    </style>
+
+    <style name="Widget.AmniShield.EditText" parent="Widget.AppCompat.EditText">
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:textColorHint">?attr/colorOnSurfaceVariant</item>
+        <item name="android:backgroundTint">?attr/colorOutline</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+    </style>
+
+    <!-- Emerald Theme (flat light, high readability) -->
+    <style name="Theme.AmniShield.Emerald" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/emerald_primary</item>
+        <item name="colorOnPrimary">@color/emerald_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/emerald_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/emerald_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/emerald_secondary</item>
+        <item name="colorOnSecondary">@color/emerald_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/emerald_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/emerald_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/emerald_tertiary</item>
+        <item name="colorOnTertiary">@color/emerald_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/emerald_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/emerald_onTertiaryContainer</item>
+        <item name="colorError">@color/emerald_error</item>
+        <item name="colorOnError">@color/emerald_onError</item>
+        <item name="colorErrorContainer">@color/emerald_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/emerald_onErrorContainer</item>
+        <item name="android:colorBackground">@color/emerald_background</item>
+        <item name="colorOnBackground">@color/emerald_onBackground</item>
+        <item name="colorSurface">@color/emerald_surface</item>
+        <item name="colorOnSurface">@color/emerald_onSurface</item>
+        <item name="colorSurfaceVariant">@color/emerald_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/emerald_onSurfaceVariant</item>
+        <item name="colorOutline">@color/emerald_outline</item>
+        <item name="colorOutlineVariant">@color/emerald_outlineVariant</item>
+        <item name="colorSurfaceContainerLowest">@color/emerald_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/emerald_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/emerald_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/emerald_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/emerald_surfaceContainerHighest</item>
+        <item name="colorSurfaceInverse">#1D3129</item>
+        <item name="colorOnSurfaceInverse">#EAF7F1</item>
+        <item name="colorPrimaryInverse">@color/emerald_primaryContainer</item>
+
+        <!-- Readability Defaults for Legacy & Material Components -->
+        <item name="android:textColorPrimary">@color/emerald_onSurface</item>
+        <item name="android:textColorSecondary">@color/emerald_onSurfaceVariant</item>
+        <item name="android:textColorHint">@color/emerald_outline</item>
+        <item name="android:editTextColor">@color/emerald_onSurface</item>
+        <item name="titleTextColor">@color/emerald_onSurface</item>
+        <item name="subtitleTextColor">@color/emerald_onSurfaceVariant</item>
+
+        <!-- Dialogs & Chips -->
+        <item name="alertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="chipStyle">@style/Widget.AmniShield.Chip</item>
+
+        <!-- Widget Styles -->
+        <item name="cardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewElevatedStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewOutlinedStyle">@style/Widget.AmniShield.CardView.Outlined</item>
+        <item name="textInputStyle">@style/Widget.AmniShield.TextInputLayout</item>
+        <item name="editTextStyle">@style/Widget.AmniShield.EditText</item>
+        <item name="materialButtonStyle">@style/Widget.AmniShield.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.AmniShield.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.AmniShield.Button.Text</item>
+    </style>
+
+    <!-- Emerald Dark Theme (Canonical Amni Dark Default - synced with Color.kt) -->
+    <style name="Theme.AmniShield.EmeraldDark" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/emerald_dark_primary</item>
+        <item name="colorOnPrimary">@color/emerald_dark_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/emerald_dark_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/emerald_dark_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/emerald_dark_secondary</item>
+        <item name="colorOnSecondary">@color/emerald_dark_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/emerald_dark_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/emerald_dark_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/emerald_dark_tertiary</item>
+        <item name="colorOnTertiary">@color/emerald_dark_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/emerald_dark_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/emerald_dark_onTertiaryContainer</item>
+        <item name="colorError">@color/emerald_dark_error</item>
+        <item name="colorOnError">@color/emerald_dark_onError</item>
+        <item name="colorErrorContainer">@color/emerald_dark_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/emerald_dark_onErrorContainer</item>
+        <item name="android:colorBackground">@color/emerald_dark_background</item>
+        <item name="colorOnBackground">@color/emerald_dark_onBackground</item>
+        <item name="colorSurface">@color/emerald_dark_surface</item>
+        <item name="colorOnSurface">@color/emerald_dark_onSurface</item>
+        <item name="colorSurfaceVariant">@color/emerald_dark_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/emerald_dark_onSurfaceVariant</item>
+        <item name="colorOutline">@color/emerald_dark_outline</item>
+        <item name="colorOutlineVariant">@color/emerald_dark_outlineVariant</item>
+        <item name="colorSurfaceContainerLowest">@color/emerald_dark_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/emerald_dark_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/emerald_dark_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/emerald_dark_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/emerald_dark_surfaceContainerHighest</item>
+        <item name="colorSurfaceInverse">#E0E6E2</item>
+        <item name="colorOnSurfaceInverse">#2B322E</item>
+        <item name="colorPrimaryInverse">@color/emerald_primary</item>
+
+        <item name="android:textColorPrimary">@color/emerald_dark_onSurface</item>
+        <item name="android:textColorSecondary">@color/emerald_dark_onSurfaceVariant</item>
+        <item name="android:textColorHint">@color/emerald_dark_outline</item>
+        <item name="android:editTextColor">@color/emerald_dark_onSurface</item>
+        <item name="titleTextColor">@color/emerald_dark_onSurface</item>
+        <item name="subtitleTextColor">@color/emerald_dark_onSurfaceVariant</item>
+
+        <item name="alertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="chipStyle">@style/Widget.AmniShield.Chip</item>
+
+        <item name="cardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewElevatedStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewOutlinedStyle">@style/Widget.AmniShield.CardView.Outlined</item>
+        <item name="textInputStyle">@style/Widget.AmniShield.TextInputLayout</item>
+        <item name="editTextStyle">@style/Widget.AmniShield.EditText</item>
+        <item name="materialButtonStyle">@style/Widget.AmniShield.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.AmniShield.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.AmniShield.Button.Text</item>
+    </style>
+
+    <!-- Founder Obsidian Gold Theme (synced with Color.kt) -->
+    <style name="Theme.AmniShield.Founder" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/founder_primary</item>
+        <item name="colorOnPrimary">@color/founder_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/founder_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/founder_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/founder_secondary</item>
+        <item name="colorOnSecondary">@color/founder_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/founder_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/founder_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/founder_tertiary</item>
+        <item name="colorOnTertiary">@color/founder_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/founder_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/founder_onTertiaryContainer</item>
+        <item name="colorError">@color/founder_error</item>
+        <item name="colorOnError">@color/founder_onError</item>
+        <item name="colorErrorContainer">@color/founder_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/founder_onErrorContainer</item>
+        <item name="android:colorBackground">@color/founder_background</item>
+        <item name="colorOnBackground">@color/founder_onBackground</item>
+        <item name="colorSurface">@color/founder_surface</item>
+        <item name="colorOnSurface">@color/founder_onSurface</item>
+        <item name="colorSurfaceVariant">@color/founder_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/founder_onSurfaceVariant</item>
+        <item name="colorOutline">@color/founder_outline</item>
+        <item name="colorOutlineVariant">@color/founder_outlineVariant</item>
+        <item name="colorSurfaceContainerLowest">@color/founder_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/founder_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/founder_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/founder_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/founder_surfaceContainerHighest</item>
+        <item name="colorSurfaceInverse">#ECE1D7</item>
+        <item name="colorOnSurfaceInverse">#1C1B1A</item>
+        <item name="colorPrimaryInverse">@color/founder_primaryContainer</item>
+
+        <item name="android:textColorPrimary">@color/founder_onSurface</item>
+        <item name="android:textColorSecondary">@color/founder_onSurfaceVariant</item>
+        <item name="android:textColorHint">@color/founder_outline</item>
+        <item name="android:editTextColor">@color/founder_onSurface</item>
+        <item name="titleTextColor">@color/founder_onSurface</item>
+        <item name="subtitleTextColor">@color/founder_onSurfaceVariant</item>
+
+        <item name="alertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="chipStyle">@style/Widget.AmniShield.Chip</item>
+
+        <item name="cardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewElevatedStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewOutlinedStyle">@style/Widget.AmniShield.CardView.Outlined</item>
+        <item name="textInputStyle">@style/Widget.AmniShield.TextInputLayout</item>
+        <item name="editTextStyle">@style/Widget.AmniShield.EditText</item>
+        <item name="materialButtonStyle">@style/Widget.AmniShield.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.AmniShield.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.AmniShield.Button.Text</item>
+    </style>
+
+    <!-- Sunset Glow Theme -->
+    <style name="Theme.AmniShield.Sunset" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/sunset_primary</item>
+        <item name="colorOnPrimary">@color/sunset_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/sunset_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/sunset_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/sunset_secondary</item>
+        <item name="colorOnSecondary">@color/sunset_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/sunset_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/sunset_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/sunset_tertiary</item>
+        <item name="colorOnTertiary">@color/sunset_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/sunset_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/sunset_onTertiaryContainer</item>
+        <item name="colorError">@color/sunset_error</item>
+        <item name="colorOnError">@color/sunset_onError</item>
+        <item name="colorErrorContainer">@color/sunset_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/sunset_onErrorContainer</item>
+        <item name="android:colorBackground">@color/sunset_background</item>
+        <item name="colorOnBackground">@color/sunset_onBackground</item>
+        <item name="colorSurface">@color/sunset_surface</item>
+        <item name="colorOnSurface">@color/sunset_onSurface</item>
+        <item name="colorSurfaceVariant">@color/sunset_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/sunset_onSurfaceVariant</item>
+        <item name="colorOutline">@color/sunset_outline</item>
+        <item name="colorOutlineVariant">@color/sunset_outlineVariant</item>
+        <item name="colorSurfaceContainerLowest">@color/sunset_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/sunset_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/sunset_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/sunset_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/sunset_surfaceContainerHighest</item>
+        <item name="colorSurfaceInverse">#4A2D22</item>
+        <item name="colorOnSurfaceInverse">#F7E9E0</item>
+        <item name="colorPrimaryInverse">@color/sunset_primaryContainer</item>
+
+        <!-- Readability Defaults for Legacy & Material Components -->
+        <item name="android:textColorPrimary">@color/sunset_onSurface</item>
+        <item name="android:textColorSecondary">@color/sunset_onSurfaceVariant</item>
+        <item name="android:textColorHint">@color/sunset_outline</item>
+        <item name="android:editTextColor">@color/sunset_onSurface</item>
+        <item name="titleTextColor">@color/sunset_onSurface</item>
+        <item name="subtitleTextColor">@color/sunset_onSurfaceVariant</item>
+
+        <!-- Dialogs & Chips -->
+        <item name="alertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="chipStyle">@style/Widget.AmniShield.Chip</item>
+
+        <!-- Widget Styles -->
+        <item name="cardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewElevatedStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewOutlinedStyle">@style/Widget.AmniShield.CardView.Outlined</item>
+        <item name="textInputStyle">@style/Widget.AmniShield.TextInputLayout</item>
+        <item name="editTextStyle">@style/Widget.AmniShield.EditText</item>
+        <item name="materialButtonStyle">@style/Widget.AmniShield.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.AmniShield.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.AmniShield.Button.Text</item>
+    </style>
+
+    <!-- Purple Gradient Theme -->
+    <style name="Theme.AmniShield.Purple" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@drawable/gradient_background_purple</item>
+        <item name="colorPrimary">@color/purple_primary</item>
+        <item name="colorOnPrimary">@color/purple_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/purple_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/purple_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/purple_secondary</item>
+        <item name="colorOnSecondary">@color/purple_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/purple_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/purple_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/purple_tertiary</item>
+        <item name="colorOnTertiary">@color/purple_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/purple_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/purple_onTertiaryContainer</item>
+        <item name="colorError">@color/purple_error</item>
+        <item name="colorOnError">@color/purple_onError</item>
+        <item name="colorErrorContainer">@color/purple_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/purple_onErrorContainer</item>
+        <item name="android:colorBackground">@color/purple_background</item>
+        <item name="colorOnBackground">@color/purple_onBackground</item>
+        <item name="colorSurface">@color/purple_surfaceContainer</item>
+        <item name="colorOnSurface">@color/purple_onSurface</item>
+        <item name="colorSurfaceVariant">@color/purple_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/purple_onSurfaceVariant</item>
+        <item name="colorOutline">@color/purple_outline</item>
+        <item name="colorOutlineVariant">@color/purple_outlineVariant</item>
+        <item name="colorSurfaceContainerLowest">@color/purple_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/purple_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/purple_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/purple_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/purple_surfaceContainerHighest</item>
+        <item name="colorSurfaceInverse">#F0E8FF</item>
+        <item name="colorOnSurfaceInverse">#1C1236</item>
+        <item name="colorPrimaryInverse">@color/purple_primaryContainer</item>
+
+        <!-- Readability Defaults for Legacy & Material Components in Cosmic Theme -->
+        <item name="android:textColorPrimary">@color/purple_onSurface</item>
+        <item name="android:textColorSecondary">@color/purple_onSurfaceVariant</item>
+        <item name="android:textColorHint">@color/purple_outline</item>
+        <item name="android:editTextColor">@color/purple_onSurface</item>
+        <item name="titleTextColor">@color/purple_onSurface</item>
+        <item name="subtitleTextColor">@color/purple_onSurfaceVariant</item>
+
+        <!-- Dialogs & Chips -->
+        <item name="alertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/Widget.AmniShield.MaterialAlertDialog</item>
+        <item name="chipStyle">@style/Widget.AmniShield.Chip</item>
+
+        <!-- Widget Styles -->
+        <item name="cardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewElevatedStyle">@style/Widget.AmniShield.CardView</item>
+        <item name="materialCardViewOutlinedStyle">@style/Widget.AmniShield.CardView.Outlined</item>
+        <item name="textInputStyle">@style/Widget.AmniShield.TextInputLayout</item>
+        <item name="editTextStyle">@style/Widget.AmniShield.EditText</item>
+        <item name="materialButtonStyle">@style/Widget.AmniShield.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.AmniShield.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.AmniShield.Button.Text</item>
+    </style>
+
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Modern Gradient theme background (Warmer Earth Tones).
+
+    Tuned for readability: deep warm brown -> earthy orange-brown -> warm terracotta,
+    with a centered dim midpoint so cards/dialogs (which use translucent dark surfaces)
+    keep enough contrast in the middle of the screen. Angle 135 (top-left to
+    bottom-right) keeps the brightest patch out of the status bar area where
+    most app content sits.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:angle="135"
+        android:startColor="@color/gradient_start"
+        android:centerColor="@color/gradient_center"
+        android:endColor="@color/gradient_end"
+        android:type="linear" />
+</shape>

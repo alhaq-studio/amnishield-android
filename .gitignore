@@ -1,0 +1,55 @@
+# IDE and Local Cache, Build & Environment 
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+/.idea/planningMode.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+.idea/
+.kotlin/
+local
+*.iws
+*.out
+
+# ── Keystores & Certificates ──────────────────────────────────────────────
+keystore.properties
+*.jks
+*.keystore
+*.pem
+*.der
+certificates.zip
+upload_certificate.pem
+Signing Report-DeenShield.txt
+Signing Report-AmniShield.txt
+
+# ── Node / JS (Firebase Admin SDK, tooling, etc.) ──────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm
+.yarn-integrity
+package-lock.json
+
+# ── Environment / Secrets ──────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+google-services.json
+!app/src/playstore/google-services.json
+!app/src/universal/google-services.json
+
+# ── OS noise ───────────────────────────────────────────────────────────────
+Thumbs.db
+Desktop.ini
+*.log
+/app/datastore/

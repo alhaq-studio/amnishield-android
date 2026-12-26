@@ -1,0 +1,14 @@
+[
+  {
+    "id": 1,
+    "handle": "Al-Haq Team",
+    "joined_date": "2026-08-01",
+    "tier": "Founder"
+  },
+  {
+    "id": 2,
+    "handle": "Habibur Rahman",
+    "joined_date": "2026-08-10",
+    "tier": "Core Architect"
+  }
+]

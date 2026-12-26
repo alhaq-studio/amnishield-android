@@ -1,0 +1,7 @@
+{
+    "java.configuration.updateBuildConfiguration": "interactive",
+    "terminal.integrated.env.windows": {
+        "JAVA_HOME": "D:\\Tools\\Java"
+    },
+    "cmake.ignoreCMakeListsMissing": true
+}

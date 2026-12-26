@@ -1,0 +1,145 @@
+name: Release
+
+# Triggers when you push a version tag: git tag v1.2.3 && git push origin v1.2.3
+# Pre-release tags (-alpha, -beta, -rc) are auto-flagged as pre-release on GitHub.
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - 'v*.*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Version tag to release (e.g. v0.5)'
+        required: false
+        default: 'v0.5'
+
+permissions:
+  contents: write
+
+jobs:
+  # ── Job 1: Unit Tests ──────────────────────────────────────────────────────
+  # The release WILL NOT proceed if any test fails.
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Unit Tests (all flavors)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testPlaystoreDebugUnitTest --stacktrace
+          ./gradlew testFdroidDebugUnitTest --stacktrace
+
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+  # ── Job 2: Build & Publish FOSS Release APK ───────────────────────────────
+  # Only runs automatically after Job 1 (tests) passes.
+  # Publishes ONLY the F-Droid FOSS signed APK to GitHub Releases.
+  # Play Store (.aab/.apk) goes via Play Console; F-Droid builds from source.
+  release:
+    name: Build & Publish FOSS Release APK
+    runs-on: ubuntu-latest
+    needs: test   # Hard gate: this job is cancelled if tests fail
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # ── Signing keystore ────────────────────────────────────────────────────
+      - name: Configure Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            cat > keystore.properties <<EOF
+          storeFile=$RUNNER_TEMP/release.jks
+          storePassword=$KEYSTORE_STORE_PASSWORD
+          keyAlias=$KEYSTORE_KEY_ALIAS
+          keyPassword=$KEYSTORE_KEY_PASSWORD
+          EOF
+            echo "[OK] Release signing keystore configured."
+          else
+            echo "[INFO] KEYSTORE_BASE64 secret not set; building unsigned release APK."
+          fi
+
+      # ── Build F-Droid FOSS release APK ─────────────────────────────────────
+      - name: Build F-Droid Release APK
+        run: ./gradlew lintVitalFdroidRelease assembleFdroidRelease --stacktrace
+
+      # ── Rename APK with version tag ─────────────────────────────────────────
+      - name: Rename FOSS APK
+        run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
+          if [ -f "app/build/outputs/apk/fdroid/release/app-fdroid-release.apk" ]; then
+            cp app/build/outputs/apk/fdroid/release/app-fdroid-release.apk AmniShield-${TAG}-foss.apk
+          elif [ -f "app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk" ]; then
+            cp app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk AmniShield-${TAG}-foss.apk
+          else
+            echo "[ERROR] F-Droid release APK not found!" && exit 1
+          fi
+
+      # ── Publish to GitHub Releases ──────────────────────────────────────────
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          name: "AmniShield ${{ inputs.tag_name || github.ref_name }}"
+          body: |
+            ## AmniShield ${{ inputs.tag_name || github.ref_name }}
+
+            > [PASSED] All unit tests and release lint checks passed before this release was published.
+
+            ### Download
+
+            | APK | Who should use this? |
+            |-----|----------------------|
+            | `AmniShield-${{ inputs.tag_name || github.ref_name }}-foss.apk` | 100% FOSS Android sideload release (zero proprietary SDKs) |
+
+            ### Installing
+            1. Download `AmniShield-${{ inputs.tag_name || github.ref_name }}-foss.apk` above.
+            2. Enable **Install from unknown sources** in your Android settings.
+            3. Open the downloaded APK to install.
+
+            ### Notes
+            - Only the **FOSS (`fdroid`)** APK is distributed on GitHub Releases.
+            - The **Play Store** flavor is distributed via Google Play Console.
+            - See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ inputs.tag_name || github.ref_name }}/CHANGELOG.md) and [README.md](https://github.com/${{ github.repository }}/blob/${{ inputs.tag_name || github.ref_name }}/README.md) for details.
+          files: |
+            AmniShield-${{ inputs.tag_name || github.ref_name }}-foss.apk
+          draft: false
+          prerelease: ${{ contains(inputs.tag_name || github.ref_name, '-beta') || contains(inputs.tag_name || github.ref_name, '-rc') || contains(inputs.tag_name || github.ref_name, '-alpha') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+

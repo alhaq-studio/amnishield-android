@@ -1,0 +1,88 @@
+{
+  "project_info": {
+    "project_number": "789500018505",
+    "firebase_url": "https://deenshield-ca883-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "deenshield-ca883",
+    "storage_bucket": "deenshield-ca883.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:789500018505:android:09e878be015be75818a498",
+        "android_client_info": {
+          "package_name": "com.alhaq.deenshield"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "789500018505-3sbb5g3k8o23jirbi9h1emv0vlq2etgg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.alhaq.deenshield",
+            "certificate_hash": "8334c8aa47dff85c1e1e8a8f6495e821ec85d122"
+          }
+        },
+        {
+          "client_id": "789500018505-5cr33e5esjuo520t7oo1e80jiqnlj6su.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.alhaq.deenshield",
+            "certificate_hash": "d74f4197f33aa2de4cfe709709b4759afd417fd5"
+          }
+        },
+        {
+          "client_id": "789500018505-62k9beshg0d9tqa6onlvr34gqaibr7rs.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.alhaq.deenshield",
+            "certificate_hash": "5b217618c05a9fabfccc3bdc08a871fdaf40fab9"
+          }
+        },
+        {
+          "client_id": "789500018505-6mfgc0pub5c7vr5t0abevlb7dijf9anm.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.alhaq.deenshield",
+            "certificate_hash": "a94b1093e26530736cb35c9bea33c20004698644"
+          }
+        },
+        {
+          "client_id": "789500018505-9p8g3vp04abtn5vu7g6tcen4uf7ag4bo.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.alhaq.deenshield",
+            "certificate_hash": "ba23d2cfb6596ef7205a345daca383a7bbb90af4"
+          }
+        },
+        {
+          "client_id": "789500018505-asfprccfbl8dv5n4d0pc1sl6nhl4euuc.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.alhaq.deenshield",
+            "certificate_hash": "ec22bbb606f04e35b609e923dee7d7c7ce1eb51c"
+          }
+        },
+        {
+          "client_id": "789500018505-flp9rag7c34jguaej4h2kglenc4svrie.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCswBzHiHcTntlyq30f6d10G0eLHT6yW48"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "789500018505-bu2s7nklnev9nhfomgdul7tfju6i7u5j.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

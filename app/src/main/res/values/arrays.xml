@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="adult_keywords">
+        <!-- Strict NSFW/adult sexual content keywords only -->
+        <item>nsfw</item>
+        <item>porn</item>
+        <item>pornography</item>
+        <item>xxx</item>
+        <item>adult</item>
+        <item>nude</item>
+        <item>nudity</item>
+        <item>naked</item>
+        <item>sex</item>
+        <item>sexual</item>
+        <item>erotic</item>
+        <item>explicit</item>
+        <item>lewd</item>
+        <item>hentai</item>
+        <item>onlyfans</item>
+        <item>camgirl</item>
+        <item>webcam</item>
+        <item>escort</item>
+        <item>prostitute</item>
+        <item>fetish</item>
+        <item>bdsm</item>
+        <item>kink</item>
+        <item>anal</item>
+        <item>blowjob</item>
+        <item>intercourse</item>
+        <item>masturbation</item>
+        <item>orgasm</item>
+        <item>threesome</item>
+        <item>orgy</item>
+        <item>incest</item>
+        <item>stripper</item>
+        <item>striptease</item>
+        <item>topless</item>
+        <item>lingerie</item>
+        <item>hardcore</item>
+        <item>milf</item>
+        <item>sexting</item>
+    </string-array>
+</resources>
