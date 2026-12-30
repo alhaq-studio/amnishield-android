@@ -126,7 +126,7 @@
     <string name="anti_uninstall_is_active">[Warning] Anti-Uninstall protection is currently active.</string>
     
     <!-- Anti-Uninstall UI Strings -->
-    <string name="anti_uninstall_description">Prevent unauthorized uninstalls and optionally block configuration changes using password or timed protection</string>
+    <string name="anti_uninstall_description">Prevent unauthorised uninstalls and optionally block configuration changes using password or timed protection</string>
     <string name="enable_anti_uninstall_protection">Enable Anti-Uninstall Protection</string>
     <string name="anti_uninstall_disabled">Anti-uninstall protection is currently disabled</string>
     <string name="anti_uninstall_enabled">Anti-uninstall protection is active</string>
@@ -218,8 +218,8 @@
     <string name="settings">Settings</string>
     <string name="about">About</string>
     <string name="theme_settings">Theme Settings</string>
-    <string name="choose_theme_color">Choose Theme Color</string>
-    <string name="primary_color">Primary Color</string>
+    <string name="choose_theme_color">Choose Theme Colour</string>
+    <string name="primary_color">Primary Colour</string>
     <string name="reset_to_default">Reset to Default</string>
     
     <!-- Navigation -->
@@ -254,7 +254,7 @@
     <string name="system_default">System Default</string>
     <string name="light">Light</string>
     <string name="dark">Dark</string>
-    <string name="accent_color">Accent Color</string>
+    <string name="accent_color">Accent Colour</string>
     <string name="features">Features</string>
     <string name="default_green">Default Green</string>
     <string name="general">General</string>
@@ -313,7 +313,7 @@
     <string name="nav_other_projects">Other Tools &amp; Projects</string>
     <string name="support_dialog_title">Support the Al-Haq Initiative</string>
     <string name="support_dialog_message">AmniShield is built and maintained as a public good by Al-Haq Studio under the Al-Haq Initiative. 100% free core, zero tracking, no ads. Support ongoing independent development and infrastructure:</string>
-    <string name="support_option_initiative_hub">Al-Haq Central Funding Hub (alhaq-initiative.org)</string>
+    <string name="support_option_initiative_hub">Al-Haq Central Funding Hub (alhaq.uk)</string>
     <string name="support_option_github_sponsors_personal">GitHub Sponsors &#8226; Developer (Habib Mukhlis)</string>
     <string name="support_option_github_sponsors_initiative">GitHub Sponsors &#8226; Al-Haq Initiative</string>
     <string name="support_option_studio_site">Al-Haq Studio Projects (alhaq.uk)</string>
@@ -349,14 +349,14 @@
     <string name="roadmap_item_bulk_lists_desc">Structured CSV/TXT import and export engine for custom Keyword and Website blocklists.</string>
 
     <string name="roadmap_item_vision_blur_title">Real-Time Mobile NPU Vision Blur Engine</string>
-    <string name="roadmap_item_vision_blur_desc">On-device screen frame scanning and AI content blurring powered by LiteRT / Mobile NPU (AmnGaze integration).</string>
+    <string name="roadmap_item_vision_blur_desc">On-device screen frame scanning and AI content blurring powered by LiteRT / Mobile NPU (AmniGaze integration).</string>
     <string name="roadmap_item_cloud_sync_title">Multi-Platform Cloud Policy Sync</string>
-    <string name="roadmap_item_cloud_sync_desc">Optional end-to-end encrypted rule synchronization across Android, Windows Desktop, and Web Console.</string>
+    <string name="roadmap_item_cloud_sync_desc">Optional end-to-end encrypted rule synchronisation across Android, Windows Desktop, and Web Console.</string>
 
     <!-- Cloud Sync & Pairing Coming Soon -->
     <string name="cloud_sync_coming_soon_title">Cloud Sync - Upcoming Premium Feature</string>
     <string name="cloud_sync_coming_soon_message">Cross-device pairing and policy sync via PIN or QR code are currently under active development for AmniShield Premium (Milestone V1.1).\n\nAll current focus protection and content blocking features run 100% on-device.</string>
-    <string name="cloud_sync_pairing_preview_notice">[COMING SOON - PRO] Cloud pairing is currently under active development for Milestone V1.1. Cross-device synchronization will be available as an AmniShield Premium feature.</string>
+    <string name="cloud_sync_pairing_preview_notice">[COMING SOON - PRO] Cloud pairing is currently under active development for Milestone V1.1. Cross-device synchronisation will be available as an AmniShield Premium feature.</string>
     <string name="cloud_sync_pairing_deeplink_info">[COMING SOON - PRO] Cross-Device Pairing is currently under active development for Milestone V1.1.</string>
 
     <!-- Our Journey & Founding Supporters -->
@@ -387,9 +387,6 @@
     <string name="premium_benefit_focus_mode">Community Funded — Built as a public good by Al-Haq Studio under the Al-Haq Initiative</string>
     <string name="premium_benefit_reports">Single License — Monthly or Annual options with instant offline activation</string>
     <string name="premium_benefit_future">Priority Roadmap — Direct influence on upcoming Windows service and DNS sinkhole milestones</string>
-    <string name="premium_price_lifetime">Lifetime access</string>
-    <string name="premium_price_lifetime_value">GBP 13.5 one-time</string>
-    <string name="premium_cta_lifetime">Buy lifetime access</string>
     <string name="premium_price_monthly">Monthly plan</string>
     <string name="premium_price_monthly_value">GBP 3.5 per month</string>
     <string name="premium_cta_monthly">Start monthly plan</string>
@@ -397,7 +394,7 @@
     <string name="premium_price_yearly_value" tools:ignore="MissingTranslation">GBP 2.5 per month (billed yearly)</string>
     <string name="premium_cta_yearly">Start annual plan</string>
     <string name="premium_restore">Restore purchases</string>
-    <string name="premium_disclaimer">Prices shown are indicative. Final pricing, taxes, and billing are handled securely by Google Play. Subscriptions auto-renew unless canceled. Cancel anytime from Google Play.</string>
+    <string name="premium_disclaimer">Prices shown are indicative. Final pricing, taxes, and billing are handled securely by Google Play. Subscriptions auto-renew unless cancelled. Cancel anytime from Google Play.</string>
     <string name="premium_active_message">Premium protection is active on this device.</string>
     <string name="premium_restore_in_progress">Checking your premium status...</string>
     <string name="premium_already_active">Premium is already active.</string>
@@ -416,7 +413,7 @@
     <string name="recovery_ready">Recovery complete. Settings are unlocked for 5 minutes.</string>
     <string name="start_recovery">Start Recovery</string>
     <string name="enable_reel_blocker">Enable Reel Blocker</string>
-    <string name="reel_blocker_toggle_description">Toggle dedicated reel blocking behavior independently of general view blocking.</string>
+    <string name="reel_blocker_toggle_description">Toggle dedicated reel blocking behaviour independently of general view blocking.</string>
     <string name="reel_blocker_full_description">Block Instagram Reels, YouTube Shorts reels feed, and TikTok with dedicated reel controls.</string>
     <string name="reel_blocker_platforms_title">Platforms to block</string>
     <string name="reel_blocker_platforms_description">Choose where Reel Blocker should actively block short-form feeds.</string>
@@ -559,7 +556,7 @@
     
     <!-- Anti-Uninstall -->
     <string name="anti_uninstall_protection_service">Anti-Uninstall Protection Service</string>
-    <string name="anti_uninstall_service_description">Monitors and prevents unauthorized uninstallation attempts when Anti-Uninstall protection is enabled. This service only activates when you have configured password or time-based protection.</string>
+    <string name="anti_uninstall_service_description">Monitors and prevents unauthorised uninstallation attempts when Anti-Uninstall protection is enabled. This service only activates when you have configured password or time-based protection.</string>
     <string name="device_admin_required">Device Admin permission is required for Anti-Uninstall protection</string>
     <string name="please_enter_a_password">Please enter a password</string>
     <string name="password_must_be_at_least_4_characters">Password must be at least 4 characters</string>

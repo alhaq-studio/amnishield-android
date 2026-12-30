@@ -10,19 +10,26 @@ assignees: ''
 ## Feature Proposal
 A clear and concise description of the feature or improvement you would like to see.
 
+## Target Release Stage / Area
+- [ ] Core Blocking & Focus (Stable)
+- [ ] Advanced / Smart Suggestions (Beta)
+- [ ] Cloud Connected / Sync & Pass (Beta)
+- [ ] Anti-Uninstall / Anti-Bypass (Beta)
+- [ ] Preview (Pre-Beta) Experiment
+
 ## Problem Statement
-Is this feature request related to a specific friction point or limitation in current blocking workflows?
-(e.g. "I want to block specific channels on YouTube without blocking the entire app...")
+Is this feature request related to a specific friction point or limitation in current workflows?
 
 ## Proposed Solution / User Flow
-Describe how you imagine the user experience would work in the app:
 1. User navigates to...
 2. User configures...
-3. The blocker enforces...
+3. The app handles...
+
+## Privacy & Zero-Knowledge Check
+Confirm how this proposal stays 100% local-first / zero-knowledge (or optional E2EE cloud sync only, with no telemetry or automatic remote opt-ins).
 
 ## Alternatives Considered
-A clear and concise description of any alternative solutions or third-party tools you have considered.
+A clear and concise description of any alternative solutions or tools you have considered.
 
 ## Additional Context
-Add any other context, mockup screenshots, or references here.
-
+Add screenshots, mockups, or references here.

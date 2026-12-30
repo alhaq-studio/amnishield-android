@@ -9,33 +9,57 @@ const SUPABASE_ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") ?? "").replace(/^["
 const AMNISHIELD_PRO_PRODUCT_ID = (Deno.env.get("STRIPE_AMNISHIELD_PRODUCT_ID") ?? "prod_V1dPxNI7fwrIkn")
   .replace(/^["']|["']$/g, "")
   .trim();
-const AMNISHIELD_LIFETIME_PRODUCT_ID = (Deno.env.get("STRIPE_AMNISHIELD_LIFETIME_PRODUCT_ID") ?? "prod_V2yGRCpL8oPS4w")
+const ALLOWED_AMNISHIELD_PRODUCT_IDS = new Set([AMNISHIELD_PRO_PRODUCT_ID]);
+
+// Optional explicit live Stripe price IDs provided via environment variables
+const ENV_MONTHLY_PRICE_ID = (
+  Deno.env.get("STRIPE_AMNISHIELD_MONTHLY_PRICE_ID") ??
+  Deno.env.get("STRIPE_MONTHLY_PRICE_ID") ??
+  ""
+)
   .replace(/^["']|["']$/g, "")
   .trim();
-const ALLOWED_AMNISHIELD_PRODUCT_IDS = new Set([AMNISHIELD_PRO_PRODUCT_ID, AMNISHIELD_LIFETIME_PRODUCT_ID]);
-
-// Verified live Stripe price IDs for AmniShield Pro (prod_V1dPxNI7fwrIkn)
-const DEFAULT_MONTHLY_PRICE_ID = "price_1Umag2GZI6Bnx1FEg2lcsyJd"; // $4.99 USD / month
-const DEFAULT_ANNUAL_PRICE_ID = "price_1Umag2GZI6Bnx1FE2664alko"; // $39.99 USD / year
+const ENV_ANNUAL_PRICE_ID = (
+  Deno.env.get("STRIPE_AMNISHIELD_ANNUAL_PRICE_ID") ??
+  Deno.env.get("STRIPE_ANNUAL_PRICE_ID") ??
+  ""
+)
+  .replace(/^["']|["']$/g, "")
+  .trim();
 
 const stripe = new Stripe(STRIPE_SECRET_KEY, {
   apiVersion: "2023-10-16",
 });
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://amnishield.com",
+  "https://app.amnishield.com",
+  "https://alhaq.uk",
+  "https://account.alhaq.uk",
+]);
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get("Origin") ?? "").trim();
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Vary": "Origin",
+  };
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
 
 function jsonResponse(
+  req: Request,
   body: Record<string, unknown>,
   status = 200,
   extraHeaders: Record<string, string> = {},
 ): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
+    headers: { ...getCorsHeaders(req), "Content-Type": "application/json", ...extraHeaders },
   });
 }
 
@@ -75,6 +99,7 @@ async function listActiveAmniShieldPlans(): Promise<SanitizedPlan[]> {
     if (!price.active || typeof price.unit_amount !== "number") continue;
     const productId = typeof price.product === "string" ? price.product : price.product?.id;
     if (productId !== AMNISHIELD_PRO_PRODUCT_ID) continue;
+    if (price.type !== "recurring") continue;
 
     const interval = price.recurring?.interval ?? null;
     const intervalCount = price.recurring?.interval_count ?? null;
@@ -83,9 +108,7 @@ async function listActiveAmniShieldPlans(): Promise<SanitizedPlan[]> {
         ? "monthly"
         : interval === "year"
           ? "annual"
-          : price.type === "one_time"
-            ? "one_time"
-            : interval ?? "custom";
+          : interval ?? "custom";
 
     plans.push({
       id: price.id,
@@ -158,21 +181,15 @@ async function importPrivateKey(pem: string): Promise<CryptoKey> {
 async function generateEcdsaLicenseKey(
   email: string,
   planMeta: string,
-  mode: string,
   userId?: string,
 ): Promise<{ licenseKey: string; expiryTimestamp: number; planTitle: string }> {
   if (!PRIVATE_KEY_PEM) {
     throw new Error("License signing key is not configured.");
   }
 
-  const isLifetime = mode === "payment" || planMeta === "lifetime";
-
   let expiryTimestamp: number;
   let planTitle: string;
-  if (isLifetime) {
-    expiryTimestamp = Date.now() + 100 * 365 * 24 * 60 * 60 * 1000;
-    planTitle = "Lifetime Pass (Never Expires)";
-  } else if (planMeta === "monthly") {
+  if (planMeta === "monthly") {
     expiryTimestamp = Date.now() + 35 * 24 * 60 * 60 * 1000;
     planTitle = "Monthly Subscription";
   } else {
@@ -183,7 +200,7 @@ async function generateEcdsaLicenseKey(
   const payload = {
     email: email.toLowerCase().trim(),
     ...(userId ? { user_id: userId } : {}),
-    type: isLifetime ? "lifetime" : "premium",
+    type: "premium",
     expires: expiryTimestamp,
     version: 2,
   };
@@ -206,29 +223,44 @@ async function generateEcdsaLicenseKey(
   return { licenseKey, expiryTimestamp, planTitle };
 }
 
+function isStripeInvalidRequestError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { type?: string; code?: string; statusCode?: number };
+  return (
+    e.type === "StripeInvalidRequestError" ||
+    e.code === "resource_missing" ||
+    e.statusCode === 400 ||
+    e.statusCode === 404
+  );
+}
+
 Deno.serve(async (req: Request) => {
+  const origin = (req.headers.get("Origin") ?? "").trim();
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    return new Response("ok", { headers: getCorsHeaders(req) });
   }
 
   if (req.method === "GET") {
     const url = new URL(req.url);
     const action = url.searchParams.get("action");
     if (action && action !== "list_plans") {
-      return jsonResponse({ error: "Unsupported GET action." }, 400);
+      return jsonResponse(req, { error: "Unsupported GET action." }, 400);
     }
     try {
       const plans = await listActiveAmniShieldPlans();
-      return jsonResponse({ plans }, 200, { "Cache-Control": "public, max-age=300" });
+      return jsonResponse(req, { plans }, 200, { "Cache-Control": "public, max-age=300" });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to load Stripe plans";
       console.error(`[ERROR] Stripe list_plans error: ${msg}`);
-      return jsonResponse({ error: msg }, 500);
+      return jsonResponse(req, { error: "Unable to load subscription plans at this time." }, 500);
     }
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method Not Allowed" }, 405);
+    return jsonResponse(req, { error: "Method Not Allowed" }, 405);
   }
 
   try {
@@ -237,7 +269,7 @@ Deno.serve(async (req: Request) => {
     // 0. Public Read-Only Plans Listing Action
     if (body.action === "list_plans") {
       const plans = await listActiveAmniShieldPlans();
-      return jsonResponse({ plans }, 200, { "Cache-Control": "public, max-age=300" });
+      return jsonResponse(req, { plans }, 200, { "Cache-Control": "public, max-age=300" });
     }
 
     // 1. Session Verification Action (Requires authenticated session matching checkout email/userId)
@@ -245,6 +277,7 @@ Deno.serve(async (req: Request) => {
       const caller = await resolveAuthenticatedUser(req);
       if (!caller) {
         return jsonResponse(
+          req,
           { success: false, error: "Unauthorized: Sign in with your account to verify this checkout session." },
           401,
         );
@@ -252,20 +285,74 @@ Deno.serve(async (req: Request) => {
 
       const sessionId = String(body.sessionId || body.session_id || "").trim();
       if (!sessionId || !sessionId.startsWith("cs_")) {
-        return jsonResponse({ error: "Valid checkout sessionId is required." }, 400);
+        return jsonResponse(req, { error: "Valid checkout sessionId is required." }, 400);
       }
 
-      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      let session: Stripe.Checkout.Session;
+      try {
+        session = await stripe.checkout.sessions.retrieve(sessionId, {
+          expand: ["line_items.data.price", "subscription"],
+        });
+      } catch (retrieveErr: unknown) {
+        if (isStripeInvalidRequestError(retrieveErr)) {
+          return jsonResponse(req, { success: false, error: "Invalid or unknown checkout sessionId." }, 400);
+        }
+        throw retrieveErr;
+      }
 
-      if (session.payment_status !== "paid" && session.status !== "complete") {
-        return jsonResponse({ success: false, message: `Session status is ${session.payment_status}` }, 400);
+      const expandedSubscription =
+        session.subscription && typeof session.subscription !== "string"
+          ? session.subscription
+          : null;
+      const hasActiveSubscription =
+        expandedSubscription !== null &&
+        (expandedSubscription.status === "active" || expandedSubscription.status === "trialing");
+
+      if (session.payment_status !== "paid" && !hasActiveSubscription) {
+        return jsonResponse(
+          req,
+          { success: false, message: `Checkout session is not paid (status: ${session.payment_status}).` },
+          400,
+        );
+      }
+
+      const lineItems = session.line_items?.data ?? [];
+      if (lineItems.length === 0) {
+        return jsonResponse(
+          req,
+          { success: false, error: "Checkout session contains no line items." },
+          400,
+        );
+      }
+
+      let resolvedPlanFromPrice: string | null = null;
+      for (const item of lineItems) {
+        const price = item.price;
+        const productId =
+          typeof price?.product === "string"
+            ? price.product
+            : price?.product && "id" in price.product
+              ? price.product.id
+              : "";
+        if (!productId || !ALLOWED_AMNISHIELD_PRODUCT_IDS.has(productId)) {
+          return jsonResponse(
+            req,
+            { success: false, error: "Checkout session does not belong to an allowed AmniShield product." },
+            400,
+          );
+        }
+        if (price?.recurring?.interval === "month") {
+          resolvedPlanFromPrice = "monthly";
+        } else if (price?.recurring?.interval === "year") {
+          resolvedPlanFromPrice = "annual";
+        }
       }
 
       const sessionEmail = (session.customer_details?.email || session.customer_email || "").trim().toLowerCase();
       const sessionUserId = (session.metadata?.userId || "").trim();
 
       if (!sessionEmail) {
-        return jsonResponse({ success: false, message: "No email associated with session." }, 400);
+        return jsonResponse(req, { success: false, message: "No email associated with session." }, 400);
       }
 
       // Strict caller ownership verification: prevent cross-account claiming
@@ -273,43 +360,51 @@ Deno.serve(async (req: Request) => {
       const userIdMatches = Boolean(sessionUserId && sessionUserId === caller.id);
       if (!emailMatches && !userIdMatches) {
         return jsonResponse(
+          req,
           { success: false, error: "Forbidden: Checkout session does not belong to the authenticated user." },
           403,
         );
       }
 
-      const planMeta = session.metadata?.plan || (session.mode === "payment" ? "lifetime" : "annual");
+      const planMeta = resolvedPlanFromPrice || (session.metadata?.plan === "monthly" ? "monthly" : "annual");
       const { licenseKey, expiryTimestamp, planTitle } = await generateEcdsaLicenseKey(
         sessionEmail,
         planMeta,
-        session.mode || "subscription",
         caller.id,
       );
 
       if (SUPABASE_SERVICE_ROLE_KEY) {
-        try {
-          await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(caller.id)}`, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              apikey: SUPABASE_SERVICE_ROLE_KEY,
-              Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-              Prefer: "return=minimal",
+        const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(caller.id)}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+            Prefer: "return=minimal",
+          },
+          body: JSON.stringify({
+            is_premium: true,
+            license_key: licenseKey,
+            stripe_customer_id: typeof session.customer === "string" ? session.customer : undefined,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+
+        if (!patchRes.ok) {
+          const errBody = await patchRes.text().catch(() => "");
+          console.error(`[ERROR] Database profile update failed (${patchRes.status}): ${errBody}`);
+          return jsonResponse(
+            req,
+            {
+              success: false,
+              error: "Payment verified, but updating your cloud profile failed. Please retry or contact support@alhaq.uk.",
             },
-            body: JSON.stringify({
-              is_premium: true,
-              license_key: licenseKey,
-              stripe_customer_id: typeof session.customer === "string" ? session.customer : undefined,
-              updated_at: new Date().toISOString(),
-            }),
-          });
-        } catch (dbErr: unknown) {
-          const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
-          console.error("[ERROR] Database update error:", msg);
+            500,
+          );
         }
       }
 
-      return jsonResponse({
+      return jsonResponse(req, {
         success: true,
         isPremium: true,
         licenseKey,
@@ -323,59 +418,61 @@ Deno.serve(async (req: Request) => {
     const caller = await resolveAuthenticatedUser(req);
     const { priceId, plan, customerEmail, successUrl, cancelUrl, mode } = body;
 
-    let isLifetime = plan === "lifetime" || priceId === "lifetime" || mode === "payment";
-    let isAnnual = plan === "annual" || priceId === "annual" || String(priceId ?? "").includes("annual");
+    if (plan === "lifetime" || priceId === "lifetime" || mode === "payment") {
+      return jsonResponse(
+        req,
+        { error: "Lifetime plans have been retired. Please choose a Monthly or Annual plan." },
+        400,
+      );
+    }
 
+    let isAnnual = plan === "annual" || priceId === "annual" || String(priceId ?? "").includes("annual");
     let lineItem: Record<string, unknown>;
 
     if (priceId && typeof priceId === "string" && priceId.startsWith("price_")) {
-      const retrievedPrice = await stripe.prices.retrieve(priceId.trim());
+      let retrievedPrice: Stripe.Price;
+      try {
+        retrievedPrice = await stripe.prices.retrieve(priceId.trim());
+      } catch (priceErr: unknown) {
+        if (isStripeInvalidRequestError(priceErr)) {
+          return jsonResponse(req, { error: "Invalid or unknown priceId for AmniShield." }, 400);
+        }
+        throw priceErr;
+      }
+
       const retrievedProductId = typeof retrievedPrice.product === "string"
         ? retrievedPrice.product
         : retrievedPrice.product?.id;
 
       if (
         !retrievedPrice.active ||
+        retrievedPrice.type !== "recurring" ||
         !retrievedProductId ||
         !ALLOWED_AMNISHIELD_PRODUCT_IDS.has(retrievedProductId)
       ) {
         return jsonResponse(
+          req,
           { error: "Invalid or unsupported priceId for AmniShield." },
           400,
         );
       }
 
-      isLifetime = retrievedPrice.type === "one_time";
       isAnnual = retrievedPrice.recurring?.interval === "year";
       lineItem = { price: retrievedPrice.id, quantity: 1 };
-    } else if (isLifetime) {
-      // TODO: Live Stripe product prod_V2yGRCpL8oPS4w ("AmnShield-Lifetime") is currently
-      // configured as £89.00 GBP one-time (price_1U2sJzGZI6Bnx1FEWya9J2ss, unit_amount=8900,
-      // currency="gbp"), NOT $89.99 USD. Reconcile currency/amount or archive in Stripe before
-      // switching this branch to price_1U2sJzGZI6Bnx1FEWya9J2ss.
-      lineItem = {
-        price_data: {
-          currency: "usd",
-          product_data: {
-            name: "AmniShield Pro (Lifetime Pass)",
-            description: "Unified Cross-Platform Digital Protection Suite - One-Time Purchase, Lifetime ECDSA Key",
-          },
-          unit_amount: 8999, // Legacy fallback: $89.99 USD (see TODO above for live £89.00 GBP mismatch)
-        },
-        quantity: 1,
-      };
     } else {
       const targetInterval = isAnnual ? "year" : "month";
-      const fallbackPriceId = isAnnual ? DEFAULT_ANNUAL_PRICE_ID : DEFAULT_MONTHLY_PRICE_ID;
+      const envPriceId = isAnnual ? ENV_ANNUAL_PRICE_ID : ENV_MONTHLY_PRICE_ID;
 
-      let resolvedPriceId: string | null = null;
-      try {
-        const plans = await listActiveAmniShieldPlans();
-        const match = plans.find((p) => p.interval === targetInterval);
-        resolvedPriceId = match?.id ?? fallbackPriceId;
-      } catch (lookupErr: unknown) {
-        const msg = lookupErr instanceof Error ? lookupErr.message : String(lookupErr);
-        console.error(`[ERROR] Stripe price lookup failed, using inline fallback: ${msg}`);
+      let resolvedPriceId: string | null = envPriceId || null;
+      if (!resolvedPriceId) {
+        try {
+          const plans = await listActiveAmniShieldPlans();
+          const match = plans.find((p) => p.interval === targetInterval);
+          resolvedPriceId = match?.id ?? null;
+        } catch (lookupErr: unknown) {
+          const msg = lookupErr instanceof Error ? lookupErr.message : String(lookupErr);
+          console.error(`[ERROR] Stripe price lookup failed, using inline fallback: ${msg}`);
+        }
       }
 
       if (resolvedPriceId) {
@@ -398,29 +495,33 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    const sessionMode = isLifetime ? "payment" : (mode || "subscription");
-    const effectiveEmail = caller?.email || (typeof customerEmail === "string" && customerEmail.trim() ? customerEmail.trim().toLowerCase() : undefined);
+    const effectiveEmail =
+      caller?.email ||
+      (typeof customerEmail === "string" && customerEmail.trim() ? customerEmail.trim().toLowerCase() : undefined);
 
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
       line_items: [lineItem as Stripe.Checkout.SessionCreateParams.LineItem],
-      mode: sessionMode,
+      mode: "subscription",
       customer_email: effectiveEmail,
       metadata: {
-        plan: isLifetime ? "lifetime" : (isAnnual ? "annual" : "monthly"),
+        plan: isAnnual ? "annual" : "monthly",
         ...(caller?.id ? { userId: caller.id } : {}),
       },
       success_url: successUrl || "https://app.amnishield.com/?checkout=success&session_id={CHECKOUT_SESSION_ID}",
       cancel_url: cancelUrl || "https://amnishield.com/#pricing",
     });
 
-    return jsonResponse({
+    return jsonResponse(req, {
       sessionId: session.id,
       url: session.url,
     });
   } catch (err: unknown) {
+    if (isStripeInvalidRequestError(err)) {
+      return jsonResponse(req, { error: "Invalid Stripe checkout request." }, 400);
+    }
     const msg = err instanceof Error ? err.message : "Stripe checkout error";
     console.error(`[ERROR] Stripe Checkout error: ${msg}`);
-    return jsonResponse({ error: msg }, 500);
+    return jsonResponse(req, { error: "Unable to process checkout request at this time." }, 500);
   }
 });

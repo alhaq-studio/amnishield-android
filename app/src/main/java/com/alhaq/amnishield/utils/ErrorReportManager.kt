@@ -152,10 +152,23 @@ class ErrorReportManager(private val context: Context) {
         }
     }
 
-    fun collectDiagnostics(): String {
+    fun collectDiagnostics(
+        releaseStageContext: String = "STANDARD",
+        previewFeaturesEnabled: Boolean = SavedPreferencesLoader(context).isPreviewFeaturesEnabled()
+    ): String {
         return try {
             val diagnostics = mapOf(
                 "timestamp" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
+                "app_version" to "${com.alhaq.amnishield.BuildConfig.VERSION_NAME} (${com.alhaq.amnishield.BuildConfig.VERSION_CODE})",
+                "flavor" to com.alhaq.amnishield.BuildConfig.FLAVOR,
+                "release_stage_context" to releaseStageContext,
+                "preview_features_enabled" to previewFeaturesEnabled,
+                "beta_feature_stages" to mapOf(
+                    "advanced" to FeatureGates.STAGE_ADVANCED.label,
+                    "cloud_sync" to FeatureGates.STAGE_CLOUD_SYNC.label,
+                    "anti_uninstall" to FeatureGates.STAGE_ANTI_UNINSTALL.label,
+                    "anti_bypass" to FeatureGates.STAGE_ANTI_BYPASS.label
+                ),
                 "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
                 "android_version" to Build.VERSION.RELEASE,
                 "api_level" to Build.VERSION.SDK_INT,
@@ -202,6 +215,7 @@ class ErrorReportManager(private val context: Context) {
                 sb.append("FEEDBACK #${index + 1}\n")
                 sb.append("Timestamp: ${feedback.timestamp}\n")
                 sb.append("Category: ${feedback.category}\n")
+                sb.append("Feature Stage: ${feedback.featureStage}\n")
                 sb.append("Rating: ${feedback.rating}/5\n")
                 sb.append("Message: ${CrashLogger.getInstance(context).sanitize(feedback.message)}\n")
                 if (!feedback.email.isNullOrBlank()) {
@@ -292,6 +306,7 @@ class ErrorReportManager(private val context: Context) {
 data class UserFeedback(
     val timestamp: String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
     val category: String = "General",
+    val featureStage: String = ReleaseStage.STABLE.label,
     val message: String,
     val rating: Int = 3,
     val email: String? = null,

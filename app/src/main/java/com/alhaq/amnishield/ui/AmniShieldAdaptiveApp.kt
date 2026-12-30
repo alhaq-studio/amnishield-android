@@ -61,9 +61,11 @@ import com.alhaq.amnishield.ui.state.AmniShieldState
 import com.alhaq.amnishield.ui.state.ScheduleRule
 import com.alhaq.amnishield.ui.viewmodel.AmniShieldViewModel
 import com.alhaq.amnishield.utils.FocusSchedulePersistenceHelper
+import com.alhaq.amnishield.utils.NotificationHelper
 import com.alhaq.amnishield.utils.ReelsStatsManager
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,6 +118,18 @@ fun AmniShieldAdaptiveApp(
     var installedFocusApps by remember { mutableStateOf<List<FocusAppItem>>(emptyList()) }
     var focusConfigVersion by remember { mutableIntStateOf(0) }
     var activeExpandNotificationId by remember { mutableLongStateOf(pendingExpandNotificationId) }
+    var lastNotifiedPinResetTs by rememberSaveable { mutableLongStateOf(0L) }
+
+    LaunchedEffect(currentRoute, state.isPinProtectionEnabled) {
+        while (loader.isPinResetCooldownActive()) {
+            delay(1000L)
+        }
+        val requestedAt = loader.getPinResetRequestedTimestamp()
+        if (requestedAt > 0L && loader.isPinResetReady() && lastNotifiedPinResetTs != requestedAt) {
+            lastNotifiedPinResetTs = requestedAt
+            NotificationHelper.getInstance(appContext).showPinResetReadyNotification()
+        }
+    }
 
     LaunchedEffect(pendingExpandNotificationId) {
         if (pendingExpandNotificationId != -1L) {
@@ -610,7 +624,8 @@ fun AmniShieldAdaptiveApp(
 
             composable(AppRoutes.JOURNEY) {
                 JourneyAndFoundersScreen(
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToProfile = { navController.navigate(AppRoutes.PROFILE) }
                 )
             }
 

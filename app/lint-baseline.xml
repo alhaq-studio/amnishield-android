@@ -2057,16 +2057,8 @@
         <location file="src/main/res/layout/fragment_accessibility_guide.xml" line="101" column="29"/>
     </issue>
 
-    <issue id="HardcodedText" message="Hardcoded string &quot;✅ Installed via F-Droid app?\nYou&apos;re all set! Just follow the accessibility setup in the next step.\n\n⚠️ Downloaded from F-Droid website?\nPlease install through the F-Droid app instead to avoid permission issues.&quot;, should use `@string` resource" errorLine1=" android:text=&quot;✅ Installed via F-Droid app?\nYou&apos;re all set! Just follow the accessibility setup in the next step.\n\n⚠️ Downloaded from F-Droid website?\nPlease install through the F-Droid app instead to avoid permission issues.&quot;" errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location file="src/main/res/layout/fragment_accessibility_guide.xml" line="114" column="25"/>
-    </issue>
-
     <issue id="HardcodedText" message="Hardcoded string &quot;APK Installation&quot;, should use `@string` resource" errorLine1=" android:text=&quot;APK Installation&quot;" errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location file="src/main/res/layout/fragment_accessibility_guide.xml" line="155" column="29"/>
-    </issue>
-
-    <issue id="HardcodedText" message="Hardcoded string &quot;If you installed from an APK, follow these steps:\n\n1️⃣ Open Settings → Apps → AmniShield\n\n2️⃣ Tap Permissions → Special App Access → Accessibility → Enable AmniShield\n\n3️⃣ Return to AmniShield App Info → Scroll down → Tap Restricted Settings → Allow\n\n💡 Pro tip: Install via F-Droid app for a smoother setup! 🚀&quot;, should use `@string` resource" errorLine1=" android:text=&quot;If you installed from an APK, follow these steps:\n\n1️⃣ Open Settings → Apps → AmniShield\n\n2️⃣ Tap Permissions → Special App Access → Accessibility → Enable AmniShield\n\n3️⃣ Return to AmniShield App Info → Scroll down → Tap Restricted Settings → Allow\n\n💡 Pro tip: Install via F-Droid app for a smoother setup! 🚀&quot;" errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location file="src/main/res/layout/fragment_accessibility_guide.xml" line="168" column="25"/>
     </issue>
 
     <issue id="HardcodedText" message="Hardcoded string &quot;Select date&quot;, should use `@string` resource" errorLine1=" android:text=&quot;Select date&quot;" errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~">
@@ -2155,10 +2147,6 @@
 
     <issue id="HardcodedText" message="Hardcoded string &quot;Welcome to AmniShield&quot;, should use `@string` resource" errorLine1=" android:text=&quot;Welcome to AmniShield&quot;" errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location file="src/main/res/layout/fragment_welcome.xml" line="49" column="17"/>
-    </issue>
-
-    <issue id="HardcodedText" message="Hardcoded string &quot;You&apos;re among the first to try AmniShield, an app designed to help you take control of your screen time in a fun and engaging way. 🚀\n\nSince we&apos;re still in beta, you might encounter a few rough edges—we&apos;d love your feedback to make AmniShield even better!\n\nLet&apos;s start your journey to a healthier digital balance. 🎯&quot;, should use `@string` resource" errorLine1=" android:text=&quot;You&apos;re among the first to try AmniShield, an app designed to help you take control of your screen time in a fun and engaging way. 🚀\n\nSince we&apos;re still in beta, you might encounter a few rough edges—we&apos;d love your feedback to make AmniShield even better!\n\nLet&apos;s start your journey to a healthier digital balance. 🎯&quot;" errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location file="src/main/res/layout/fragment_welcome.xml" line="63" column="17"/>
     </issue>
 
     <issue id="HardcodedText" message="Hardcoded string &quot;Read Terms and Conditions&quot;, should use `@string` resource" errorLine1=" android:text=&quot;Read Terms and Conditions&quot; />" errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">

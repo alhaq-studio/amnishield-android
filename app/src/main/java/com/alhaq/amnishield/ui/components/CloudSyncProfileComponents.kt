@@ -120,7 +120,8 @@ fun ProfileModeSelectorRow(
                 selected = !isLocalPrivateMode,
                 onClick = { if (isLocalPrivateMode) onSelectCloudConnected() },
                 testTag = "profile_mode_cloud_btn",
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                showBeta = true
             )
         }
     }
@@ -133,7 +134,8 @@ private fun ProfileModeChip(
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showBeta: Boolean = false
 ) {
     Surface(
         onClick = onClick,
@@ -147,26 +149,34 @@ private fun ProfileModeChip(
             .defaultMinSize(minHeight = 42.dp)
             .testTag(testTag)
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (showBeta) {
+                BetaBadge()
+            }
         }
     }
 }
@@ -1102,9 +1112,11 @@ fun PushLocalRulesTargetDialog(
 }
 
 /**
- * Account deletion dialog enforcing:
- * 1) Strict block whenever the user holds an active paid subscription, directing them to cancel first.
- * 2) Prominent permanent-risk warning + backup recommendation when deletion is eligible.
+ * Account deletion dialog enforcing GDPR Art. 17 & Google Play compliance:
+ * 1) Never hard-blocks account deletion on active paid subscriptions; instead displays a prominent
+ *    billing warning, a deep-link action to manage/cancel the subscription, an explicit acknowledgement
+ *    checkbox, and typed "DELETE" confirmation before enabling permanent deletion.
+ * 2) Shows a prominent permanent-risk warning + backup recommendation for all users.
  */
 @Composable
 fun AccountDeletionGuardDialog(
@@ -1114,59 +1126,11 @@ fun AccountDeletionGuardDialog(
     onConfirmDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    if (hasActivePaidSubscription) {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            icon = {
-                Icon(
-                    imageVector = Icons.Outlined.CreditCardOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-            },
-            title = {
-                Text(
-                    text = "Cancel Subscription Before Deleting",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.testTag("delete_blocked_paid_subscription")
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Account deletion is blocked while you have an active paid AmniShield Pro subscription.",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        text = "Deleting your account does not automatically stop recurring billing and could lock you out of managing your subscription. Please cancel your subscription first, wait for cancellation to complete, and then return here to delete your account.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDismiss()
-                        onManageSubscription()
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("manage_cancel_subscription_btn")
-                ) {
-                    Text("Manage / Cancel Subscription")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismiss) {
-                    Text("Close")
-                }
-            }
-        )
-        return
-    }
+    var acknowledgedSubscriptionRisk by remember(hasActivePaidSubscription) { mutableStateOf(false) }
+    var confirmationText by remember(hasActivePaidSubscription) { mutableStateOf("") }
+    val canConfirmDelete = !hasActivePaidSubscription || (
+        acknowledgedSubscriptionRisk && confirmationText.trim().equals("DELETE", ignoreCase = true)
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1189,6 +1153,66 @@ fun AccountDeletionGuardDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (hasActivePaidSubscription) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_paid_subscription_warning")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CreditCardOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Active Paid Subscription Detected",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            Text(
+                                text = "Deleting your account does not automatically cancel an active Google Play or Stripe subscription. To stop recurring charges, cancel your subscription in Google Play or your billing portal.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            OutlinedButton(
+                                onClick = onManageSubscription,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("manage_cancel_subscription_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Manage / Cancel Subscription",
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
@@ -1206,7 +1230,7 @@ fun AccountDeletionGuardDialog(
                             color = MaterialTheme.colorScheme.error
                         )
                         Text(
-                            text = "This permanently deletes your AmniShield Cloud account, Zero-Knowledge E2EE vault, paired device links, synced rules, and local profile identity (display name, recovery email, motto, and photo).",
+                            text = "This permanently deletes your AmniShield cloud data, Zero-Knowledge E2EE vault, paired device links, synced rules, and local profile identity (display name, recovery email, motto, and photo). If your shared Al-Haq Account is used by other Al-Haq apps, it will be preserved for those apps.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -1218,11 +1242,48 @@ fun AccountDeletionGuardDialog(
                         )
                     }
                 }
+
+                if (hasActivePaidSubscription) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { acknowledgedSubscriptionRisk = !acknowledgedSubscriptionRisk }
+                            .padding(vertical = 4.dp)
+                            .testTag("acknowledge_subscription_not_cancelled_checkbox"),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Checkbox(
+                            checked = acknowledgedSubscriptionRisk,
+                            onCheckedChange = { acknowledgedSubscriptionRisk = it }
+                        )
+                        Text(
+                            text = "I understand deleting my account does not automatically cancel an active Google Play subscription",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(top = 10.dp)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = confirmationText,
+                        onValueChange = { confirmationText = it },
+                        label = { Text("Type DELETE to confirm") },
+                        placeholder = { Text("DELETE") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_account_confirmation_input")
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = onConfirmDelete,
+                enabled = canConfirmDelete,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError

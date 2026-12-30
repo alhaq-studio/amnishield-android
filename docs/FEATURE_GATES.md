@@ -61,3 +61,15 @@ Complete every item below in order before flipping Admin Portal gates to public 
    - [ ] Apply Supabase un-gating migration removing `enforce_developer_admin_for_supervision()` while keeping `tr_protect_profile_privileged_fields()` protecting privileged profile columns.
    - [ ] Flip `ADMIN_PORTAL_PUBLIC_ENABLED = true` in Android `FeatureGates.kt` and Extension `src/lib/featureGates.ts`.
    - [ ] Remove the `is_developer_admin` UI wall and `[COMING SOON - PRO]` banners in `amnishield-site`, restore `/console` -> `https://app.amnishield.com` in `firebase.json`, and remove the temporary Cloudflare Access developer policy.
+
+---
+
+## 4. Release Stages: Stable / Beta / Local Preview (Pre-Beta)
+
+Distinct from the developer-only Admin Portal gate above, user-facing features use `ReleaseStage` in `app/src/main/java/com/alhaq/amnishield/utils/FeatureGates.kt`:
+
+| Stage | Flag / Helper | Scope | Notes |
+| :--- | :--- | :--- | :--- |
+| **Beta (`BETA`)** | `STAGE_ADVANCED`, `STAGE_CLOUD_SYNC`, `STAGE_ANTI_UNINSTALL`, `STAGE_ANTI_BYPASS` | `Advanced` (Smart Focus Insights, Focus Advisor / Suggestions cards, Diagnostics & Logs, Share Crash Logs), `Cloud Connected` & `Sync & Pass`, `Anti-Uninstall` (Compose + legacy XML), `Anti-Bypass` (Compose + dialogs). | Displayed via `BetaBadge()` / `@drawable/bg_beta_badge`. |
+| **Preview (`PREVIEW`)** | `FeatureGates.isPreviewEnabled(isSupporterEligible, localToggleEnabled)` + `SavedPreferencesLoader.isPreviewFeaturesEnabled()` | Unstable pre-beta experiments toggled in `Settings -> Advanced` for `PremiumManager.isPremium()` tiers (Paid Pro, Verified Founders, Community/Compassionate Access). | Strictly a **local feature enabler** — never online registration, telemetry opt-in, or an automatic update channel. Turning off hides/disables preview features without affecting Stable or Beta. |
+

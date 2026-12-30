@@ -187,14 +187,12 @@ class UsageStatOverlayManager(private val context: Context) {
         }
     }
 
-    private fun resolveOverlayWindowType(): Int = when {
-        context is AccessibilityService -> LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> LayoutParams.TYPE_APPLICATION_OVERLAY
-        else -> {
-            @Suppress("DEPRECATION")
-            LayoutParams.TYPE_PHONE
+    private fun resolveOverlayWindowType(): Int =
+        if (context is AccessibilityService) {
+            LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        } else {
+            LayoutParams.TYPE_APPLICATION_OVERLAY
         }
-    }
 
     private fun createWindowParams(windowType: Int): LayoutParams = LayoutParams(
         LayoutParams.WRAP_CONTENT,
@@ -206,7 +204,10 @@ class UsageStatOverlayManager(private val context: Context) {
             LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT,
     ).apply {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
             layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
     }

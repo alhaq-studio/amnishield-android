@@ -20,7 +20,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.clickable
+import com.alhaq.amnishield.data.sync.PolicySyncManager
+import com.alhaq.amnishield.data.sync.SupabaseRest
 import com.alhaq.amnishield.premium.PremiumManager
 import com.alhaq.amnishield.ui.components.FounderClaimBottomSheet
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
@@ -37,13 +38,16 @@ data class FoundingSupporter(
     val id: Int,
     val handle: String,
     val joinedDate: String,
-    val tier: String
+    val tier: String,
+    val isSeedDeveloper: Boolean = false,
+    val buyerRank: Int? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JourneyAndFoundersScreen(
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToProfile: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val preferencesLoader = remember { SavedPreferencesLoader(context.applicationContext) }
@@ -53,7 +57,11 @@ fun JourneyAndFoundersScreen(
     var isFounderBadgeUnlocked by remember { mutableStateOf(preferencesLoader.isFounderBadgeUnlocked()) }
     var isEligible by remember { mutableStateOf(preferencesLoader.isFounderEligible()) }
     var supporterName by remember { mutableStateOf(preferencesLoader.getFounderSupporterName()) }
+    val usernamePrefs = remember { context.getSharedPreferences("profile_prefs", Context.MODE_PRIVATE) }
+    var accountUsername by remember { mutableStateOf(usernamePrefs.getString("username", "").orEmpty()) }
     var showClaimSheet by remember { mutableStateOf(false) }
+    var isClaimingFounderSlot by remember { mutableStateOf(false) }
+    var claimErrorMessage by remember { mutableStateOf<String?>(null) }
 
     var supporters by remember { mutableStateOf(loadFoundingSupporters(context)) }
     var isRefreshingSupporters by remember { mutableStateOf(false) }
@@ -89,6 +97,29 @@ fun JourneyAndFoundersScreen(
                                 }
                                 if (remoteList.isNotEmpty()) {
                                     supporters = remoteList
+                                }
+                                if (!preferencesLoader.isStandaloneMode()) {
+                                    val rest = SupabaseRest()
+                                    val session = withContext(Dispatchers.IO) {
+                                        PolicySyncManager.resolveActiveSession(context.applicationContext, rest)
+                                    }
+                                    if (session != null) {
+                                        val remoteEnt = withContext(Dispatchers.IO) {
+                                            rest.fetchFounderEntitlement(session)
+                                        }
+                                        val remoteProfile = withContext(Dispatchers.IO) {
+                                            runCatching { rest.fetchProfile(session) }.getOrNull()
+                                        }
+                                        remoteProfile?.username?.takeIf { it.isNotBlank() }?.let { uname ->
+                                            accountUsername = uname
+                                            usernamePrefs.edit().putString("username", uname).apply()
+                                        }
+                                        if (remoteEnt != null) {
+                                            val eligible = remoteEnt.isEligible && remoteEnt.revokedReason == null
+                                            isEligible = eligible
+                                            preferencesLoader.setFounderEligible(eligible)
+                                        }
+                                    }
                                 }
                                 isRefreshingSupporters = false
                             }
@@ -138,18 +169,7 @@ fun JourneyAndFoundersScreen(
 
             item {
                 Spacer(modifier = Modifier.height(8.dp))
-                JourneyHeroCard(
-                    onDevToggleEligible = {
-                        val newEligible = !isEligible
-                        preferencesLoader.setFounderEligible(newEligible)
-                        isEligible = newEligible
-                        android.widget.Toast.makeText(
-                            context,
-                            if (newEligible) "Developer test: Pre-registration reward unlocked" else "Developer test: Pre-registration reward locked",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                )
+                JourneyHeroCard()
             }
 
             // User's Personal Founder Status Card:
@@ -242,54 +262,99 @@ fun JourneyAndFoundersScreen(
 
     if (showClaimSheet) {
         FounderClaimBottomSheet(
-            onConfirm = { handle, optIn ->
-                preferencesLoader.grantFounderPass(
-                    supporterName = handle,
-                    optInPublic = optIn,
-                    durationDays = 90
-                )
-                isFounderActive = true
-                isFounderBadgeUnlocked = true
-                isEligible = false
-                supporterName = handle
-                showClaimSheet = false
-
-                if (optIn && handle.isNotBlank()) {
-                    val nextId = (supporters.maxOfOrNull { it.id } ?: 0) + 1
-                    val newPioneer = FoundingSupporter(
-                        id = nextId,
-                        handle = handle,
-                        joinedDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
-                        tier = "Supporter"
-                    )
-                    supporters = supporters + newPioneer
-                    syncFounderOptInToCloud(handle)
+            accountUsername = accountUsername,
+            isSubmitting = isClaimingFounderSlot,
+            errorMessage = claimErrorMessage,
+            onSetUsernameInProfile = onNavigateToProfile?.let { navigate ->
+                {
+                    claimErrorMessage = null
+                    showClaimSheet = false
+                    navigate()
                 }
             },
-            onDismiss = { showClaimSheet = false }
+            onConfirm = { optIn ->
+                claimErrorMessage = null
+                if (!preferencesLoader.isStandaloneMode()) {
+                    isClaimingFounderSlot = true
+                    coroutineScope.launch {
+                        val rest = SupabaseRest()
+                        val session = withContext(Dispatchers.IO) {
+                            PolicySyncManager.resolveActiveSession(context.applicationContext, rest)
+                        }
+                        if (session == null) {
+                            isClaimingFounderSlot = false
+                            claimErrorMessage = "Sign in to your account first to claim your Founder Pass slot."
+                            return@launch
+                        }
+                        if (optIn) {
+                            val claimResult = withContext(Dispatchers.IO) {
+                                rest.claimFounderSupporterSlot(session)
+                            }
+                            isClaimingFounderSlot = false
+                            claimResult.onSuccess { claimedHandle ->
+                                val displayHandle = claimedHandle.ifBlank { accountUsername }
+                                preferencesLoader.grantFounderPass(
+                                    supporterName = displayHandle,
+                                    optInPublic = true,
+                                    durationDays = 90
+                                )
+                                isFounderActive = true
+                                isFounderBadgeUnlocked = true
+                                isEligible = false
+                                supporterName = displayHandle
+                                showClaimSheet = false
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    fetchFoundersFromNetwork(context)
+                                }
+                                if (refreshed.isNotEmpty()) supporters = refreshed
+                            }.onFailure { err ->
+                                claimErrorMessage = err.message ?: "Could not claim Founder Pass slot."
+                            }
+                        } else {
+                            withContext(Dispatchers.IO) {
+                                rest.setFounderWallVisibility(session, false)
+                            }
+                            isClaimingFounderSlot = false
+                            preferencesLoader.grantFounderPass(
+                                supporterName = accountUsername,
+                                optInPublic = false,
+                                durationDays = 90
+                            )
+                            isFounderActive = true
+                            isFounderBadgeUnlocked = true
+                            isEligible = false
+                            supporterName = accountUsername
+                            showClaimSheet = false
+                        }
+                    }
+                } else {
+                    preferencesLoader.grantFounderPass(
+                        supporterName = accountUsername,
+                        optInPublic = false,
+                        durationDays = 90
+                    )
+                    isFounderActive = true
+                    isFounderBadgeUnlocked = true
+                    isEligible = false
+                    supporterName = accountUsername
+                    showClaimSheet = false
+                }
+            },
+            onDismiss = {
+                claimErrorMessage = null
+                showClaimSheet = false
+            }
         )
     }
 }
 
 @Composable
-private fun JourneyHeroCard(
-    onDevToggleEligible: () -> Unit = {}
-) {
-    var tapCount by remember { mutableStateOf(0) }
-
+private fun JourneyHeroCard() {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable {
-                tapCount++
-                if (tapCount >= 5) {
-                    tapCount = 0
-                    onDevToggleEligible()
-                }
-            }
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -553,8 +618,13 @@ private fun SupporterWallItem(supporter: FoundingSupporter) {
                     modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
+                        val badgeLabel = when {
+                            supporter.isSeedDeveloper -> "DEV"
+                            supporter.buyerRank != null -> "#${supporter.buyerRank}"
+                            else -> "#${supporter.id}"
+                        }
                         Text(
-                            text = "#${supporter.id}",
+                            text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFE5B842)
@@ -564,8 +634,13 @@ private fun SupporterWallItem(supporter: FoundingSupporter) {
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val label = if (!supporter.isSeedDeveloper && !supporter.handle.startsWith("@")) {
+                            "@${supporter.handle}"
+                        } else {
+                            supporter.handle
+                        }
                         Text(
-                            text = supporter.handle,
+                            text = label,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -620,8 +695,8 @@ private fun loadFoundingSupporters(context: Context): List<FoundingSupporter> {
         parseFoundersJson(jsonString)
     } catch (_: Exception) {
         listOf(
-            FoundingSupporter(1, "Al-Haq Team", "2026-08-01", "Founder"),
-            FoundingSupporter(2, "Habibur Rahman", "2026-08-10", "Core Architect")
+            FoundingSupporter(1, "Al-Haq Team", "2026-08-01", "Founder", isSeedDeveloper = true),
+            FoundingSupporter(2, "Habibur Rahman", "2026-08-10", "Core Architect", isSeedDeveloper = true)
         )
     }
 }
@@ -632,12 +707,18 @@ private fun parseFoundersJson(jsonString: String): List<FoundingSupporter> {
         val list = mutableListOf<FoundingSupporter>()
         for (i in 0 until jsonArray.length()) {
             val obj = jsonArray.getJSONObject(i)
+            val resolvedName = obj.optString("username").takeIf { it.isNotBlank() }
+                ?: obj.optString("handle", "Anonymous Supporter")
+            val isSeed = obj.optBoolean("is_seed_developer", obj.optInt("id", i + 1) <= 2)
+            val rank = if (obj.has("buyer_rank") && !obj.isNull("buyer_rank")) obj.optInt("buyer_rank") else null
             list.add(
                 FoundingSupporter(
                     id = obj.optInt("id", i + 1),
-                    handle = obj.optString("handle", "Anonymous Supporter"),
+                    handle = resolvedName,
                     joinedDate = obj.optString("joined_date", "2026-08"),
-                    tier = obj.optString("tier", "Supporter")
+                    tier = obj.optString("tier", "Founder"),
+                    isSeedDeveloper = isSeed,
+                    buyerRank = rank
                 )
             )
         }
@@ -649,9 +730,9 @@ private fun parseFoundersJson(jsonString: String): List<FoundingSupporter> {
 
 private suspend fun fetchFoundersFromNetwork(context: Context): List<FoundingSupporter> {
     return try {
-        val anonKey = com.alhaq.amnishield.data.sync.SupabaseRest.ANON_KEY
+        val anonKey = SupabaseRest.ANON_KEY
         if (anonKey.isBlank()) return emptyList()
-        val url = java.net.URL("${com.alhaq.amnishield.data.sync.SupabaseRest.BASE_URL}/rest/v1/founding_supporters?select=id,handle,joined_date,tier&order=id.asc")
+        val url = java.net.URL("${SupabaseRest.BASE_URL}/rest/v1/founding_supporters_public?select=id,username,joined_date,tier,is_seed_developer,buyer_rank&order=id.asc")
         val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 6000
@@ -670,33 +751,5 @@ private suspend fun fetchFoundersFromNetwork(context: Context): List<FoundingSup
         emptyList()
     } catch (_: Exception) {
         emptyList()
-    }
-}
-
-private fun syncFounderOptInToCloud(handle: String) {
-    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-        try {
-            val anonKey = com.alhaq.amnishield.data.sync.SupabaseRest.ANON_KEY
-            if (anonKey.isBlank()) return@launch
-            val url = java.net.URL("${com.alhaq.amnishield.data.sync.SupabaseRest.BASE_URL}/rest/v1/founding_supporters")
-            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("apikey", anonKey)
-                setRequestProperty("Prefer", "return=minimal")
-            }
-            val payload = JSONObject().apply {
-                put("handle", handle)
-                put("joined_date", SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()))
-                put("tier", "Supporter")
-            }
-            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-            conn.responseCode
-        } catch (e: Exception) {
-            android.util.Log.d("FoundersSync", "Offline queueing founder opt-in: ${e.message}")
-        }
     }
 }

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.1] - 2026-12-26 (versionCode 149)
+
+### Changed
+- **Free Anti-Uninstall on Google Play:** Unlocked Anti-Uninstall protection (`requiresPremium = false`) across both Play Store and F-Droid builds.
+- **GDPR Art. 17 & Play Store Account Deletion:** Replaced the hard paid-subscription block in `AccountDeletionGuardDialog` with a clear billing warning, a direct subscription-management link, an explicit acknowledgement checkbox, and typed `DELETE` confirmation.
+- **2-Tier Shared Al-Haq Account Deletion:** Made `supabase/functions/delete-account` app-scoped by default (preserving shared `auth.users` when sibling app sub-profiles such as AmniQuest exist), added dedicated global deletion endpoint `supabase/functions/delete-alhaq-account`, and restricted CORS on deletion and checkout Edge Functions to the explicit Al-Haq / AmniShield origin allowlist.
+- **Stripe Checkout Hardening:** Removed retired Lifetime product/tier handling, switched live price resolution to environment variables with Stripe API lookup fallback, hardened `verify_session` product/payment/DB-error validation, and returned HTTP `400` on invalid price IDs.
+- **Retired Lifetime & Dead Link Cleanup:** Removed unused retired Lifetime strings across all 10 `strings.xml` locales and F-Droid billing stub; replaced dead `alhaq-initiative.org` links with `alhaq.uk`.
+- **Release & F-Droid Hygiene:** Hardened `.github/workflows/release.yml` to fail loudly if signing secrets are missing and validate `workflow_dispatch` release tag refs; aligned `com.alhaq.deenshield.yml` and `FDROID_PUBLISHING_GUIDE.md` to `GPL-3.0-or-later`, removed forbidden `AutoName` and retired `app/src/universal`, and updated `PRIVACY_POLICY.md`, `TERMS_AND_CONDITIONS.md`, and `data_safety_sample.csv`.
+- **Code Polish & Brand/Spelling Sync:** Updated `UsageStatOverlayManager` display cutout handling for API 30+ and removed unreachable `TYPE_PHONE` branch; included compassionate-access state in `SettingsScreen` preview eligibility key; cleaned stale emoji entries from `app/lint-baseline.xml`; aligned brand naming (`AmniGaze`/`AmniHaze`) and `en-GB` prose spelling.
+
+### Notes
+- **Deprecated `androidx.security:security-crypto`:** Tracked for a dedicated future key-storage migration; no in-place crypto migration is performed in v0.5.1 to preserve existing encrypted sessions safely.
+- **Git Tag Immutability:** Historical release tags (including `v0.5` for F-Droid MR `!47707`) are kept immutable for auditability and reproducible builds.
+
+---
+
 ## [0.5] - 2026-12-26 (versionCode 148)
 
 ### Updated (F-Droid Compliance & Release Sync)

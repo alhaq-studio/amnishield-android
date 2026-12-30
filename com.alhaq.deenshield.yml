@@ -1,31 +1,28 @@
 Categories:
   - App Manager
   - Digital Wellbeing
-License: GPL-3.0-only
+License: GPL-3.0-or-later
 AuthorName: Habib Mukhlis
 SourceCode: https://github.com/alhaq-studio/amnishield-android
 IssueTracker: https://github.com/alhaq-studio/amnishield-android/issues
 Changelog: https://github.com/alhaq-studio/amnishield-android/blob/HEAD/CHANGELOG.md
 Donate: https://alhaq.uk/support
 
-AutoName: AmniShield
-
 RepoType: git
 Repo: https://github.com/alhaq-studio/amnishield-android.git
 
 Builds:
-  - versionName: 0.4.1 (2026.11.25)
-    versionCode: 147
-    commit: v0.4.1
+  - versionName: '0.5'
+    versionCode: 148
+    commit: v0.5
     subdir: app
     rm:
       - app/playstore-dependencies.gradle.kts
       - app/src/playstore
-      - app/src/universal
     gradle:
       - fdroid
 
-AutoUpdateMode: Version
+AutoUpdateMode: Version %v
 UpdateCheckMode: Tags
-CurrentVersion: 0.4.1 (2026.11.25)
-CurrentVersionCode: 147
+CurrentVersion: '0.5'
+CurrentVersionCode: 148

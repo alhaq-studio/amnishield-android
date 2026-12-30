@@ -224,7 +224,7 @@ fun ShieldLockSelectorDialog(
                 }
 
                 ShieldLockOptionRow(
-                    title = "Global Anti-Bypass PIN",
+                    title = "Global Anti-Bypass PIN (BETA)",
                     subtitle = if (localHasGlobalPin) {
                         "Uses your Global Anti-Bypass PIN (Free)"
                     } else {

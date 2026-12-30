@@ -1,10 +1,33 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
+const ALLOWED_ORIGINS = new Set([
+  "https://amnishield.com",
+  "https://app.amnishield.com",
+  "https://alhaq.uk",
+  "https://account.alhaq.uk",
+]);
+
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Vary": "Origin",
 };
+
+function applyCors(req: Request, res: Response): Response {
+  const origin = (req.headers.get("Origin") ?? "").trim();
+  const headers = new Headers(res.headers);
+  headers.delete("Access-Control-Allow-Origin");
+  headers.set("Vary", "Origin");
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers.set("Access-Control-Allow-Origin", origin);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 
 const PRIVATE_KEY_PEM = (Deno.env.get("ECDSA_PRIVATE_KEY_PEM") ?? "").replace(/^["']|["']$/g, "").trim();
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "https://jrgpmcomvibgklmvnxud.supabase.co").trim();
@@ -59,8 +82,12 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-Deno.serve(async (req: Request) => {
+async function handleRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") {
+    const origin = (req.headers.get("Origin") ?? "").trim();
+    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+      return new Response("Forbidden", { status: 403 });
+    }
     return new Response("ok", { headers: corsHeaders });
   }
 
@@ -208,4 +235,6 @@ Deno.serve(async (req: Request) => {
     console.error("[ERROR] generate-license failure:", message);
     return jsonResponse({ error: message }, 500);
   }
-});
+}
+
+Deno.serve(async (req: Request) => applyCors(req, await handleRequest(req)));

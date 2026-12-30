@@ -60,7 +60,7 @@ class Constants {
         const val KOFI_URL = "https://ko-fi.com/alhaq"
         const val PATREON_URL = "https://www.patreon.com/alhaq"
         const val BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/alhaq"
-        const val ALHAQ_INITIATIVE_URL = "https://alhaq-initiative.org"
+        const val ALHAQ_INITIATIVE_URL = "https://alhaq.uk"
         const val ALHAQ_INITIATIVE_DONATE_URL = "https://alhaq.uk/support"
 
         // Community & Social

@@ -1,6 +1,6 @@
 # Supabase Authentication & Email Template Setup Guide
 
-This guide details how to configure Supabase Authentication for **Amni Account** (shared across AmniShield, AmniQuest, and AmniBlur) to use **OTP-only 6-digit numerical codes** (`{{ .Token }}`) with **no magic links**, so verification works cleanly across all apps without cross-app redirect conflicts.
+This guide details how to configure Supabase Authentication for **Al-Haq Account** (shared across AmniShield, AmniQuest, and AmniGaze / AmniHaze) to use **OTP-only 6-digit numerical codes** (`{{ .Token }}`) with **no magic links**, so verification works cleanly across all apps without cross-app redirect conflicts.
 
 ---
 
@@ -28,7 +28,7 @@ Under **Authentication > URL Configuration**:
   - `https://app.amnishield.com`
   - `https://app.amnishield.com/*`
   - `https://app.amnishield.com/activate`
-  - `https://app.amnishield.com/app/`
+  - `https://app.amnishield.com/console/`
   - `https://amnishield.com`
   - `https://amnishield.com/*`
   - `https://amnishield.com/activate`

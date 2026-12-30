@@ -583,7 +583,7 @@ class MainActivity : AppCompatActivity() {
                         openUrl(Constants.ALHAQ_STUDIO_URL)
                     },
                     onOpenAntiUninstall = {
-                        openFeatureConfigActivity("anti_uninstall", requiresPremium = BuildConfig.IS_PLAYSTORE)
+                        openFeatureConfigActivity("anti_uninstall", requiresPremium = false)
                     },
                     onOpenAllAppsUsage = { targetPackage ->
                         openAllAppsUsageScreen(targetPackage)
@@ -1251,15 +1251,19 @@ class MainActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed) return
         if (savedPreferencesLoader.isFounderPassClaimed()) return
 
+        val usernamePrefs = getSharedPreferences("profile_prefs", Context.MODE_PRIVATE)
+        val localUsername = usernamePrefs.getString("username", null)
         val dialog = com.google.android.material.bottomsheet.BottomSheetDialog(this)
         val composeView = androidx.compose.ui.platform.ComposeView(this).apply {
             setContent {
                 val activeTheme = com.alhaq.amnishield.utils.ThemeUtils.resolveAppTheme(this@MainActivity)
                 com.alhaq.amnishield.ui.theme.AmniShieldTheme(appTheme = activeTheme) {
                     com.alhaq.amnishield.ui.components.FounderClaimBottomSheet(
-                        onConfirm = { handle, optIn ->
+                        accountUsername = localUsername,
+                        onConfirm = { optIn ->
+                            val cleanHandle = localUsername?.trim()?.lowercase().orEmpty()
                             savedPreferencesLoader.grantFounderPass(
-                                supporterName = handle,
+                                supporterName = cleanHandle,
                                 optInPublic = optIn,
                                 durationDays = 90
                             )

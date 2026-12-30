@@ -1,0 +1,5 @@
+AmniShield v0.5.1 (149)
+- Anti-Uninstall protection is now free on both Google Play and F-Droid.
+- Updated account deletion with a clear active-subscription warning, subscription management link, and confirmation safeguards (app-scoped deletion preserves shared Al-Haq Accounts used by other apps).
+- Hardened cloud billing and account-deletion backend endpoints and cleaned up retired Lifetime strings and dead links.
+- Updated Privacy Policy, Terms and Conditions, and F-Droid metadata.

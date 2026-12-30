@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Community Discussion & Live Help
+  - name: Beta & Preview Discussion (Discord)
     url: https://discord.gg/zXz7pGVJY
-    about: Ask quick questions or chat with the community and developers on Discord.
+    about: Ask quick questions, discuss Beta/Preview features, or chat with developers on Discord.
   - name: Private Security or Email Support
     url: mailto:support@alhaq.uk
-    about: Contact our team privately for security disclosures or sensitive inquiries.
+    about: Contact our team privately for security disclosures, Anti-Bypass issues, or sensitive inquiries.

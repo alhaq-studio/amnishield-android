@@ -132,13 +132,20 @@ fun DiagnosticsScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(
-                            text = "Diagnostics & Logs",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Diagnostics & Logs",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            com.alhaq.amnishield.ui.components.BetaBadge()
+                        }
                         Text(
                             text = "On-device logs & system status",
                             style = MaterialTheme.typography.bodySmall,
@@ -222,6 +229,28 @@ fun DiagnosticsScreen(
                                         context.startActivity(Intent.createChooser(shareIntent, "Share Diagnostic Logs"))
                                     } catch (e: Exception) {
                                         Toast.makeText(context, "Failed to share logs: ${e.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Report Beta / Preview Issue") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Feedback,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    try {
+                                        context.startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                android.net.Uri.parse("${com.alhaq.amnishield.Constants.GITHUB_REPO_URL}/issues/new/choose")
+                                            )
+                                        )
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )

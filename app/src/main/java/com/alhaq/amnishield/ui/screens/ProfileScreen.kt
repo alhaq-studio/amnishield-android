@@ -581,7 +581,30 @@ fun ProfileScreen(
         saveFeedbackActive = true
 
         coroutineScope.launch {
+            var usernameSyncError: String? = null
             if (!preferencesLoader.isStandaloneMode()) {
+                val cleanUsername = username.trim().lowercase()
+                if (cleanUsername.isNotEmpty()) {
+                    val usernameResult = withContext(Dispatchers.IO) {
+                        val rest = SupabaseRest()
+                        val activeSession = PolicySyncManager.resolveActiveSession(context.applicationContext, rest)
+                        if (activeSession != null) {
+                            rest.updateProfileUsername(activeSession, cleanUsername)
+                        } else {
+                            null
+                        }
+                    }
+                    when (usernameResult) {
+                        is SupabaseRest.UsernameUpdateResult.Success -> {
+                            username = usernameResult.username
+                            usernamePrefs.edit().putString("username", usernameResult.username).apply()
+                        }
+                        is SupabaseRest.UsernameUpdateResult.Error -> {
+                            usernameSyncError = usernameResult.message
+                        }
+                        null -> Unit
+                    }
+                }
                 launch(Dispatchers.IO) {
                     runCatching {
                         SupabaseRest().syncUserIdentityWithAppId(
@@ -596,10 +619,14 @@ fun ProfileScreen(
                     }
                 }
             }
-            delay(700L)
+            delay(500L)
             saveFeedbackActive = false
-            isEditingDetails = false
-            snackbarHostState.showSnackbar("Profile changes saved")
+            if (usernameSyncError != null) {
+                snackbarHostState.showSnackbar(usernameSyncError)
+            } else {
+                isEditingDetails = false
+                snackbarHostState.showSnackbar("Profile changes saved")
+            }
         }
     }
 
@@ -2665,13 +2692,19 @@ private fun SyncAndPassSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Sync & pass",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Sync & pass",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            com.alhaq.amnishield.ui.components.BetaBadge()
+        }
 
         Surface(
             shape = RoundedCornerShape(16.dp),

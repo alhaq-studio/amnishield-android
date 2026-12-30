@@ -18,6 +18,7 @@ import com.alhaq.amnishield.databinding.FragmentSetupTimedModeBinding
 import com.alhaq.amnishield.permissions.PermissionsManager
 import com.alhaq.amnishield.receivers.AdminReceiver
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
+import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Calendar
 
@@ -62,7 +63,27 @@ class SetupTimedModeFragment : Fragment() {
         binding.calendarView.setOnDateChangeListener { _, year, month, day ->
             pendingSelection = buildLockSelection(year, month, day)
         }
+        val loader = SavedPreferencesLoader(requireContext().applicationContext)
+        binding.txtSetupEmergencyCooldownValue.text = "${loader.getEmergencyAccessCooldownMinutes()} mins"
+        binding.cardSetupEmergencyCooldown.setOnClickListener {
+            showSetupCooldownDialog(loader)
+        }
         binding.turnOnTimed.setOnClickListener { onConfirmDateClick() }
+    }
+
+    private fun showSetupCooldownDialog(loader: SavedPreferencesLoader) {
+        val currentMins = loader.getEmergencyAccessCooldownMinutes()
+        AntiUninstallCooldownDialog.show(
+            context = requireContext(),
+            title = getString(R.string.emergency_access_cooldown_title),
+            subtitle = "Wait time before an early emergency override unlocks. Minimum: 2 minutes (5 minutes recommended).",
+            selectedMinutes = currentMins,
+            minAllowedMinutes = 2,
+            onSelectMinutes = { mins ->
+                loader.setEmergencyAccessCooldownMinutes(mins)
+                binding.txtSetupEmergencyCooldownValue.text = "$mins mins"
+            }
+        )
     }
 
     override fun onDestroyView() {
@@ -81,8 +102,24 @@ class SetupTimedModeFragment : Fragment() {
         )
     }
 
+    private fun isOverwriteBlocked(ctx: Context): Boolean {
+        if (arguments?.getBoolean(SetupPasswordModeFragment.ARG_VERIFIED_MODE_CHANGE, false) == true) return false
+        val antiPrefs = ctx.getSharedPreferences(PREFS_ANTI_UNINSTALL, Context.MODE_PRIVATE)
+        val isActive = antiPrefs.getBoolean(KEY_ENABLED, false)
+        return isActive && !SavedPreferencesLoader(ctx.applicationContext).isEmergencyWindowActive()
+    }
+
     private fun onConfirmDateClick() {
         val ctx = requireContext()
+        if (isOverwriteBlocked(ctx)) {
+            Toast.makeText(
+                ctx,
+                "Active Anti-Uninstall protection must be disabled before changing mode or end date.",
+                Toast.LENGTH_LONG
+            ).show()
+            parentFragmentManager.popBackStack()
+            return
+        }
         val chosen = pendingSelection
         if (chosen == null) {
             Toast.makeText(ctx, getString(R.string.please_select_a_date), Toast.LENGTH_SHORT).show()
@@ -145,6 +182,15 @@ class SetupTimedModeFragment : Fragment() {
 
     private fun persistTimedLock(selection: LockSelection) {
         val hostActivity = activity ?: return
+        if (isOverwriteBlocked(hostActivity)) {
+            Toast.makeText(
+                hostActivity,
+                "Active Anti-Uninstall protection must be disabled before changing mode or end date.",
+                Toast.LENGTH_LONG
+            ).show()
+            parentFragmentManager.popBackStack()
+            return
+        }
         hostActivity.getSharedPreferences(PREFS_ANTI_UNINSTALL, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ENABLED, true)

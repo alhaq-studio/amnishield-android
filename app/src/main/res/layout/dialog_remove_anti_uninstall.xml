@@ -5,15 +5,33 @@
     android:layout_height="wrap_content"
     android:padding="@dimen/padding_normal">
 
+    <TextView
+        android:id="@+id/badge_remove_anti_uninstall_beta"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_beta_badge"
+        android:contentDescription="Beta feature"
+        android:letterSpacing="0.06"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="2dp"
+        android:text="BETA · ANTI-UNINSTALL"
+        android:textColor="?attr/colorOnTertiaryContainer"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/textInputLayout4"
         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
         android:hint="@string/password"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        app:layout_constraintTop_toBottomOf="@id/badge_remove_anti_uninstall_beta">
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/password"

@@ -73,7 +73,7 @@
                         style="@style/TextAppearance.Material3.BodySmall"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="alhaq-initiative.org/donate"
+                        android:text="alhaq.uk/support"
                         android:textColor="?attr/colorPrimary" />
                 </LinearLayout>
 

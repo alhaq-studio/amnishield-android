@@ -362,6 +362,43 @@ class NotificationHelper(private val context: Context) {
     }
 
     /**
+     * Posts a local alert when a delayed Global PIN reset cooldown finishes so the user
+     * can return to Settings and set a new PIN.
+     */
+    fun showPinResetReadyNotification(): NotificationInboxStore.InboxItem {
+        val title = "Global PIN Reset Ready"
+        val body = "Your cooldown has finished. Open Settings to set a new Global Anti-Bypass PIN."
+
+        val inboxItem = NotificationInboxStore.add(
+            context = context,
+            title = title,
+            body = body,
+            category = "blocking",
+            customActionLabel = "Open Settings",
+            customActionTarget = "OPEN_SETTINGS"
+        )
+
+        val settingsPendingIntent = createMainDestinationPendingIntent(NOTIFICATION_ID_PIN_RESET_READY, "settings")
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_SECURITY_ALERTS)
+            .setSmallIcon(R.drawable.ic_shield)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(settingsPendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        if (hasNotificationPermission()) {
+            try {
+                notificationManager.notify(NOTIFICATION_ID_PIN_RESET_READY, notification)
+            } catch (_: SecurityException) {
+            }
+        }
+        return inboxItem
+    }
+
+    /**
      * Send focus / behavioral reminder and persist to NotificationInboxStore
      */
     fun showFocusReminder(title: String, message: String): NotificationInboxStore.InboxItem {
@@ -607,6 +644,7 @@ class NotificationHelper(private val context: Context) {
         private const val NOTIFICATION_ID_ACTIVE_PROTECTION = 1005
         private const val NOTIFICATION_ID_SHIELD_UNLOCK = 1006
         const val NOTIFICATION_ID_PROTECTION_PAUSED = 6001
+        const val NOTIFICATION_ID_PIN_RESET_READY = 6002
 
         @Volatile
         private var instance: NotificationHelper? = null

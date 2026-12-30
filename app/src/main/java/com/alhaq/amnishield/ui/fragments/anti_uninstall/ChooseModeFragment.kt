@@ -22,7 +22,7 @@ import com.alhaq.amnishield.R
 import com.alhaq.amnishield.databinding.DialogRemoveAntiUninstallBinding
 import com.alhaq.amnishield.databinding.FragmentChoseAntiUninstallModeBinding
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
-import com.alhaq.amnishield.ui.components.PinPromptDialog
+import com.alhaq.amnishield.ui.components.PinPromptContent
 import com.alhaq.amnishield.ui.theme.AmniShieldTheme
 import com.alhaq.amnishield.utils.PasswordHasher
 import com.alhaq.amnishield.utils.SavedPreferencesLoader
@@ -79,8 +79,26 @@ class ChooseModeFragment : Fragment() {
         }
 
         binding.btnNext.setOnClickListener {
+            val antiPrefs = requireContext().getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+            val isCurrentlyOn = antiPrefs.getBoolean("is_anti_uninstall_on", false)
+            if (isCurrentlyOn && !loader.isEmergencyWindowActive()) {
+                val activeMode = antiPrefs.getInt("mode", -1)
+                if (activeMode == Constants.ANTI_UNINSTALL_PASSWORD_MODE) {
+                    showPasswordDialogForModeChange()
+                } else {
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Timed Protection Active")
+                        .setMessage("Timed Mode is active. To switch modes or change protection early, start Emergency Access Mode first.")
+                        .setPositiveButton("Emergency Access") { _, _ ->
+                            initiateEmergencyAccessFlow()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+                return@setOnClickListener
+            }
             verifyPinIfNeeded {
-                proceedToModeSetup()
+                proceedToModeSetup(verifiedModeChange = isCurrentlyOn)
             }
         }
 
@@ -97,7 +115,19 @@ class ChooseModeFragment : Fragment() {
         }
 
         binding.btnTurnOffEmergency.setOnClickListener {
+            if (!loader.isEmergencyWindowActive()) {
+                reloadState()
+                return@setOnClickListener
+            }
             turnOffAntiUninstallDirectly("Anti-Uninstall turned OFF via Emergency Override")
+        }
+
+        binding.cardEmergencyCooldown.setOnClickListener {
+            handleEmergencyCooldownClick()
+        }
+
+        binding.rowPasswordResetCooldown.setOnClickListener {
+            handlePasswordResetCooldownClick()
         }
 
         reloadState()
@@ -128,6 +158,41 @@ class ChooseModeFragment : Fragment() {
         binding.switchMaster.isChecked = isAntiUninstallOn
         isUpdatingUiProgrammatically = false
 
+        // Keep mode selection visible; changes while active are gated behind
+        // the current Anti-Uninstall password or Timed Mode Emergency Access.
+        binding.cardModeSelection.visibility = View.VISIBLE
+        binding.btnNext.visibility = View.VISIBLE
+        binding.radioGroup.isEnabled = true
+        binding.passMode.isEnabled = true
+        binding.timedMode.isEnabled = true
+        binding.btnNext.isEnabled = true
+
+        val cooldownMins = loader.getEmergencyAccessCooldownMinutes()
+        val isEmergencyCountdownActive = loader.isEmergencyOverrideCooldownActive()
+        val pwResetCooldownMins = loader.getAntiUninstallPasswordResetCooldownMinutes()
+        val isPwResetCountdownActive = loader.isAntiUninstallPasswordResetCooldownActive()
+        binding.txtEmergencyCooldownValue.text = "$cooldownMins mins"
+        binding.txtEmergencyCooldownSubtitle.text = when {
+            isEmergencyCountdownActive -> "Countdown active — lowering locked until override finishes"
+            isAntiUninstallOn && mode == Constants.ANTI_UNINSTALL_TIMED_MODE && !loader.isEmergencyWindowActive() ->
+                "Lowering locked while Timed Mode is active"
+            else -> "Delay before Timed Mode emergency override unlocks"
+        }
+        binding.txtPasswordResetCooldownValue.text = "$pwResetCooldownMins mins"
+        binding.txtPasswordResetCooldownSubtitle.text = when {
+            isPwResetCountdownActive -> "Countdown active — lowering locked until reset finishes"
+            else -> "Wait time before Anti-Uninstall password reset unlocks"
+        }
+        // Keep Emergency Access Cooldown dedicated to Timed Mode (or inactive setup);
+        // Password Mode shows its own Password Reset Cooldown inside the active card.
+        binding.cardEmergencyCooldown.visibility = if (
+            isAntiUninstallOn && mode == Constants.ANTI_UNINSTALL_PASSWORD_MODE && !loader.isEmergencyWindowActive()
+        ) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
+
         if (isAntiUninstallOn) {
             val modeName = if (mode == Constants.ANTI_UNINSTALL_PASSWORD_MODE) "Password Mode" else "Timed Mode"
             binding.txtMasterStatus.text = getString(R.string.anti_uninstall_active_status, modeName)
@@ -148,12 +213,14 @@ class ChooseModeFragment : Fragment() {
                 }
                 binding.btnEmergencyAccess.visibility = View.VISIBLE
                 binding.btnResetPassword.visibility = View.GONE
+                binding.rowPasswordResetCooldown.visibility = View.GONE
                 binding.timedMode.isChecked = true
             } else {
                 binding.txtActiveModeTitle.text = "Password Protection Active"
                 binding.txtActiveModeDetails.text = "Uninstall attempts are strictly password-protected."
                 binding.btnEmergencyAccess.visibility = View.GONE
                 binding.btnResetPassword.visibility = View.VISIBLE
+                binding.rowPasswordResetCooldown.visibility = View.VISIBLE
                 binding.passMode.isChecked = true
             }
         } else {
@@ -161,10 +228,20 @@ class ChooseModeFragment : Fragment() {
             binding.cardActiveStatus.visibility = View.GONE
         }
 
-        // Check Emergency Override Countdown & Window
-        if (loader.isEmergencyOverrideCooldownActive()) {
+        // Check Emergency / Password Reset Override Countdown & Window
+        if (loader.isAntiUninstallPasswordResetCooldownActive()) {
+            showLiveEmergencyCountdown(
+                loader.getAntiUninstallPasswordResetRemainingMillis(),
+                isPasswordReset = true
+            )
+        } else if (loader.isAntiUninstallPasswordResetReady()) {
+            loader.clearAntiUninstallPasswordResetRequest()
+            loader.activateEmergencyWindow()
+            showEmergencyWindowUi()
+        } else if (loader.isEmergencyOverrideCooldownActive()) {
             showLiveEmergencyCountdown(loader.getEmergencyOverrideRemainingMillis())
         } else if (loader.isEmergencyOverrideReady()) {
+            loader.clearEmergencyOverrideRequest()
             loader.activateEmergencyWindow()
             showEmergencyWindowUi()
         } else if (loader.isEmergencyWindowActive()) {
@@ -269,13 +346,13 @@ class ChooseModeFragment : Fragment() {
     }
 
     private fun initiatePasswordResetFlow() {
-        val cooldownMins = loader.getEmergencyAccessCooldownMinutes()
+        val cooldownMins = loader.getAntiUninstallPasswordResetCooldownMinutes()
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Reset Password")
+            .setTitle("Reset Anti-Uninstall Password")
             .setMessage("Initiating Password Reset will start a mandatory $cooldownMins-minute cooldown.\n\nAll protections stay active until the timer finishes.")
             .setPositiveButton("Start $cooldownMins-Min Cooldown") { _, _ ->
-                loader.requestEmergencyOverride()
-                val remaining = loader.getEmergencyOverrideRemainingMillis()
+                loader.requestAntiUninstallPasswordReset()
+                val remaining = loader.getAntiUninstallPasswordResetRemainingMillis()
                 showLiveEmergencyCountdown(remaining, isPasswordReset = true)
             }
             .setNegativeButton("Cancel", null)
@@ -289,7 +366,11 @@ class ChooseModeFragment : Fragment() {
         binding.cardEmergencyWindow.visibility = View.GONE
         binding.txtCountdownTitle.text = if (isPasswordReset) "Password Reset in Progress" else "Emergency Override Active"
 
-        val totalDuration = loader.getEmergencyAccessCooldownMinutes() * 60 * 1000L
+        val totalDuration = (if (isPasswordReset) {
+            loader.getAntiUninstallPasswordResetCooldownMinutes()
+        } else {
+            loader.getEmergencyAccessCooldownMinutes()
+        }) * 60 * 1000L
 
         countdownTimer = object : CountDownTimer(remainingMillis, 1000L) {
             override fun onTick(millisUntilFinished: Long) {
@@ -307,6 +388,11 @@ class ChooseModeFragment : Fragment() {
             }
 
             override fun onFinish() {
+                if (isPasswordReset) {
+                    loader.clearAntiUninstallPasswordResetRequest()
+                } else {
+                    loader.clearEmergencyOverrideRequest()
+                }
                 loader.activateEmergencyWindow()
                 reloadState()
                 Toast.makeText(requireContext(), "Emergency Override Complete. 10-minute temporary window active.", Toast.LENGTH_LONG).show()
@@ -324,6 +410,7 @@ class ChooseModeFragment : Fragment() {
         countdownTimer?.cancel()
         countdownTimer = null
         loader.clearEmergencyOverrideRequest()
+        loader.clearAntiUninstallPasswordResetRequest()
         reloadState()
         Toast.makeText(requireContext(), "Cooldown cancelled. Protection remains active.", Toast.LENGTH_SHORT).show()
     }
@@ -346,17 +433,177 @@ class ChooseModeFragment : Fragment() {
         reloadState()
     }
 
-    private fun proceedToModeSetup() {
+    private fun handlePasswordResetCooldownClick() {
+        val antiPrefs = requireContext().getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+        val isActive = antiPrefs.getBoolean("is_anti_uninstall_on", false)
+        val inEmergencyWindow = loader.isEmergencyWindowActive()
+
+        if (isActive && !inEmergencyWindow) {
+            val dialogBinding = DialogRemoveAntiUninstallBinding.inflate(layoutInflater)
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Verify Anti-Uninstall Password")
+                .setMessage("Enter your Anti-Uninstall password to adjust the Password Reset Cooldown.")
+                .setView(dialogBinding.root)
+                .setPositiveButton("Continue") { _, _ ->
+                    val entered = dialogBinding.password.text?.toString().orEmpty()
+                    val stored = antiPrefs.getString("password", null)
+                    if (PasswordHasher.verify(entered, stored)) {
+                        showPasswordResetCooldownDialog()
+                    } else {
+                        Toast.makeText(requireContext(), getString(R.string.incorrect_password), Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            showPasswordResetCooldownDialog()
+        }
+    }
+
+    private fun showPasswordResetCooldownDialog() {
+        val currentMins = loader.getAntiUninstallPasswordResetCooldownMinutes()
+        val isCountdownActive = loader.isAntiUninstallPasswordResetCooldownActive()
+        AntiUninstallCooldownDialog.show(
+            context = requireContext(),
+            title = "Password Reset Cooldown",
+            subtitle = "Wait time before Anti-Uninstall password reset unlocks. Minimum: 2 minutes (5 minutes recommended).",
+            selectedMinutes = currentMins,
+            minAllowedMinutes = if (isCountdownActive) currentMins else 2,
+            lockReason = if (isCountdownActive) {
+                "A password reset countdown is active. You cannot lower this cooldown until it finishes or is cancelled."
+            } else null,
+            onSelectMinutes = { mins ->
+                if (loader.isAntiUninstallPasswordResetCooldownActive() && mins < currentMins) {
+                    Toast.makeText(
+                        requireContext(),
+                        "Cannot lower cooldown while a password reset countdown is active.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@show
+                }
+                loader.setAntiUninstallPasswordResetCooldownMinutes(mins)
+                reloadState()
+            }
+        )
+    }
+
+    private fun handleEmergencyCooldownClick() {
+        val antiPrefs = requireContext().getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+        val isActive = antiPrefs.getBoolean("is_anti_uninstall_on", false)
+        val mode = antiPrefs.getInt("mode", -1)
+        val inEmergencyWindow = loader.isEmergencyWindowActive()
+
+        if (isActive && !inEmergencyWindow && mode == Constants.ANTI_UNINSTALL_PASSWORD_MODE) {
+            showPasswordDialogForCooldown()
+        } else {
+            showEmergencyCooldownDialog(
+                preventLowering = loader.isEmergencyOverrideCooldownActive() ||
+                    (isActive && !inEmergencyWindow && mode == Constants.ANTI_UNINSTALL_TIMED_MODE)
+            )
+        }
+    }
+
+    private fun showPasswordDialogForCooldown() {
+        val dialogBinding = DialogRemoveAntiUninstallBinding.inflate(layoutInflater)
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Verify Anti-Uninstall Password")
+            .setMessage("Enter your Anti-Uninstall password to adjust the Emergency Access Cooldown.")
+            .setView(dialogBinding.root)
+            .setPositiveButton("Continue") { _, _ ->
+                val entered = dialogBinding.password.text?.toString().orEmpty()
+                val antiPrefs = requireContext().getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+                val stored = antiPrefs.getString("password", null)
+                if (PasswordHasher.verify(entered, stored)) {
+                    showEmergencyCooldownDialog(
+                        preventLowering = loader.isEmergencyOverrideCooldownActive()
+                    )
+                } else {
+                    Toast.makeText(requireContext(), getString(R.string.incorrect_password), Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showEmergencyCooldownDialog(preventLowering: Boolean) {
+        val currentMins = loader.getEmergencyAccessCooldownMinutes()
+        val isCountdownActive = loader.isEmergencyOverrideCooldownActive()
+        val lockReason = when {
+            isCountdownActive ->
+                "An emergency access countdown is active. You cannot lower this cooldown until it finishes or is cancelled."
+            preventLowering ->
+                "Timed Mode is active. You can increase this cooldown now, but lowering is locked until Timed Mode ends or an Emergency Window opens."
+            else -> null
+        }
+
+        AntiUninstallCooldownDialog.show(
+            context = requireContext(),
+            title = getString(R.string.emergency_access_cooldown_title),
+            subtitle = "Delay before Timed Mode override unlocks. Minimum: 2 minutes (5 minutes recommended).",
+            selectedMinutes = currentMins,
+            minAllowedMinutes = if (preventLowering) currentMins else 2,
+            lockReason = lockReason,
+            onSelectMinutes = { mins ->
+                if (preventLowering && mins < currentMins) {
+                    Toast.makeText(
+                        requireContext(),
+                        "Cannot lower cooldown right now.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@show
+                }
+                loader.setEmergencyAccessCooldownMinutes(mins)
+                reloadState()
+            }
+        )
+    }
+
+    private fun showPasswordDialogForModeChange() {
+        val dialogBinding = DialogRemoveAntiUninstallBinding.inflate(layoutInflater)
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Verify Anti-Uninstall Password")
+            .setMessage("Enter your current Anti-Uninstall password to change mode or update your password.")
+            .setView(dialogBinding.root)
+            .setPositiveButton("Continue") { _, _ ->
+                val entered = dialogBinding.password.text?.toString().orEmpty()
+                val antiPrefs = requireContext().getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+                val stored = antiPrefs.getString("password", null)
+                if (PasswordHasher.verify(entered, stored)) {
+                    proceedToModeSetup(verifiedModeChange = true)
+                } else {
+                    Toast.makeText(requireContext(), getString(R.string.incorrect_password), Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun proceedToModeSetup(verifiedModeChange: Boolean = false) {
+        val antiPrefs = requireContext().getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+        if (!verifiedModeChange &&
+            antiPrefs.getBoolean("is_anti_uninstall_on", false) &&
+            !loader.isEmergencyWindowActive()
+        ) {
+            Toast.makeText(
+                requireContext(),
+                "Verify your current Anti-Uninstall protection before changing modes.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val args = Bundle().apply {
+            putBoolean(SetupPasswordModeFragment.ARG_VERIFIED_MODE_CHANGE, verifiedModeChange)
+        }
         when (binding.radioGroup.checkedRadioButtonId) {
             binding.passMode.id -> {
-                val fragment = SetupPasswordModeFragment()
+                val fragment = SetupPasswordModeFragment().apply { arguments = args }
                 requireActivity().supportFragmentManager.beginTransaction()
                     .replace(R.id.fragment_holder, fragment)
                     .addToBackStack(null)
                     .commit()
             }
             binding.timedMode.id -> {
-                val fragment = SetupTimedModeFragment()
+                val fragment = SetupTimedModeFragment().apply { arguments = args }
                 requireActivity().supportFragmentManager.beginTransaction()
                     .replace(R.id.fragment_holder, fragment)
                     .addToBackStack(null)
@@ -366,7 +613,7 @@ class ChooseModeFragment : Fragment() {
     }
 
     private fun verifyPinIfNeeded(onSuccess: () -> Unit) {
-        val pinEnabled = loader.isPinSecurityEnabled()
+        val pinEnabled = loader.isPinSecurityEnabled() && loader.isBypassPinLockEnabled()
         val pinCode = loader.getPinCode()
 
         val needsPin = pinEnabled && pinCode.isNotEmpty() && !AmniShield.isBypassSessionActive()
@@ -391,7 +638,7 @@ class ChooseModeFragment : Fragment() {
                         correctPin = pinCode,
                         title = getString(R.string.pin_verification_required_title),
                         subtitle = getString(R.string.pin_verification_required_desc),
-                        allowForgotPin = true,
+                        allowForgotPin = false,
                         onDismiss = { dialog.dismiss() },
                         onPinSuccess = {
                             AmniShield.unlockBypassSession()

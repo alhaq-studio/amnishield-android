@@ -7,9 +7,9 @@ Last updated: December 2026
 ## Strategic Architectural Decisions (October 2026)
 
 - **Unified AmniShield Architecture & Direct Stripe Gateway:**
-  - **Decision:** Deprecated third-party merchant billing layers in favor of **Stripe Direct** (Checkout + Subscriptions) for non-Google builds (`fdroid`, Windows Desktop, Web Portal) paired with offline ECDSA NIST P-256 license verification. Google Play builds utilize Google Play `BillingClient`.
-  - **Single Unified Console:** Eliminated legacy dual-mode concepts ("Guardian Console vs Personal Console"). All policy enforcement and cross-device synchronization are driven through the unified AmniShield Console architecture.
-  - **Privacy-First Local Diagnostic Logging:** Built a 100% on-device, zero-telemetry diagnostic engine (`CrashLogger`) with automated PII sanitization and in-app Material 3 Log Viewer with native Android Sharesheet export.
+  - **Decision:** Deprecated third-party merchant billing layers in favour of **Stripe Direct** (Checkout + Subscriptions) for non-Google builds (`fdroid`, Windows Desktop, Web Portal) paired with offline ECDSA NIST P-256 license verification. Google Play builds utilise Google Play `BillingClient`.
+  - **Single Unified Console:** Eliminated legacy dual-mode concepts ("Guardian Console vs Personal Console"). All policy enforcement and cross-device synchronisation are driven through the unified AmniShield Console architecture.
+  - **Privacy-First Local Diagnostic Logging:** Built a 100% on-device, zero-telemetry diagnostic engine (`CrashLogger`) with automated PII sanitisation and in-app Material 3 Log Viewer with native Android Sharesheet export.
 
 ---
 
@@ -23,11 +23,11 @@ Last updated: December 2026
 - [x] **Synchronous Floating Pill Overlay:** Main-thread `runOnMain` view inflation and real-time counter binding with hour-formatted duration (`hh:mm:ss`).
 - [x] **Browser Website Engagement Tracker (`BrowserSessionTracker`):** 2-second background active window domain engagement tracking with screen power-saving lifecycle handling.
 - [x] **Pre-Registration Founder Pass & Entitlements:** Google Play Billing pre-registration entitlement check, 90-day security suite grant, and Founding Supporters Wall.
-- [x] **Hardware Monotonic Clock Verification:** Defense against local system time manipulation for license and pass verification.
+- [x] **Hardware Monotonic Clock Verification:** Defence against local system time manipulation for licence and pass verification.
 - [x] **Interceptor-Based `AccessibilityService` Modularization:** Decoupled chain of responsibility pipeline (AntiUninstall, AppBlocker, FocusMode, WebsiteBlocker, KeywordBlocker, ReelsBlocker) with strict node lifecycle and short-circuiting invariants.
 - [x] **On-Device ECDSA NIST P-256 Cryptographic License Validation:** Fully offline cryptographic license verification for F-Droid and sideloaded builds.
 - [x] **Diagnostics & In-App Crash Log Viewer:** Material 3 diagnostic log console with PII redaction, search, category filtering, copy-to-clipboard, and native Android Sharesheet (`FileProvider`) export.
-- [x] **Hardened Anti-Uninstall & Tamper Defense:** Multi-vector interception covering Google Play Store uninstallation, OEM Security Centers, Device Administrator deactivation, and settings tampering with bulletproof Home exit routing.
+- [x] **Hardened Anti-Uninstall & Tamper Defence:** Multi-vector interception covering Google Play Store uninstallation, OEM Security Centres, Device Administrator deactivation, and settings tampering with hardened Home exit routing.
 - [x] **Home Screen Widgets Suite:** Glanceable Material 3 widgets for Daily Screen Time, Reels Scroll Counter, Quick Focus Sessions, and Mindful Breathing.
 
 ---
@@ -35,12 +35,12 @@ Last updated: December 2026
 ### Active / Upcoming Milestones (v0.5.x / v1.0)
 
 - [ ] **Multi-Platform Cloud Policy Sync [Under Development - Premium Feature]:**
-  - Planned end-to-end encrypted rule and policy synchronization across Android, Windows, and Web Console for AmniShield Premium.
+  - Planned end-to-end encrypted rule and policy synchronisation across Android, Windows, and Web Console for AmniShield Premium.
   - **Phase 1: Backend Infrastructure & Cryptographic Pairing Handshake (Milestone V1.1)**
     - Production PostgreSQL database schema provisioning for `devices`, `sync_records`, and audit ledger in Supabase.
     - Hardened Row Level Security (RLS) enforcement ensuring all policy access is strictly isolated by authenticated user ID (`auth.uid() = owner_id`).
     - Ephemeral 6-digit PIN and ZXing camera QR pairing protocol with zero-knowledge AES-256-GCM client-side key derivation.
-  - **Phase 2: Bidirectional Delta Synchronization & WorkManager Engine (Milestone V1.2)**
+  - **Phase 2: Bidirectional Delta Synchronisation & WorkManager Engine (Milestone V1.2)**
     - Monotonic hardware clock and vector timestamp conflict resolution (additive union for domain/keyword blocklists; last-write-wins for scheduled focus intervals).
     - Android WorkManager periodic background sync with exponential backoff and network unmetered constraints.
     - Offline-first cache: local Room DB / EncryptedSharedPreferences with rollback protection and audit journal.
@@ -50,7 +50,7 @@ Last updated: December 2026
     - Remote device heartbeat, status monitoring, rule propagation, and instantaneous remote unpair.
   - **Phase 4: Cross-Platform Desktop & Extensions (Milestone V1.5 - V2.0)**
     - Windows elevated background service managing UAC-free network `hosts` resolution and desktop process monitoring.
-    - Browser extension policy synchronization across Chromium and Firefox engines.
+    - Browser extension policy synchronisation across Chromium and Firefox engines.
 - [ ] **Ephemeral 6-Digit PIN & In-App ZXing Camera QR Pairing [Under Development - Premium Feature]:**
   - Secure, frictionless cross-device pairing between mobile devices and the Web Console.
 - [ ] **Unified AmniShield Console [Under Development - Premium Feature]:**
@@ -74,7 +74,7 @@ Last updated: December 2026
 
 #### Milestone 0.3.4: Dual-Host Cleanup & Navigation Decoupling
 - [x] **Type-Safe Intent Routing:** Implement a sealed route contract (`FragmentDestination.kt`) between `MainActivity.kt` and `FragmentActivity.kt`, replacing loosely-typed string extras (`feature_type`, `fragment`), plus defense-in-depth hardening in `ApiPermissionActivity.kt`, `BootAndAlarmReceiver.kt`, and `AndroidManifest.xml`.
-- [x] **SharedPreferences Synchronization Lock:** Implement static companion mutex synchronization locks (`rulesLock`, `statsLock`) in `SavedPreferencesLoader.kt` to prevent concurrent multi-threaded read/write file races across instances.
+- [x] **SharedPreferences Synchronisation Lock:** Implement static companion mutex synchronisation locks (`rulesLock`, `statsLock`) in `SavedPreferencesLoader.kt` to prevent concurrent multi-threaded read/write file races across instances.
 - [x] **Automated Multi-Flavor Matrix Testing:** CI GitHub Actions (`main-pipeline.yml`) executes parallel matrix builds and unit tests across `playstore` and `fdroid` (`universal` flavor retired in v0.5).
 
 #### Milestone 0.3.5: Pure Compose & Storage Architecture Epic (Prep for V1.0)
@@ -110,6 +110,12 @@ See canonical specification ([docs/ADMIN_CONSOLE_PLAN.md](docs/ADMIN_CONSOLE_PLA
 - [ ] **Passphrase-Less QR / 6-Digit PIN DEK Handoff (Zero-Knowledge Preserved):** Extend `create_pairing_session` / `claim_pairing_token` with an authenticated ephemeral ECDH key exchange (X25519/P-256 + HKDF-SHA256 + AES-256-GCM) so a newly paired secondary/child device receives the wrapped 32-byte DEK directly from an already-unlocked device without typing the Sync Vault Passphrase. QR flows embed the initiator's public-key fingerprint; 6-digit PIN flows require Short Authentication String (SAS) confirmation on both devices to prevent relay MITM. Retains the Sync Vault Passphrase as the all-devices-lost fallback (recovery-code schema not yet designed). *Audit note (Dec 2026): Pairing RPCs bind device identity and enforce a 5-device cap today, but do not transfer the DEK — and `create_pairing_session` currently hardcodes `is_managed = (v_platform <> 'extension')`, which must be changed to default `false` in Pass 2.*
 - [ ] **Hybrid Username + Optional Email Recovery Model:** Keep real email as the primary Supabase Auth credential for online password reset and verification, add a unique `username` profile handle with rate-limited `username -> email` lookup RPC for sign-in, label email as optional (recommended for password recovery), and generate a one-time local recovery key for users who skip email.
 - [ ] **Passkey / WebAuthn Authentication (Optional Cloud Mode):** Add optional device-bound passkey sign-in for Cloud Connected accounts to replace passwords with biometric/hardware verification.
+- [ ] **In-App Guided Feedback Composer Sheet:** Build a dedicated Compose feedback wizard (category, feature stage, reproduction steps, optional screenshot redaction) that feeds local `ErrorReportManager` exports and pre-filled GitHub issue URLs.
+- [ ] **Legacy Anti-Uninstall & Anti-Bypass XML -> Compose Migration:** Migrate remaining XML screens and dialogs (`fragment_chose_anti_uninstall_mode.xml`, `dialog_remove_anti_uninstall.xml`, and related legacy fragments) into pure Jetpack Compose aligned with Amni Emerald tokens.
+- [ ] **Per-Feature Preview (Pre-Beta) Registry & Graduation Dashboard:** Add individual local switches inside `Settings -> Advanced` as specific Pre-Beta experiments are introduced, keeping `PremiumManager.isPremium()` gating and strictly local-only behaviour.
+- [ ] **Cross-Platform Beta / Preview Parity:** Align `BETA` / `PREVIEW` badges, local preview switches, and feedback templates across `AmniShield-Desktop`, `AmniShield-Extension`, and `AmniShield-site`.
+- [ ] **Ecosystem-Wide Beta/Preview Rollout & Claims Audit (Canonical Plan: `amni-ecosystem/ROADMAP.md` Section 6):** Roll out `STABLE` / `BETA` / local `PREVIEW` claims and audit/fix all **FOSS & licensing**, **legal & privacy**, **feature maturity & docs**, and **marketing / web / ASO** claims across the full ecosystem — `AmniShield` suite (`Android`, `Desktop`, `Extension`, `AmniShield-site`), Al-Haq sites (`/home/habib/PROJECTS/ALHAQ`: `Initiative-site`, `Studio-site`, `Al-Haq Hub`, plus `habibmukhlis.github.io` check), `amni-ecosystem` plugin, and sibling Amni apps (`AmniGaze-Android`, `AmniHaze-Extention`, `AmniQuest`, `AmniGuard-FireWall`, `amni-browser`). **Execution rule:** strictly use **`swarm`**, **teamwork**, or **dedicated parallel subagents** with **`egm`**, **`modern-web-guidance-plugin`**, **`legal-data-hunter`**, and **`marketing-growth`** in a **read-only audit wave first**, then stop at a **mandatory user-approval gate** before applying any fixes.
+- [ ] **Automated Beta -> Stable Graduation Checklist:** Enforce soak checks, zero blocker regressions, and feedback triage criteria in release docs/CI before promoting features out of `BETA`.
 
 
 ---

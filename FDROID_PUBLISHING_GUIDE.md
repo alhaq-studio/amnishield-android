@@ -11,18 +11,17 @@ This guide outlines the verified prerequisites, current F-Droid readiness blocke
 Before submitting a Merge Request to `fdroiddata`, confirm each item below:
 
 1. **License File (`LICENSE`):**
-   - Verified present at repository root (`GNU General Public License v3.0`).
-   - *Note:* Confirm whether you want `License: GPL-3.0-or-later` (matching shared upstream GPLv3 code headers) or `GPL-3.0-only` in `fdroiddata`.
+   - Verified present at repository root (`GNU General Public License v3.0`, SPDX `GPL-3.0-or-later` matching upstream GPLv3 code headers).
 2. **Release Tag:**
-   - F-Droid build servers compile directly from Git tags. Latest existing tags are `v0.4.0` and `v0.4.1`; before submitting `v0.5` (`versionCode 148`), create and push the release tag:
+   - F-Droid build servers compile directly from Git tags. `v0.5` (`versionCode 148`) is submitted in F-Droid MR `!47707` (do not move or delete `v0.5`); upcoming release `v0.5.1` (`versionCode 149`) will follow via tag:
 
    ```bash
-   git tag -a v0.5 -m "Release v0.5"
-   git push origin v0.5
+   git tag -a v0.5.1 -m "Release v0.5.1"
+   git push origin v0.5.1
    ```
 
-3. **Fastlane Metadata (`fastlane/metadata/android/en-US/`):**
-   - Verified present: `title.txt`, `short_description.txt`, `full_description.txt`, `images/icon.png` (512x512 PNG), `images/phoneScreenshots/1.png`-`6.png`, and `changelogs/144.txt`-`148.txt`.
+3. **Fastlane Metadata (`fastlane/metadata/android/en-GB/`):**
+   - Verified present: `title.txt`, `short_description.txt`, `full_description.txt`, `images/icon.png` (512x512 PNG), `images/phoneScreenshots/1.png`-`6.png`, and `changelogs/144.txt`-`149.txt`.
 4. **Build-Hygiene Status (Completed in v0.5):**
    - Removed `org.gradle.toolchains.foojay-resolver-convention` from `settings.gradle.kts` and `api.foojay.io` download URLs from `gradle/gradle-daemon-jvm.properties` (`toolchainVersion=21`).
    - Added `dependenciesInfo { includeInApk = false; includeInBundle = false }` to `app/build.gradle.kts` for clean APK verification.
@@ -54,24 +53,13 @@ RepoType: git
 Repo: https://github.com/alhaq-studio/amnishield-android.git
 
 Builds:
-  - versionName: '0.4.0 (2026.11.25)'
-    versionCode: 146
-    commit: v0.4.0
-    subdir: app
-    gradle:
-      - fdroid
-
-  - versionName: '0.4.1 (2026.12.06)'
-    versionCode: 147
-    commit: v0.4.1
-    subdir: app
-    gradle:
-      - fdroid
-
   - versionName: '0.5'
     versionCode: 148
     commit: v0.5
     subdir: app
+    rm:
+      - app/playstore-dependencies.gradle.kts
+      - app/src/playstore
     gradle:
       - fdroid
 
@@ -81,7 +69,7 @@ CurrentVersion: '0.5'
 CurrentVersionCode: 148
 ```
 
-> Using `gradle: [fdroid]` tells `fdroidserver` to invoke `:app:assembleFdroidRelease` directly, which also triggers `isFdroidBuild = true` in `app/build.gradle.kts` so Google Services and `playstore-dependencies.gradle.kts` are excluded automatically. (Only include `v0.5` after creating and pushing the `v0.5` tag, and verify `v0.4.0` / `v0.4.1` build cleanly without Foojay.)
+> Using `gradle: [fdroid]` tells `fdroidserver` to invoke `:app:assembleFdroidRelease` directly, which also triggers `isFdroidBuild = true` in `app/build.gradle.kts` so Google Services and `playstore-dependencies.gradle.kts` are excluded automatically. Once `v0.5.1` (`versionCode 149`) is tagged, `AutoUpdateMode` / `UpdateCheckMode: Tags` will pick it up automatically.
 
 ---
 

@@ -10,8 +10,10 @@ import java.util.Base64
 object LicenseValidator {
     // NIST P-256 (secp256r1) Public Key keyring in X.509 format (Base64)
     private val KEYRING = mapOf(
+        // SUNSET NOTICE: Legacy v1 test-key is retained temporarily only for pre-2026-12-21
+        // stripe_checkout licenses and must be removed once those existing passes expire.
         1 to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EFR1qxpfZTMeR52M1+04+tPb6ItmVmhPbRCIJYje3jtglTdBbcct+/xvc1D1NZtXuvSb4Egtdqm/EJ6H67fEA==",
-        // Rotated 2026-12-21 after legacy v1 test-key compromise; keep v1 temporarily for active stripe_checkout licenses
+        // Active ECDSA P-256 public key (rotated 2026-12-21; synced with amnishield-cloud-sync commit 3267037)
         2 to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElz7nLTwvvZi8YWIQU76MtNSxNCmZkHs4zJIAj6DVHpDWfsOKMzI5HCjqaf/2UCRkSgr1GY6zmXfA/Hu2PIuHkA=="
     )
 

@@ -166,10 +166,26 @@ For Self Build:
 
 Contributions, bug reports, and feedback are warmly welcomed! See [CONTRIBUTING.md](CONTRIBUTING.md) for build flavors, verification commands, and repository invariants.
 
-- **Report a Bug**: If you notice unexpected behavior, crashes, or unblocked surfaces, please open a [Bug Report](https://github.com/alhaq-studio/amnishield-android/issues/new?template=bug_report.md).
+- **Report a Bug**: If you notice unexpected behaviour, crashes, or unblocked surfaces, please open a [Bug Report](https://github.com/alhaq-studio/amnishield-android/issues/new?template=bug_report.md).
 - **Request a Feature**: Have an idea for a new filter, accessibility improvement, or custom rule? Submit a [Feature Request](https://github.com/alhaq-studio/amnishield-android/issues/new?template=feature_request.md).
 - **Google Play Feedback**: You can also leave feedback or reviews directly on [Google Play](https://play.google.com/store/apps/details?id=com.alhaq.deenshield).
 - **Email Support**: Reach our engineering team directly at `support@alhaq.uk`.
+
+---
+
+## Release Stages & Beta / Preview Features
+
+AmniShield separates features into three clear maturity stages so users always know what is production-stable:
+
+- **Stable**: Core app, website, keyword, and Shorts/Reels blockers, focus timer, usage tracking, and offline licensing.
+- **Beta (`BETA`)**: Available in-app and clearly labeled as still stabilizing:
+  - **Advanced** (`Settings -> Advanced`): Smart Focus Insights / Focus Advisor cards (`Insights` & `Focus`), Diagnostics & Logs, and Sanitized Crash Log Export.
+  - **Cloud Connected & Sync / Pass**: Optional E2EE multi-device rule sync and `Sync & Pass` controls.
+  - **Anti-Uninstall Protection**: Device-admin uninstall defense (Compose and legacy XML screens/dialogs).
+  - **Global Anti-Bypass**: Multi-layer PIN, cooldowns, and bypass-protection challenge dialogs.
+- **Preview (`PREVIEW` — Pre-Beta)**: Unstable in-app experiments bundled locally behind the **Preview features** switch in `Settings -> Advanced` (unlocked for Paid Pro, Verified Founders, and Community/Compassionate Access supporters via `PremiumManager.isPremium()`). This is strictly a **local feature enabler** — not online registration, telemetry opt-in, or an automatic update channel.
+
+Report Beta or Preview feedback via the [Beta / Preview Feedback template](.github/ISSUE_TEMPLATE/beta_feedback.md) or **Settings -> Advanced -> Report Beta / Preview Issue**.
 
 ---
 

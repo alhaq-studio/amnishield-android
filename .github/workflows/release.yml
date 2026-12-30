@@ -25,8 +25,20 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
+      - name: Validate Release Tag Ref
+        run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "[ERROR] Invalid release tag '$TAG'. Tag must match vX.Y or vX.Y.Z (optional pre-release suffix)."
+            exit 1
+          fi
+          echo "[OK] Validated release tag format: $TAG"
+
+      - name: Checkout Release Tag
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: refs/tags/${{ inputs.tag_name || github.ref_name }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -61,8 +73,20 @@ jobs:
     needs: test   # Hard gate: this job is cancelled if tests fail
 
     steps:
-      - name: Checkout Code
+      - name: Validate Release Tag Ref
+        run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "[ERROR] Invalid release tag '$TAG'. Tag must match vX.Y or vX.Y.Z (optional pre-release suffix)."
+            exit 1
+          fi
+          echo "[OK] Validated release tag format: $TAG"
+
+      - name: Checkout Release Tag
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: refs/tags/${{ inputs.tag_name || github.ref_name }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -81,18 +105,18 @@ jobs:
           KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
         run: |
-          if [ -n "${KEYSTORE_BASE64:-}" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
-            cat > keystore.properties <<EOF
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_STORE_PASSWORD:-}" ] || [ -z "${KEYSTORE_KEY_ALIAS:-}" ] || [ -z "${KEYSTORE_KEY_PASSWORD:-}" ]; then
+            echo "[ERROR] Release signing secrets (KEYSTORE_BASE64, KEYSTORE_STORE_PASSWORD, KEYSTORE_KEY_ALIAS, KEYSTORE_KEY_PASSWORD) must all be configured. Refusing to publish an unsigned APK."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          cat > keystore.properties <<EOF
           storeFile=$RUNNER_TEMP/release.jks
           storePassword=$KEYSTORE_STORE_PASSWORD
           keyAlias=$KEYSTORE_KEY_ALIAS
           keyPassword=$KEYSTORE_KEY_PASSWORD
           EOF
-            echo "[OK] Release signing keystore configured."
-          else
-            echo "[INFO] KEYSTORE_BASE64 secret not set; building unsigned release APK."
-          fi
+          echo "[OK] Release signing keystore configured."
 
       # ── Build F-Droid FOSS release APK ─────────────────────────────────────
       - name: Build F-Droid Release APK
@@ -104,10 +128,9 @@ jobs:
           TAG="${{ inputs.tag_name || github.ref_name }}"
           if [ -f "app/build/outputs/apk/fdroid/release/app-fdroid-release.apk" ]; then
             cp app/build/outputs/apk/fdroid/release/app-fdroid-release.apk AmniShield-${TAG}-foss.apk
-          elif [ -f "app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk" ]; then
-            cp app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk AmniShield-${TAG}-foss.apk
           else
-            echo "[ERROR] F-Droid release APK not found!" && exit 1
+            echo "[ERROR] Signed F-Droid release APK (app-fdroid-release.apk) not found!"
+            exit 1
           fi
 
       # ── Publish to GitHub Releases ──────────────────────────────────────────

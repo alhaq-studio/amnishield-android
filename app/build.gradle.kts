@@ -46,8 +46,8 @@ android {
         applicationId = "com.alhaq.deenshield"
         minSdk = 26
         targetSdk = 36
-        versionCode = 148
-        versionName = "0.5"
+        versionCode = 149
+        versionName = "0.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Fix for 16 KB page size devices (Android 15+)

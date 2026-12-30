@@ -148,6 +148,24 @@ The `AmniShieldAccessibilityService` orchestrates accessibility window inspectio
    - `ReelsSessionTracker.kt` buffers watch seconds in memory (`WATCH_FLUSH_THRESHOLD_SECONDS = 10L`) while keeping 1-second in-memory overlay updates, flushing on threshold, package switch, `resetCurrentSession()`, screen off, and `stop()`.
    - `AccessibilityWatchdogWorker.kt` runs a 15-minute `PeriodicWorkRequest` (scheduled in `MainActivity.kt`) verifying `AppPreferences`/`isFirstLaunchComplete` and Accessibility status, posting a high-priority Settings shortcut on `CHANNEL_ID_SECURITY_ALERTS` with a 6-hour cooldown.
 
+### Security, Cooldown Isolation & Anti-Uninstall Flow
+- **Isolated Cooldowns (`SavedPreferencesLoader.kt`):** Three strictly separate duration keys and request timestamps with a hard 2-minute minimum (default 5 minutes):
+  - Global Anti-Bypass PIN (`SettingsScreen.kt`): `pin_reset_cooldown_mins` / `pin_reset_requested_timestamp` (`PIN Reset Cooldown`).
+  - Anti-Uninstall Timed Mode (`ChooseModeFragment.kt`, `SetupTimedModeFragment.kt`): `emergency_access_cooldown_mins` / `emergency_override_requested_timestamp` (`Emergency Access Cooldown`).
+  - Anti-Uninstall Password Mode (`ChooseModeFragment.kt`, `AntiUninstallPasswordActivity.kt`): `anti_uninstall_password_reset_cooldown_mins` / `anti_uninstall_password_reset_requested_timestamp` (`Password Reset Cooldown`, shown inside the Password Protection card).
+- **Settings Security & Anti-Bypass Card (`SettingsScreen.kt`, `PinPromptDialog.kt`):**
+  - `PIN Reset Cooldown` always calls `runWithGlobalBypassProtection(...)` (ignoring the 5-minute Settings session and active whenever a Global PIN is configured, even if Settings Lock is off). Lowering is blocked during an active countdown in both UI and handler.
+  - `Reset Global PIN` routes by state: ready -> `NEW_PIN_SETUP`, pending -> live dismissible countdown (`Continue in Background` + warning-confirmed `Cancel Reset Request`), idle -> `ResetPinChooserDialog` (*Start Forgotten PIN Reset* vs *I know my PIN — Change PIN*). `AmniShieldAdaptiveApp.kt` triggers `NotificationHelper.showPinResetReadyNotification()` (`NOTIFICATION_ID_PIN_RESET_READY = 6002`) when a countdown completes.
+  - `Require PIN for Settings & Protection` toggle (renamed from *Lock Settings & Anti-Uninstall*) gates disabling behind `runWithGlobalBypassProtection(...)`.
+  - **App Lock** uses a compact collapsed `Unlock Method` dropdown (`Device Lock` / `App PIN` / `Global PIN`). `Global PIN` is dynamically excluded when Global Anti-Bypass PIN is disabled (falling back to `Device Lock`). Turning off App Lock or switching modes requires `runWithGlobalBypassProtection(...)` when Settings Lock is active.
+- **Anti-Uninstall Isolation (`ChooseModeFragment.kt`, `SetupPasswordModeFragment.kt`, `SetupTimedModeFragment.kt`, `AntiUninstallCooldownDialog.kt`, `AntiUninstallPasswordActivity.kt`):**
+  - Mode selection and `Next` stay visible while active; tapping `Next` requires the current Anti-Uninstall password (Password Mode) or offers Emergency Access (Timed Mode) — never the Global PIN.
+  - Direct/unverified overwrites in `SetupPasswordModeFragment` and `SetupTimedModeFragment` are blocked by `isOverwriteBlocked()` unless verified via `ARG_VERIFIED_MODE_CHANGE` or an active Emergency Window.
+  - `verifyPinIfNeeded()` requires `isPinSecurityEnabled() && isBypassPinLockEnabled()` and sets `allowForgotPin = false`.
+  - All Anti-Uninstall cooldown pickers use the single-window Material 3 `AntiUninstallCooldownDialog` (avoiding nested Compose `AlertDialog` inside framework `Dialog` focus/back deadlocks on Android 15–17).
+  - `AntiUninstallPasswordActivity.onRecoveryReady()` clears the matching reset/override request timestamp so returning to `ChooseModeFragment` does not re-activate an expired emergency window.
+- **`JourneyAndFoundersScreen.kt`:** Offline by default (`Refresh` fetches `public.founding_supporters` on tap). The unguarded 5-tap developer unlock toggle on `JourneyHeroCard` has been removed.
+
 ---
 
 ## Diagnostic & Crash Logging Architecture (CrashLogger)
@@ -206,3 +224,7 @@ AmniShield maintains a strict **zero-external-telemetry** logging policy.
 >
 > - `playstoreDebug`: Google Play Store distribution (Google Play Services, Play Billing, FCM)
 > - `fdroidDebug`: Pure open-source FOSS clean room (zero proprietary GMS/Firebase/Play Billing SDKs) with offline ECDSA license validation; also distributed as the GitHub Releases FOSS APK
+
+> [!NOTE]
+> **Release Stage Badges & Local Preview Toggle:** Feature maturity (`STABLE`, `BETA`, `PREVIEW`) is centralized in `utils/FeatureGates.kt` (`ReleaseStage`), rendered via `ui/components/ReleaseStageBadges.kt` (`BetaBadge`, `PreviewBadge`) and `res/drawable/bg_beta_badge.xml` for legacy XML. `SavedPreferencesLoader.isPreviewFeaturesEnabled()` (default `false`) is a strictly local switch gated by `PremiumManager.isPremium()` to enable bundled Pre-Beta features without online registration or auto-update opt-ins.
+

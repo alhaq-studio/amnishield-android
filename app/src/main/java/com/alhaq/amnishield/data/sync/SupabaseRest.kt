@@ -81,8 +81,21 @@ class SupabaseRest(
         val licenseKey: String?,
         val workspaceMode: String = "unified",
         val guardianMasterPinHash: String? = null,
-        val isDeveloperAdmin: Boolean = false
+        val isDeveloperAdmin: Boolean = false,
+        val username: String? = null
     )
+
+    data class FounderEntitlement(
+        val isEligible: Boolean,
+        val qualifyingPlan: String? = null,
+        val paidMonthlyStreak: Int = 0,
+        val revokedReason: String? = null
+    )
+
+    sealed class UsernameUpdateResult {
+        data class Success(val username: String) : UsernameUpdateResult()
+        data class Error(val message: String) : UsernameUpdateResult()
+    }
 
     data class PairingSessionResult(
         val success: Boolean,
@@ -341,7 +354,7 @@ class SupabaseRest(
         val text = try {
             authedGet(
                 session,
-                "profiles?id=eq.$encodedUserId&select=id,email,is_premium,role,license_key,workspace_mode,guardian_master_pin_hash,is_developer_admin"
+                "profiles?id=eq.$encodedUserId&select=id,email,is_premium,role,license_key,workspace_mode,guardian_master_pin_hash,is_developer_admin,username"
             )
         } catch (e: IOException) {
             if (e.message?.contains("read failed (400)") == true) {
@@ -366,6 +379,7 @@ class SupabaseRest(
             workspaceMode = o.get("workspace_mode")?.takeIf { !it.isJsonNull }?.asString ?: "unified",
             guardianMasterPinHash = o.get("guardian_master_pin_hash")?.takeIf { !it.isJsonNull }?.asString,
             isDeveloperAdmin = o.get("is_developer_admin")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+            username = o.get("username")?.takeIf { !it.isJsonNull }?.asString,
         )
     }
 
@@ -1577,7 +1591,130 @@ class SupabaseRest(
         return remoteSynced
     }
 
+    fun updateProfileUsername(session: Session, rawUsername: String): UsernameUpdateResult {
+        val clean = rawUsername.trim().lowercase()
+        if (!isValidAccountUsername(clean)) {
+            return UsernameUpdateResult.Error(
+                "Use 3-24 lowercase letters, digits, or underscores. Reserved names are not allowed."
+            )
+        }
+        val body = JsonObject().apply {
+            addProperty("username", clean)
+        }
+        return try {
+            val encodedUid = urlEncode(session.userId)
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/profiles?id=eq.$encodedUid")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .header("Content-Type", "application/json")
+                .header("Prefer", "return=minimal")
+                .patch(body.toString().toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    UsernameUpdateResult.Success(clean)
+                } else {
+                    val errText = resp.body?.string().orEmpty()
+                    when {
+                        resp.code == 409 || errText.contains("23505") ->
+                            UsernameUpdateResult.Error("That username is already taken. Please choose another.")
+                        errText.contains("Cannot clear account username") ->
+                            UsernameUpdateResult.Error("You cannot clear your username while listed on the Founders Wall.")
+                        errText.contains("23514") || errText.contains("profiles_username_format_check") ->
+                            UsernameUpdateResult.Error("Username format invalid or reserved.")
+                        else ->
+                            UsernameUpdateResult.Error("Could not update username (HTTP ${resp.code}).")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            UsernameUpdateResult.Error("Network error updating username: ${e.message ?: "offline"}")
+        }
+    }
+
+    fun fetchFounderEntitlement(session: Session): FounderEntitlement? {
+        return try {
+            val encodedUid = urlEncode(session.userId)
+            val raw = authedGet(
+                session,
+                "founder_entitlements?user_id=eq.$encodedUid&select=is_eligible,qualifying_plan,paid_monthly_streak,revoked_reason&limit=1"
+            )
+            val arr = parseJsonArrayOrNull(raw) ?: return null
+            if (arr.size() == 0) return FounderEntitlement(isEligible = false)
+            val obj = arr[0].takeIf { it.isJsonObject }?.asJsonObject ?: return null
+            FounderEntitlement(
+                isEligible = obj.get("is_eligible")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+                qualifyingPlan = obj.get("qualifying_plan")?.takeIf { !it.isJsonNull }?.asString,
+                paidMonthlyStreak = obj.get("paid_monthly_streak")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
+                revokedReason = obj.get("revoked_reason")?.takeIf { !it.isJsonNull }?.asString,
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchFounderEntitlement skipped", e)
+            null
+        }
+    }
+
+    fun claimFounderSupporterSlot(session: Session): Result<String> {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/claim_founder_supporter_slot")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .header("Content-Type", "application/json")
+                .post("{}".toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val handle = parseObjectSafely(text).str("handle") ?: ""
+                    Result.success(handle)
+                } else {
+                    val msg = parseObjectSafely(text).str("message")
+                        ?: "Could not claim Founder Pass slot (HTTP ${resp.code})."
+                    Result.failure(IllegalStateException(msg))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun setFounderWallVisibility(session: Session, visible: Boolean): Result<Unit> {
+        return try {
+            val body = JsonObject().apply { addProperty("p_visible", visible) }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/set_founder_wall_visibility")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .header("Content-Type", "application/json")
+                .post(body.toString().toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException("Could not update wall visibility (HTTP ${resp.code})."))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     companion object {
+        private val ACCOUNT_USERNAME_REGEX = Regex("^[a-z0-9_]{3,24}$")
+        private val RESERVED_ACCOUNT_USERNAMES = setOf(
+            "admin", "administrator", "root", "system", "support", "moderator", "staff",
+            "official", "founder", "founders", "alhaq", "al_haq", "alhaq_team", "al_haq_team",
+            "amnishield", "amnishield_team", "amniquest", "amniblur", "amnigaze",
+            "habib", "habibur", "habibur_rahman", "anonymous"
+        )
+
+        fun isValidAccountUsername(username: String): Boolean {
+            val clean = username.trim().lowercase()
+            return ACCOUNT_USERNAME_REGEX.matches(clean) && clean !in RESERVED_ACCOUNT_USERNAMES
+        }
         private const val TAG = "SupabaseRest"
         private const val DEFAULT_SUPABASE_URL = "https://jrgpmcomvibgklmvnxud.supabase.co"
         private const val DEFAULT_SUPABASE_ANON_KEY =

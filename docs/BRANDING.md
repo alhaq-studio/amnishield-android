@@ -8,7 +8,7 @@ An open-source code license grants rights to use, modify, and redistribute the *
 
 The following brand elements identify official builds published by the Amni project maintainers:
 
-- Project and product names: **AmniShield**, **AmniBlur**, **AmniQuest**, and **Amni**
+- Project and product names: **AmniShield**, **AmniGaze**, **AmniHaze**, **AmniQuest**, and **Amni**
 - Official application IDs (`com.alhaq.deenshield`, codebase namespace `com.alhaq.amnishield`)
 - Official app icons, monochrome marks, store graphics, and wordmarks
 

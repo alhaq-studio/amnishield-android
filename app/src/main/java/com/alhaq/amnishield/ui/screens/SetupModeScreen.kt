@@ -179,7 +179,7 @@ fun SetupModeScreen(
                 } else {
                     "Connect Amni Ecosystem (Cloud Sync)"
                 },
-                badgeText = "[OPTIONAL MULTI-DEVICE]",
+                badgeText = "[BETA - OPTIONAL MULTI-DEVICE]",
                 description = if (adminPortalEnabled) {
                     "Synchronize rules, schedules, and website filters across Android, Windows PC, and Browser Extensions via your account or a 6-digit Console PIN. You can also enable or disable this anytime in Settings."
                 } else {

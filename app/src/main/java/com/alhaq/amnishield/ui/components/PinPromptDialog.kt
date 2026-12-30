@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -45,30 +46,97 @@ enum class PinDialogMode {
 }
 
 @Composable
+fun ResetPinChooserDialog(
+    cooldownMinutes: Int,
+    onDismiss: () -> Unit,
+    onStartForgottenPinReset: () -> Unit,
+    onChangeKnownPin: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.LockReset,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Reset Global PIN",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Choose how you would like to update your Global Anti-Bypass PIN.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Button(
+                    onClick = onStartForgottenPinReset,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reset_pin_start_delayed_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "Start Forgotten PIN Reset ($cooldownMinutes min delay)",
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onChangeKnownPin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reset_pin_change_known_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "I know my PIN — Change PIN",
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
 fun PinPromptDialog(
     correctPin: String = "",
     title: String = "PIN Security",
     subtitle: String = "Enter your 4-digit PIN to proceed",
     isSettingUp: Boolean = false,
     allowForgotPin: Boolean = true,
+    switchToSetupAfterVerify: Boolean = false,
     onDismiss: () -> Unit,
     onPinSuccess: (String) -> Unit,
     onPinResetRequested: (() -> Unit)? = null,
-    onPinResetCompleted: ((String) -> Unit)? = null
+    onPinResetCompleted: ((String) -> Unit)? = null,
+    onResetCancelled: (() -> Unit)? = null
 ) {
-    val context = LocalContext.current
-    val loader = remember { SavedPreferencesLoader(context) }
-    val isNonDismissible = loader.isPinResetCooldownActive()
-
     Dialog(
-        onDismissRequest = {
-            if (!isNonDismissible) {
-                onDismiss()
-            }
-        },
+        onDismissRequest = onDismiss,
         properties = DialogProperties(
-            dismissOnBackPress = !isNonDismissible,
-            dismissOnClickOutside = !isNonDismissible,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -78,10 +146,12 @@ fun PinPromptDialog(
             subtitle = subtitle,
             isSettingUp = isSettingUp,
             allowForgotPin = allowForgotPin,
+            switchToSetupAfterVerify = switchToSetupAfterVerify,
             onDismiss = onDismiss,
             onPinSuccess = onPinSuccess,
             onPinResetRequested = onPinResetRequested,
-            onPinResetCompleted = onPinResetCompleted
+            onPinResetCompleted = onPinResetCompleted,
+            onResetCancelled = onResetCancelled
         )
     }
 }
@@ -93,10 +163,12 @@ fun PinPromptContent(
     subtitle: String = "Enter your 4-digit PIN to proceed",
     isSettingUp: Boolean = false,
     allowForgotPin: Boolean = true,
+    switchToSetupAfterVerify: Boolean = false,
     onDismiss: () -> Unit,
     onPinSuccess: (String) -> Unit,
     onPinResetRequested: (() -> Unit)? = null,
-    onPinResetCompleted: ((String) -> Unit)? = null
+    onPinResetCompleted: ((String) -> Unit)? = null,
+    onResetCancelled: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val loader = remember { SavedPreferencesLoader(context) }
@@ -153,11 +225,16 @@ fun PinPromptContent(
                         PinCountdownContent(
                             remainingMillis = remainingMillis,
                             cooldownMinutes = loader.getPinResetCooldownMinutes(),
+                            onContinueInBackground = onDismiss,
                             onCancelReset = {
                                 loader.clearPinResetRequest()
-                                currentMode = if (isSettingUp) PinDialogMode.SETUP else PinDialogMode.VERIFY
-                                pinText = ""
-                                errorText = ""
+                                if (onResetCancelled != null) {
+                                    onResetCancelled()
+                                } else {
+                                    currentMode = if (isSettingUp) PinDialogMode.SETUP else PinDialogMode.VERIFY
+                                    pinText = ""
+                                    errorText = ""
+                                }
                             }
                         )
                     }
@@ -226,7 +303,16 @@ fun PinPromptContent(
                                             }
                                             isVerifying = false
                                             if (ok) {
-                                                onPinSuccess(candidate)
+                                                if (switchToSetupAfterVerify) {
+                                                    extendedPinInput = ""
+                                                    pinText = ""
+                                                    firstEnteredPin = ""
+                                                    errorText = ""
+                                                    useExtendedPasswordEntry = false
+                                                    currentMode = PinDialogMode.SETUP
+                                                } else {
+                                                    onPinSuccess(candidate)
+                                                }
                                             } else {
                                                 extendedPinInput = ""
                                                 errorText = "Incorrect PIN or password"
@@ -274,7 +360,14 @@ fun PinPromptContent(
                                                 }
                                                 isVerifying = false
                                                 if (ok) {
-                                                    onPinSuccess(candidate)
+                                                    if (switchToSetupAfterVerify) {
+                                                        pinText = ""
+                                                        firstEnteredPin = ""
+                                                        errorText = ""
+                                                        currentMode = PinDialogMode.SETUP
+                                                    } else {
+                                                        onPinSuccess(candidate)
+                                                    }
                                                 } else {
                                                     pinText = ""
                                                     errorText = "Incorrect PIN code"
@@ -309,8 +402,48 @@ fun PinPromptContent(
 private fun PinCountdownContent(
     remainingMillis: Long,
     cooldownMinutes: Int,
+    onContinueInBackground: () -> Unit,
     onCancelReset: () -> Unit
 ) {
+    var showCancelConfirmDialog by remember { mutableStateOf(false) }
+
+    if (showCancelConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showCancelConfirmDialog = false },
+            title = {
+                Text(
+                    text = "Cancel PIN Reset?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "If you cancel now, your countdown progress will be lost and you will need to wait the full $cooldownMinutes minutes again to start a new reset."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCancelConfirmDialog = false
+                        onCancelReset()
+                    },
+                    modifier = Modifier.testTag("confirm_cancel_pin_reset_btn")
+                ) {
+                    Text(
+                        text = "Cancel Reset",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelConfirmDialog = false }) {
+                    Text("Keep Waiting")
+                }
+            }
+        )
+    }
+
     val totalSeconds = (remainingMillis / 1000L).coerceAtLeast(0L)
     val minutes = (totalSeconds / 60).toInt()
     val seconds = (totalSeconds % 60).toInt()
@@ -338,6 +471,10 @@ private fun PinCountdownContent(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+
+        BetaBadge(text = "BETA · ANTI-BYPASS")
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = "Security Reset Pending",
@@ -397,13 +534,30 @@ private fun PinCountdownContent(
 
         Spacer(modifier = Modifier.height(20.dp))
 
+        Button(
+            onClick = onContinueInBackground,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pin_reset_continue_background_btn"),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Text(
+                text = "Continue in Background",
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
         TextButton(
-            onClick = onCancelReset,
-            modifier = Modifier.fillMaxWidth()
+            onClick = { showCancelConfirmDialog = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pin_reset_cancel_btn")
         ) {
             Text(
                 text = "Cancel Reset Request",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.error,
                 fontWeight = FontWeight.SemiBold
             )
         }

@@ -25,11 +25,15 @@ import androidx.compose.ui.unit.sp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FounderClaimBottomSheet(
-    onConfirm: (handle: String, optInPublic: Boolean) -> Unit,
+    accountUsername: String? = null,
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
+    onSetUsernameInProfile: (() -> Unit)? = null,
+    onConfirm: (optInPublic: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var handleInput by remember { mutableStateOf("") }
     var optInPublic by remember { mutableStateOf(true) }
+    val cleanUsername = accountUsername?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -124,26 +128,74 @@ fun FounderClaimBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Supporter Handle Input
+            // Account-bound @username display (no custom wall handle)
             Text(
-                text = "Your Supporter Handle / Nickname (Optional)",
+                text = "Your Account Username for the Supporters Wall",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
-            OutlinedTextField(
-                value = handleInput,
-                onValueChange = { handleInput = it },
-                placeholder = { Text("e.g., Habib, FocusPioneer, or Anonymous") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
+            Surface(
                 shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFFE5B842),
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(
+                    1.dp,
+                    if (cleanUsername != null) Color(0xFFE5B842).copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (cleanUsername != null) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "@$cleanUsername",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Linked directly to your account username. Updating it in Profile mirrors here automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "No account username set yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Create a unique username (3-24 lowercase letters, digits, or underscores) in Profile before claiming your Founder slot.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (onSetUsernameInProfile != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onSetUsernameInProfile,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Set Username in Profile")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Medium
                 )
-            )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -161,14 +213,14 @@ fun FounderClaimBottomSheet(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Add my handle to the public AmniShield Journey & Hall of Fame",
+                    text = "Display my @username on the public Founding Supporters Wall",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
             Text(
-                text = "Zero-knowledge privacy: Real names are never required; pseudonyms are fully supported. No hardware IDs or personal telemetry are transmitted.",
+                text = "Zero-knowledge privacy: Real names and email addresses are never shown on the public wall.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 modifier = Modifier.padding(start = 12.dp, top = 2.dp, bottom = 18.dp)
@@ -176,9 +228,8 @@ fun FounderClaimBottomSheet(
 
             // Action Buttons
             Button(
-                onClick = {
-                    onConfirm(handleInput.trim(), optInPublic)
-                },
+                onClick = { onConfirm(optInPublic) },
+                enabled = !isSubmitting && (!optInPublic || cleanUsername != null),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
@@ -188,14 +239,22 @@ fun FounderClaimBottomSheet(
                     contentColor = Color(0xFF281C00)
                 )
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF281C00),
+                        modifier = Modifier.size(20.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Confirm & Claim Founder Pass",
+                    text = if (isSubmitting) "Claiming..." else "Confirm & Claim Founder Pass",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

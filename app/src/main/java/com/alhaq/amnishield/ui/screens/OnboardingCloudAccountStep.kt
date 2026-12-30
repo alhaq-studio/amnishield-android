@@ -310,8 +310,8 @@ fun OnboardingCloudAccountStep(
             OnboardingPrivacyModeCard(
                 icon = Icons.Outlined.CloudDone,
                 title = "Cloud Connected",
-                badgeLabel = "Optional",
-                subtitle = "Sign in or create an account to sync blocklists, schedules, and Sync Hub pairing across devices.",
+                badgeLabel = "Beta",
+                subtitle = "Optional beta: sign in or create an account to sync blocklists, schedules, and Sync Hub pairing across devices.",
                 selected = isCloudModeSelected,
                 testTag = "onboarding_mode_cloud",
                 onClick = onSelectCloudConnected

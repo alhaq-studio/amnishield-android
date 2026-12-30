@@ -54,8 +54,19 @@ AmniShield maintains two product flavors under `app/src/`:
 
 ---
 
+## Release Stages & Feature Flagging
+
+New features follow a **Preview (Pre-Beta) -> Beta -> Stable** progression governed by `app/src/main/java/com/alhaq/amnishield/utils/FeatureGates.kt`:
+
+- **Preview (`ReleaseStage.PREVIEW`)**: Unstable experiments gated behind the **local** `preview_features_enabled` toggle (`Settings -> Advanced`) and `PremiumManager.isPremium()`. Never treat this toggle as online enrollment, telemetry opt-in, or an auto-update channel.
+- **Beta (`ReleaseStage.BETA`)**: User-accessible features labeled with `BetaBadge()` (Compose) or `@drawable/bg_beta_badge` (legacy XML). Currently applies to **Advanced** (Smart Focus Insights & Diagnostics), **Cloud Connected / Sync & Pass**, **Anti-Uninstall**, and **Anti-Bypass**.
+- **Stable (`ReleaseStage.STABLE`)**: Verified production features with zero known regressions across both `playstore` and `fdroid` flavors.
+
+---
+
 ## Reporting Issues & Submitting PRs
 
-- **Bugs:** Open an issue using `.github/ISSUE_TEMPLATE/bug_report.md`
+- **Bugs:** Open an issue using `.github/ISSUE_TEMPLATE/bug_report.md` (include Feature Stage & local Preview state)
+- **Beta / Preview Feedback:** Open an issue using `.github/ISSUE_TEMPLATE/beta_feedback.md`
 - **Features:** Open an issue using `.github/ISSUE_TEMPLATE/feature_request.md`
 - **Security / Support:** Email `support@alhaq.uk`

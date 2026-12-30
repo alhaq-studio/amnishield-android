@@ -19,9 +19,8 @@ class BillingClientWrapper(private val context: Context) {
         // Return dummy/mock FOSS offline product prices
         val mockDetails = productIds.map { productId ->
             val mockPrice = when (productId) {
-                "premium_lifetime" -> "$29.99"
-                "premium_monthly" -> "$1.99"
-                "premium_yearly" -> "$14.99"
+                "premium_monthly" -> "$4.99"
+                "premium_yearly" -> "$39.99"
                 else -> "$0.00"
             }
             AmniShieldProductDetails(productId, mockPrice)

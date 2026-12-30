@@ -155,13 +155,21 @@ class AntiUninstallPasswordActivity : AppCompatActivity() {
                 return
             }
         }
-        val cooldown = loader.getEmergencyAccessCooldownMinutes()
         val isReset = passwordMode
+        val cooldown = if (isReset) {
+            loader.getAntiUninstallPasswordResetCooldownMinutes()
+        } else {
+            loader.getEmergencyAccessCooldownMinutes()
+        }
         MaterialAlertDialogBuilder(this)
-            .setTitle(if (isReset) "Reset Password" else getString(R.string.emergency_access_mode))
+            .setTitle(if (isReset) "Reset Anti-Uninstall Password" else getString(R.string.emergency_access_mode))
             .setMessage(if (isReset) "Initiating Password Reset will start a mandatory $cooldown-minute cooldown. Protection remains 100% active until the countdown finishes." else "Initiating Emergency Access will start a mandatory $cooldown-minute cooldown. Protection remains 100% active during the countdown. Once the timer finishes, a 10-minute temporary unlock window will be granted.")
             .setPositiveButton("Start $cooldown-Min Cooldown") { _, _ ->
-                if (!isReset) loader.requestEmergencyOverride()
+                if (isReset) {
+                    loader.requestAntiUninstallPasswordReset()
+                } else {
+                    loader.requestEmergencyOverride()
+                }
                 val unlockAt = System.currentTimeMillis() + cooldown * 60 * 1000L
                 getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE).edit().putLong(KEY_RECOVERY_UNLOCK_AT, unlockAt).apply()
                 beginRecoveryCountdown(unlockAt, isReset)
@@ -202,6 +210,11 @@ class AntiUninstallPasswordActivity : AppCompatActivity() {
     private fun onRecoveryReady(isPasswordReset: Boolean) {
         clearRecoveryTimerState()
         clearAttemptState()
+        if (isPasswordReset) {
+            loader.clearAntiUninstallPasswordResetRequest()
+        } else {
+            loader.clearEmergencyOverrideRequest()
+        }
         loader.activateEmergencyWindow()
         if (!isPasswordReset) {
             getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE).edit().putBoolean("is_anti_uninstall_on", false).remove("unlock_at_millis").remove("date").apply()

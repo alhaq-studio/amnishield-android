@@ -30,7 +30,7 @@ You are a senior Android/Kotlin engineer working on **AmniShield** (`application
 ## Current Architecture (`v0.5`)
 
 - **Presentation**: Single 4-tab pure-Compose Material 3 shell (`Insights`, `Shield`, `Focus`, `Settings` in `ui/navigation/AppDestinations.kt`) hosted by `MainActivity.kt` via `AmniShieldAdaptiveApp.kt` (`mountAdaptiveComposeShell()`). Zero global `TopAppBar`, zero navigation drawer (`TopAppBar` only on pushed child screens). `FragmentActivity.kt` remains a thin trampoline for remaining legacy routes (`AllAppsUsageFragment`, `BlocksManagerFragment`, `WelcomeFragment`, `AntiUninstall`, etc.).
-- **Note**: There is **no** TensorFlow Lite, `assets/*.tflite`, or `smart/` package in `AmniShield-Android` (visual screen blurring belongs to `AmnHaze-Android`). `MPAndroidChart v3.1.0` is still used in `AppUsageBreakdown.kt`.
+- **Note**: There is **no** TensorFlow Lite, `assets/*.tflite`, or `smart/` package in `AmniShield-Android` (visual screen blurring belongs to `AmniGaze-Android`). `MPAndroidChart v3.1.0` is still used in `AppUsageBreakdown.kt`.
 - **Blocker Pipeline Priority**:
   - P0: `AntiUninstallDetector`
   - P1: `FocusModeBlocker`

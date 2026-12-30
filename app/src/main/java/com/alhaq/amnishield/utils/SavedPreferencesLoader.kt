@@ -1361,8 +1361,10 @@ open class SavedPreferencesLoader(
         const val DEFAULT_COOLDOWN_MINUTES = 5
         const val PREF_PIN_RESET_COOLDOWN_MINS = "pin_reset_cooldown_mins"
         const val PREF_EMERGENCY_ACCESS_COOLDOWN_MINS = "emergency_access_cooldown_mins"
+        const val PREF_ANTI_UNINSTALL_PASSWORD_RESET_COOLDOWN_MINS = "anti_uninstall_password_reset_cooldown_mins"
         const val PREF_PIN_RESET_REQUESTED_TIMESTAMP = "pin_reset_requested_timestamp"
         const val PREF_EMERGENCY_OVERRIDE_REQUESTED_TIMESTAMP = "emergency_override_requested_timestamp"
+        const val PREF_ANTI_UNINSTALL_PASSWORD_RESET_REQUESTED_TIMESTAMP = "anti_uninstall_password_reset_requested_timestamp"
         const val PREF_EMERGENCY_OVERRIDE_ACTIVE = "is_emergency_override_active"
         const val PREF_EMERGENCY_WINDOW_EXPIRY_TIMESTAMP = "emergency_window_expiry_timestamp"
         const val EMERGENCY_WINDOW_DURATION_MS = 10 * 60 * 1000L // 10-minute temporary unlock window
@@ -2096,6 +2098,54 @@ open class SavedPreferencesLoader(
         return requestedAt > 0L && getEmergencyOverrideRemainingMillis() <= 0L
     }
 
+    // --- Anti-Uninstall Password Reset Cooldown Settings & State (Isolated from Global PIN & Timed Mode) ---
+
+    fun getAntiUninstallPasswordResetCooldownMinutes(): Int {
+        val mins = context.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+            .getInt(PREF_ANTI_UNINSTALL_PASSWORD_RESET_COOLDOWN_MINS, DEFAULT_COOLDOWN_MINUTES)
+        return mins.coerceAtLeast(MIN_COOLDOWN_MINUTES)
+    }
+
+    fun setAntiUninstallPasswordResetCooldownMinutes(minutes: Int) {
+        val safeMinutes = minutes.coerceAtLeast(MIN_COOLDOWN_MINUTES)
+        context.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+            .edit().putInt(PREF_ANTI_UNINSTALL_PASSWORD_RESET_COOLDOWN_MINS, safeMinutes).apply()
+    }
+
+    fun getAntiUninstallPasswordResetRequestedTimestamp(): Long {
+        return context.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+            .getLong(PREF_ANTI_UNINSTALL_PASSWORD_RESET_REQUESTED_TIMESTAMP, 0L)
+    }
+
+    fun requestAntiUninstallPasswordReset() {
+        context.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+            .edit().putLong(PREF_ANTI_UNINSTALL_PASSWORD_RESET_REQUESTED_TIMESTAMP, System.currentTimeMillis()).apply()
+    }
+
+    fun clearAntiUninstallPasswordResetRequest() {
+        context.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
+            .edit().remove(PREF_ANTI_UNINSTALL_PASSWORD_RESET_REQUESTED_TIMESTAMP).apply()
+    }
+
+    fun isAntiUninstallPasswordResetCooldownActive(): Boolean {
+        val requestedAt = getAntiUninstallPasswordResetRequestedTimestamp()
+        if (requestedAt <= 0L) return false
+        val cooldownMs = getAntiUninstallPasswordResetCooldownMinutes() * 60 * 1000L
+        return System.currentTimeMillis() < (requestedAt + cooldownMs)
+    }
+
+    fun getAntiUninstallPasswordResetRemainingMillis(): Long {
+        val requestedAt = getAntiUninstallPasswordResetRequestedTimestamp()
+        if (requestedAt <= 0L) return 0L
+        val cooldownMs = getAntiUninstallPasswordResetCooldownMinutes() * 60 * 1000L
+        return ((requestedAt + cooldownMs) - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    fun isAntiUninstallPasswordResetReady(): Boolean {
+        val requestedAt = getAntiUninstallPasswordResetRequestedTimestamp()
+        return requestedAt > 0L && getAntiUninstallPasswordResetRemainingMillis() <= 0L
+    }
+
     fun isEmergencyOverrideActive(): Boolean {
         return context.getSharedPreferences("anti_uninstall", Context.MODE_PRIVATE)
             .getBoolean(PREF_EMERGENCY_OVERRIDE_ACTIVE, false)
@@ -2230,6 +2280,23 @@ open class SavedPreferencesLoader(
         context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("is_developer_admin", enabled)
+            .apply()
+    }
+
+    /**
+     * Local switch to enable unstable Pre-Beta / Preview features bundled in the app.
+     * Strictly local — not online registration, enrollment, or an automatic update opt-in.
+     * Callers must also check supporter eligibility (`PremiumManager.isPremium()`).
+     */
+    fun isPreviewFeaturesEnabled(): Boolean {
+        return context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+            .getBoolean("preview_features_enabled", false)
+    }
+
+    fun setPreviewFeaturesEnabled(enabled: Boolean) {
+        context.getSharedPreferences("AppPreferences", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("preview_features_enabled", enabled)
             .apply()
     }
 

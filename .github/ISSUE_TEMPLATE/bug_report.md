@@ -19,28 +19,37 @@ A clear and concise description of what went wrong.
 ## Expected Behavior
 A concise description of what you expected to happen.
 
+## Feature Stage & Preview State
+- **Release Stage Affected**:
+  - [ ] Stable
+  - [ ] Beta (Advanced / Cloud Connected / Anti-Uninstall / Anti-Bypass)
+  - [ ] Preview (Pre-Beta local toggle enabled)
+- **Local Preview Features Toggle**: [ ] OFF  [ ] ON
+
 ## Environment & Device Details
 - **AmniShield Version / Build**: (e.g. 0.5 / versionCode 148)
-- **Distribution Channel**: [ ] Google Play (Closed/Open Testing)  [ ] GitHub Release APK  [ ] F-Droid
-- **Device Model**: (e.g. Samsung Galaxy S23, Google Pixel 8, Xiaomi 13)
-- **Android OS Version**: (e.g. Android 13, Android 14, Android 15)
-- **Manufacturer Skin / ROM**: (e.g. One UI 6, Stock Pixel, MIUI/HyperOS, OxygenOS, LineageOS)
+- **Flavor / Distribution Channel**: [ ] `playstore` (Google Play)  [ ] `playstore` (GitHub APK)  [ ] `fdroid` (F-Droid FOSS)
+- **Device Model**: (e.g. Samsung Galaxy A56, Google Pixel 8, Xiaomi 13)
+- **Android OS Version**: (e.g. Android 14, Android 15, Android 16/17)
+- **Manufacturer Skin / ROM**: (e.g. One UI, Stock Pixel, HyperOS, OxygenOS, LineageOS)
 
 ## Blocker & Permissions State
 - **Accessibility Service Status**: [ ] Enabled and Running  [ ] Stopped / Disabled automatically
 - **Battery Optimization**: [ ] Unrestricted (Exempted from Doze)  [ ] Optimized / Managed
 - **Specific Feature Affected**:
-  - [ ] App Blocker
-  - [ ] Shorts / Reels Blocker (YouTube Shorts, Instagram Reels, TikTok)
-  - [ ] Website / Browser Blocker
-  - [ ] Keyword Intercept
-  - [ ] Focus Mode / Schedules
-  - [ ] Pin / Anti-Uninstall Protection
+  - [ ] App Blocker (Stable)
+  - [ ] Shorts / Reels Blocker (Stable)
+  - [ ] Website / Browser Blocker (Stable)
+  - [ ] Keyword Intercept (Stable)
+  - [ ] Focus Mode / Schedules (Stable)
+  - [ ] Smart Focus Insights / Suggestions (Beta)
+  - [ ] Diagnostics & Crash Logs (Beta)
+  - [ ] Cloud Connected / Sync & Pass (Beta)
+  - [ ] Anti-Uninstall Protection (Beta)
+  - [ ] Global Anti-Bypass PIN / Challenges (Beta)
+  - [ ] Preview / Pre-Beta Feature (specify below)
   - [ ] Other
 
-## Diagnostic Logs / Screenshots
-If you have logs from **Settings -> Diagnostics**, or screenshots / screen recordings demonstrating the issue, please attach or paste them below:
-```text
-[Paste error log or crash excerpt here if available]
-```
-
+## Sanitized Diagnostic Logs (Optional)
+Attach or paste logs exported from **Settings -> Advanced -> Diagnostics & Logs** (or **Share Crash Logs**).
+All logs are generated 100% on-device and automatically redact emails, tokens, and passwords — please double-check before posting publicly.

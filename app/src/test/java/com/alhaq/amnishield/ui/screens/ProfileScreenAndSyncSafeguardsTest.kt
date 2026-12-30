@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -36,6 +37,7 @@ import com.alhaq.amnishield.data.sync.SupabaseRest
 import com.alhaq.amnishield.data.sync.SyncCryptoEngine
 import com.alhaq.amnishield.ui.components.BackupScopeSelectionDialog
 import com.alhaq.amnishield.ui.components.CloudAccountSignInDialog
+import com.alhaq.amnishield.ui.components.CooldownSelectionDialog
 import com.alhaq.amnishield.ui.components.SyncHubSectionRow
 import com.alhaq.amnishield.ui.components.VaultPassphraseDialog
 import com.alhaq.amnishield.premium.PremiumManager
@@ -174,7 +176,7 @@ class ProfileScreenAndSyncSafeguardsTest {
         val pm = PremiumManager.getInstance(context)
         assertFalse(pm.hasActivePaidSubscription())
 
-        // Regular paid premium flag -> must block account deletion until cancelled
+        // Regular paid premium flag -> must trigger paid subscription warning before deletion
         loader.setPremiumUser(true)
         assertTrue(pm.hasActivePaidSubscription())
 
@@ -388,8 +390,11 @@ class ProfileScreenAndSyncSafeguardsTest {
     }
 
     @Test
-    fun profileScreen_deleteAccount_blocksActivePaidSubscription_andAllowsFreeUserWithRiskWarning() {
+    fun profileScreen_deleteAccount_warnsActivePaidSubscription_andRequiresCheckboxAndTypedConfirmation() {
         loader.setPremiumUser(true)
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(true)
+        loader.setBypassPinLockEnabled(true)
         val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
 
         composeRule.setContent {
@@ -412,10 +417,34 @@ class ProfileScreenAndSyncSafeguardsTest {
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("delete_account_btn"))
         composeRule.onNodeWithTag("delete_account_btn").performClick()
 
-        // Active paid subscription MUST block deletion and direct user to cancel first
-        composeRule.onNodeWithTag("delete_blocked_paid_subscription").assertIsDisplayed()
+        // Active paid subscription shows warning banner + manage subscription link + gated delete button
+        composeRule.onNodeWithTag("delete_paid_subscription_warning").assertIsDisplayed()
         composeRule.onNodeWithTag("manage_cancel_subscription_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("confirm_delete_account_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_delete_account_btn").assertIsDisplayed().assertIsNotEnabled()
+
+        // Checking acknowledgement checkbox alone does not unlock delete until DELETE is typed
+        composeRule.onNodeWithTag("acknowledge_subscription_not_cancelled_checkbox")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithTag("confirm_delete_account_btn").assertIsNotEnabled()
+
+        // Typing DELETE unlocks confirm_delete_account_btn
+        composeRule.onNodeWithTag("delete_account_confirmation_input")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performTextInput("DELETE")
+        composeRule.onNodeWithTag("confirm_delete_account_btn").assertIsEnabled().performClick()
+
+        // Global Anti-Bypass Protection still gates final account purge
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Global Anti-Bypass PIN", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onAllNodesWithText("Global Anti-Bypass PIN", substring = true)
+            .onFirst()
+            .assertIsDisplayed()
     }
 
     @Test
@@ -1113,5 +1142,288 @@ class ProfileScreenAndSyncSafeguardsTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun settingsScreen_cooldownManagers_requireGlobalBypassPinEvenWhenLockSettingsOff() {
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(true)
+        loader.setBypassPinLockEnabled(false)
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                SettingsScreen(
+                    state = AmniShieldState(
+                        userName = "Guardian",
+                        isPinProtectionEnabled = true,
+                        isBypassPinLockEnabled = false,
+                        pinResetCooldownMinutes = 5,
+                        emergencyAccessCooldownMinutes = 5
+                    ),
+                    viewModel = viewModel,
+                    onNavigateToProfile = {},
+                    onBackupRestore = {},
+                    onReminders = {},
+                    onShareCrashLogs = {},
+                    onHelpFAQ = {},
+                    onAbout = {},
+                    onLanguage = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(androidx.compose.ui.test.hasText("PIN Reset Cooldown"))
+        composeRule.onNodeWithText("PIN Reset Cooldown").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("changing the PIN reset cooldown", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("changing the PIN reset cooldown", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("cooldown_option_2").assertDoesNotExist()
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        // Emergency Access Cooldown moved to Anti-Uninstall screen
+        composeRule.onNodeWithText("Emergency Access Cooldown").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsScreen_resetGlobalPin_opensChooserStartsCountdownAndWarnsBeforeCancel() {
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(true)
+        loader.clearPinResetRequest()
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                SettingsScreen(
+                    state = AmniShieldState(
+                        userName = "Guardian",
+                        isPinProtectionEnabled = true,
+                        isBypassPinLockEnabled = true,
+                        profilePin = loader.getPinCode(),
+                        pinResetCooldownMinutes = 5
+                    ),
+                    viewModel = viewModel,
+                    onNavigateToProfile = {},
+                    onBackupRestore = {},
+                    onReminders = {},
+                    onShareCrashLogs = {},
+                    onHelpFAQ = {},
+                    onAbout = {},
+                    onLanguage = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(androidx.compose.ui.test.hasText("Reset Global PIN"))
+        composeRule.onNodeWithText("Reset Global PIN").assertIsDisplayed().performClick()
+
+        // Opens chooser directly (never asks for forgotten PIN first)
+        composeRule.onNodeWithTag("reset_pin_start_delayed_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("reset_pin_change_known_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("reset_pin_start_delayed_btn").performClick()
+
+        // Countdown view shows both Continue in Background and Cancel Reset Request
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Security Reset Pending")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals(true, loader.isPinResetCooldownActive())
+        composeRule.onNodeWithTag("pin_reset_continue_background_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("pin_reset_cancel_btn").assertIsDisplayed().performClick()
+
+        // Warning confirmation shown before cancelling
+        composeRule.onNodeWithText("Cancel PIN Reset?").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_cancel_pin_reset_btn").performClick()
+        assertEquals(false, loader.isPinResetCooldownActive())
+    }
+
+    @Test
+    fun settingsScreen_lockSettingsToggleOff_requiresGlobalBypassPin() {
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(true)
+        loader.setBypassPinLockEnabled(true)
+        var toggleCalls = 0
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                SettingsScreen(
+                    state = AmniShieldState(
+                        userName = "Guardian",
+                        isPinProtectionEnabled = true,
+                        isBypassPinLockEnabled = true,
+                        profilePin = loader.getPinCode()
+                    ),
+                    viewModel = viewModel,
+                    onNavigateToProfile = {},
+                    onBackupRestore = {},
+                    onReminders = {},
+                    onShareCrashLogs = {},
+                    onHelpFAQ = {},
+                    onAbout = {},
+                    onLanguage = {},
+                    onSignOut = {},
+                    onToggleBypassPinLock = { toggleCalls += 1 }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_lock_settings_switch"))
+        composeRule.onNodeWithTag("settings_lock_settings_switch").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("turning off Require PIN for Settings & Protection", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals(0, toggleCalls)
+    }
+
+    @Test
+    fun cooldownSelectionDialog_disablesLowerOptionsDuringActiveCountdown() {
+        var selected: Int? = null
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                CooldownSelectionDialog(
+                    title = "PIN Reset Cooldown",
+                    subtitle = "Enforce a waiting delay.",
+                    selectedMinutes = 10,
+                    minAllowedMinutes = 10,
+                    lockReason = "A PIN reset countdown is active.",
+                    onDismiss = {},
+                    onSelectMinutes = { selected = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("cooldown_lock_reason_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("cooldown_option_5").assertIsNotEnabled()
+        composeRule.onNodeWithTag("cooldown_option_15").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(15, selected)
+    }
+
+    @Test
+    fun settingsScreen_appLockToggleOffAndModeSwitch_requirePinWhenLockSettingsOn() {
+        loader.setPinCode("4829")
+        loader.setPinSecurityEnabled(true)
+        loader.setBypassPinLockEnabled(true)
+        loader.setAppLockEnabled(true)
+        loader.setAppLockMode(SavedPreferencesLoader.APP_LOCK_MODE_DEVICE)
+        var appLockToggleCalls = 0
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                SettingsScreen(
+                    state = AmniShieldState(
+                        userName = "Guardian",
+                        isPinProtectionEnabled = true,
+                        isBypassPinLockEnabled = true,
+                        isAppLockEnabled = true,
+                        profilePin = loader.getPinCode()
+                    ),
+                    viewModel = viewModel,
+                    onNavigateToProfile = {},
+                    onBackupRestore = {},
+                    onReminders = {},
+                    onShareCrashLogs = {},
+                    onHelpFAQ = {},
+                    onAbout = {},
+                    onLanguage = {},
+                    onSignOut = {},
+                    onToggleAppLock = { appLockToggleCalls += 1 }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_app_lock_switch"))
+        composeRule.onNodeWithTag("settings_app_lock_switch").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("turning off App Lock", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals(0, appLockToggleCalls)
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_app_lock_mode_dropdown"))
+        composeRule.onNodeWithTag("settings_app_lock_mode_dropdown").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Global PIN").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("changing App Lock mode", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals(SavedPreferencesLoader.APP_LOCK_MODE_DEVICE, loader.getAppLockMode())
+    }
+
+    @Test
+    fun savedPreferencesLoader_cooldownsAndResetTimestamps_areStrictlyIsolated() {
+        loader.setPinResetCooldownMinutes(10)
+        loader.setEmergencyAccessCooldownMinutes(15)
+        loader.setAntiUninstallPasswordResetCooldownMinutes(30)
+
+        assertEquals(10, loader.getPinResetCooldownMinutes())
+        assertEquals(15, loader.getEmergencyAccessCooldownMinutes())
+        assertEquals(30, loader.getAntiUninstallPasswordResetCooldownMinutes())
+
+        loader.clearPinResetRequest()
+        loader.clearEmergencyOverrideRequest()
+        loader.clearAntiUninstallPasswordResetRequest()
+
+        loader.requestAntiUninstallPasswordReset()
+        assertEquals(true, loader.isAntiUninstallPasswordResetCooldownActive())
+        assertEquals(false, loader.isEmergencyOverrideCooldownActive())
+        assertEquals(false, loader.isPinResetCooldownActive())
+
+        loader.clearAntiUninstallPasswordResetRequest()
+        assertEquals(false, loader.isAntiUninstallPasswordResetCooldownActive())
+    }
+
+    @Test
+    fun settingsScreen_appLockDropdown_hidesGlobalPinWhenGlobalAntiBypassOff() {
+        loader.setPinSecurityEnabled(false)
+        loader.setBypassPinLockEnabled(false)
+        loader.setAppLockEnabled(true)
+        loader.setAppLockMode(SavedPreferencesLoader.APP_LOCK_MODE_DEVICE)
+        val viewModel = AmniShieldViewModel().apply { bindPersistence(context, loader) }
+
+        composeRule.setContent {
+            AmniShieldTheme(appTheme = AppTheme.EMERALD_CALM) {
+                SettingsScreen(
+                    state = AmniShieldState(
+                        userName = "Guardian",
+                        isPinProtectionEnabled = false,
+                        isBypassPinLockEnabled = false,
+                        isAppLockEnabled = true
+                    ),
+                    viewModel = viewModel,
+                    onNavigateToProfile = {},
+                    onBackupRestore = {},
+                    onReminders = {},
+                    onShareCrashLogs = {},
+                    onHelpFAQ = {},
+                    onAbout = {},
+                    onLanguage = {},
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("settings_app_lock_mode_dropdown"))
+        composeRule.onNodeWithTag("settings_app_lock_mode_dropdown").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("App PIN").assertIsDisplayed()
+        composeRule.onNodeWithText("Global PIN").assertDoesNotExist()
     }
 }

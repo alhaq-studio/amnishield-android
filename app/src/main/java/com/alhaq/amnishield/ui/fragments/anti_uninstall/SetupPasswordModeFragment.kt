@@ -19,6 +19,7 @@ import com.alhaq.amnishield.permissions.PermissionsManager
 import com.alhaq.amnishield.receivers.AdminReceiver
 import com.alhaq.amnishield.services.AmniShieldAccessibilityService
 import com.alhaq.amnishield.utils.PasswordHasher
+import com.alhaq.amnishield.utils.SavedPreferencesLoader
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
@@ -64,8 +65,24 @@ class SetupPasswordModeFragment : Fragment() {
         super.onDestroyView()
     }
 
+    private fun isOverwriteBlocked(ctx: Context): Boolean {
+        if (arguments?.getBoolean(ARG_VERIFIED_MODE_CHANGE, false) == true) return false
+        val antiPrefs = ctx.getSharedPreferences(PREFS_ANTI_UNINSTALL, Context.MODE_PRIVATE)
+        val isActive = antiPrefs.getBoolean(KEY_ENABLED, false)
+        return isActive && !SavedPreferencesLoader(ctx.applicationContext).isEmergencyWindowActive()
+    }
+
     private fun onConfirmPasswordClick() {
         val ctx = requireContext()
+        if (isOverwriteBlocked(ctx)) {
+            Toast.makeText(
+                ctx,
+                "Active Anti-Uninstall protection must be disabled before changing mode or password.",
+                Toast.LENGTH_LONG
+            ).show()
+            parentFragmentManager.popBackStack()
+            return
+        }
         val candidate = binding.password.text?.toString().orEmpty()
         val validationError = when {
             candidate.isEmpty() -> R.string.please_enter_a_password
@@ -133,6 +150,15 @@ class SetupPasswordModeFragment : Fragment() {
 
     private fun persistPasswordLock() {
         val hostActivity = activity ?: return
+        if (isOverwriteBlocked(hostActivity)) {
+            Toast.makeText(
+                hostActivity,
+                "Active Anti-Uninstall protection must be disabled before changing mode or password.",
+                Toast.LENGTH_LONG
+            ).show()
+            parentFragmentManager.popBackStack()
+            return
+        }
         val passwordBinding = _binding ?: return
         val hashedSecret = PasswordHasher.hash(passwordBinding.password.text?.toString().orEmpty())
 
@@ -150,7 +176,8 @@ class SetupPasswordModeFragment : Fragment() {
         hostActivity.finish()
     }
 
-    private companion object {
+    companion object {
+        const val ARG_VERIFIED_MODE_CHANGE = "verified_mode_change"
         private const val MIN_PASSWORD_LENGTH = 4
         private const val PREFS_ANTI_UNINSTALL = "anti_uninstall"
         private const val KEY_ENABLED = "is_anti_uninstall_on"

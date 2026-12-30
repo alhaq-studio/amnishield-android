@@ -781,6 +781,8 @@ fun RestoreBypassChallengeDialog(
         },
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                BetaBadge(text = "BETA · ANTI-BYPASS")
+                Spacer(Modifier.height(6.dp))
                 if (challenges.size > 1) {
                     Surface(
                         shape = CircleShape,
